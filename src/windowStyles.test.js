@@ -10,6 +10,13 @@ test('production window loaders preload the selected window stylesheet', async (
   // exercise Vite's production CSS preloader, where this regression occurred.
   const app = await readFile(resolve('src/App.vue'), 'utf8');
   const script = app.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1];
+  // Every window App.vue can load, read from its own list: the ?view= name and the view's file.
+  const windows = [...script.matchAll(/(\w+): \(\) => import\('[^']*\/(\w+)\.vue'\)/g)].map(
+    ([, name, view]) => [name, view]
+  );
+  // A loader written some other way would go unchecked.
+  expect(windows).toHaveLength(script.match(/\bimport\(/g).length);
+  const views = Object.fromEntries(windows);
   const result = await build({
     configFile: false,
     logLevel: 'silent',
@@ -49,17 +56,11 @@ test('production window loaders preload the selected window stylesheet', async (
     .replace(/\bimport\(/g, 'loadModule(')
     .replace(/export\{(\w+) as default\};?/, 'return $1;');
   for (const [search, hash, view] of [
-    ['', '', 'BarView'],
-    ['?view=osd', '', 'OsdView'],
-    ['?view=clipcycle', '', 'ClipCycleView'],
-    ['?view=dictate', '', 'DictateView'],
-    ['?view=settings', '', 'SettingsView'],
-    ['', '#settings', 'SettingsView'],
-    ['?view=grid', '', 'GridView'],
-    ['?view=update', '', 'UpdateView'],
-    ['?view=notes', '', 'NotesView'],
-    ['?view=onboarding', '', 'OnboardingView'],
-    ['?view=unknown', '', 'BarView'],
+    ...windows.map(([name, file]) => [`?view=${name}`, '', file]),
+    // No view named, or one there isn't, is the bar. Settings also opens by its hash.
+    ['', '', views.bar],
+    ['?view=unknown', '', views.bar],
+    ['', '#settings', views.settings],
   ]) {
     const styles = [];
     vi.stubGlobal('window', { location: { search, hash } });
