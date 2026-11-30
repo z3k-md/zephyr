@@ -10,7 +10,7 @@ use crate::bookmarks::{self, Bookmark};
 use crate::files::{self, Hit};
 use crate::history::{self, HistoryEntry};
 use crate::notes;
-use crate::query;
+use crate::query::{self, Free, Kind, Lead, Reading};
 use crate::settings::{self, Setting, Target};
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -74,7 +74,8 @@ pub struct SuggestResponse {
     pub remote: bool,
 }
 
-/// Local results (apps, history) come back without waiting on the network unless
+/// The rows for `input` as `query::read` reads it, with the one Enter takes first. Local
+/// results (apps, history) come back without waiting on the network unless
 /// `include_remote` is set; remote suggestions only ever append, so row indices stay put.
 pub async fn gather(
     input: &str,
@@ -82,118 +83,99 @@ pub async fn gather(
     catalog: Catalog<'_>,
     include_remote: bool,
 ) -> SuggestResponse {
-    if input.trim().is_empty() {
-        return recent(history, &catalog);
-    }
-    let parsed = query::parse_input(input);
-    if let Some(scope) = parsed.scope.as_deref()
-        && let Some(response) = scoped(scope, &parsed.query, &catalog)
-    {
-        return response;
-    }
-    let text = parsed.query.as_str();
-    // A URL names where the text goes, so apps stay out of the way.
-    if query::looks_like_url(text) {
-        return SuggestResponse {
+    let reading = query::read(input, &catalog);
+    let text = reading.text.as_str();
+    match &reading.kind {
+        Kind::Blank => recent(history, &catalog),
+        Kind::Apps(apps) => {
+            let items = apps.iter().copied().map(app_item).collect();
+            scope_list(&reading, items, "app", None)
+        }
+        Kind::Settings(pages) => {
+            let items = pages.iter().copied().map(setting_item).collect();
+            scope_list(&reading, items, "setting", None)
+        }
+        Kind::Files(hits) => {
+            let items = hits.iter().map(file_item).collect();
+            scope_list(&reading, items, "file", Some("Type a file or folder name"))
+        }
+        Kind::Bookmarks(found) => {
+            let items = found.iter().map(bookmark_item).collect();
+            scope_list(
+                &reading,
+                items,
+                "bookmark",
+                Some("No browser bookmarks found"),
+            )
+        }
+        Kind::Notes => SuggestResponse {
+            text: text.to_string(),
+            ..notes_response(text)
+        },
+        Kind::Typing => SuggestResponse {
+            mode: "search".into(),
+            notice: Some("Press Enter to start a typing test".into()),
+            ..Default::default()
+        },
+        // The emoji grid covers the rows, so there are none to list.
+        Kind::Emoji => SuggestResponse {
+            mode: "search".into(),
+            ..Default::default()
+        },
+        Kind::Link => SuggestResponse {
             mode: "search".into(),
             items: history_items(history, text, catalog.now, 4),
             target: Some("url".into()),
             text: text.to_string(),
             ..Default::default()
-        };
-    }
-    if let Some(port) = crate::net::ports::asked_port(text) {
-        return port_answers_off_thread(text.to_string(), Some(port)).await;
-    }
-    if crate::net::ports::asks_for_list(text) {
-        return port_answers_off_thread(text.to_string(), None).await;
-    }
-    if crate::net::ip::is_query(text) {
-        return ip_answers(text, include_remote).await;
-    }
-    if settings::is_bare(text) {
-        return bare_settings(text, &catalog);
-    }
-    let mut response = unscoped(text, history, &catalog);
-    if include_remote && response.remote {
-        let found = fetch_remote(text).await;
-        merge_remote(&mut response.items, found);
-        response.items.truncate(8);
-    }
-    response
-}
-
-/// A scoped query lists only its own kind of result; `None` for a scope not listed here.
-fn scoped(scope: &str, text: &str, catalog: &Catalog<'_>) -> Option<SuggestResponse> {
-    let response = if apps::is_scope(scope) {
-        let items: Vec<Suggestion> = if text.is_empty() {
-            catalog.recent(8).into_iter().map(app_item).collect()
-        } else {
-            catalog
-                .ranked(text, 8)
-                .into_iter()
-                .map(|(app, _)| app_item(app))
-                .collect()
-        };
-        let notice = empty_notice(&items, text, "app", None);
-        scope_list(text, items, notice)
-    } else if settings::is_scope(scope) {
-        let items: Vec<Suggestion> = if text.is_empty() {
-            starters(catalog.settings, 8)
-        } else {
-            settings::ranked(catalog.settings, text, 8)
-        }
-        .into_iter()
-        .map(setting_item)
-        .collect();
-        let notice = empty_notice(&items, text, "setting", None);
-        scope_list(text, items, notice)
-    } else if bookmarks::is_scope(scope) {
-        let items: Vec<Suggestion> = bookmarks::search(text, 8)
-            .iter()
-            .map(bookmark_item)
-            .collect();
-        let notice = empty_notice(&items, text, "bookmark", Some("No browser bookmarks found"));
-        scope_list(text, items, notice)
-    } else if notes::is_scope(scope) {
-        SuggestResponse {
+        },
+        Kind::Ports(port) => port_answers_off_thread(text.to_string(), *port).await,
+        Kind::Addresses => ip_answers(text, include_remote).await,
+        Kind::SettingsWord { app, pages } => SuggestResponse {
+            mode: "search".into(),
+            preselect: reading.first_row_takes_enter().then_some(0),
+            items: app
+                .iter()
+                .copied()
+                .map(app_item)
+                .chain(pages.iter().copied().map(setting_item))
+                .collect(),
+            notice: None,
+            target: Some("web".into()),
             text: text.to_string(),
-            ..notes_response(text)
+            remote: false,
+        },
+        Kind::Free(free) => {
+            let mut response = free_rows(&reading, free, history, &catalog);
+            if include_remote && response.remote {
+                let found = fetch_remote(text).await;
+                merge_remote(&mut response.items, found);
+                response.items.truncate(8);
+            }
+            response
         }
-    } else if scope == "type" {
-        SuggestResponse {
-            mode: "search".into(),
-            notice: Some("Press Enter to start a typing test".into()),
-            ..Default::default()
-        }
-    } else if scope == "emoji" {
-        // The emoji grid covers the rows, so there are none to list.
-        SuggestResponse {
-            mode: "search".into(),
-            ..Default::default()
-        }
-    } else if files::is_scope(scope) {
-        let items: Vec<Suggestion> = if text.is_empty() {
-            files::recent(catalog.file_opens, catalog.now, 8)
-        } else {
-            catalog.files(text, 8)
-        }
-        .iter()
-        .map(file_item)
-        .collect();
-        let notice = empty_notice(&items, text, "file", Some("Type a file or folder name"));
-        scope_list(text, items, notice)
-    } else {
-        return None;
-    };
-    Some(response)
+    }
 }
 
-/// A scope's rows; once something is typed, Enter takes the first.
-fn scope_list(text: &str, items: Vec<Suggestion>, notice: Option<String>) -> SuggestResponse {
+/// A scope lists only its own kind of result. With none to list it says that nothing
+/// matches the text, or `idle` before anything is typed.
+fn scope_list(
+    reading: &Reading<'_>,
+    items: Vec<Suggestion>,
+    kind: &str,
+    idle: Option<&str>,
+) -> SuggestResponse {
+    let text = reading.text.as_str();
+    let notice = if !items.is_empty() {
+        None
+    } else if !text.is_empty() {
+        Some(query::no_match(kind, text))
+    } else {
+        idle.map(String::from)
+    };
     SuggestResponse {
         mode: "search".into(),
-        preselect: (!items.is_empty() && !text.is_empty()).then_some(0),
+        preselect: reading.first_row_takes_enter().then_some(0),
         items,
         notice,
         text: text.to_string(),
@@ -201,104 +183,82 @@ fn scope_list(text: &str, items: Vec<Suggestion>, notice: Option<String>) -> Sug
     }
 }
 
-/// What an empty scope says: that nothing matches the text, or `idle` before anything is typed.
-fn empty_notice(
-    items: &[Suggestion],
-    text: &str,
-    kind: &str,
-    idle: Option<&str>,
-) -> Option<String> {
-    if !items.is_empty() {
-        None
-    } else if !text.is_empty() {
-        Some(format!("No {kind} matches {text}"))
-    } else {
-        idle.map(String::from)
-    }
-}
-
-/// A bare "settings": the system's settings app, the app's own Settings, then the usual pages.
-fn bare_settings(text: &str, catalog: &Catalog<'_>) -> SuggestResponse {
-    let mut items: Vec<Suggestion> = catalog
-        .system_settings_app()
-        .map(app_item)
-        .into_iter()
-        .collect();
-    items.extend(
-        catalog
-            .settings
-            .iter()
-            .find(|setting| setting.id == "zephyr.settings")
-            .map(setting_item),
-    );
-    items.extend(
-        settings::favorites(catalog.settings, catalog.setting_opens, catalog.now, 4)
-            .into_iter()
-            .map(setting_item),
-    );
-    SuggestResponse {
-        mode: "search".into(),
-        preselect: (!items.is_empty()).then_some(0),
-        items,
-        notice: None,
-        target: Some("web".into()),
-        text: text.to_string(),
-        remote: false,
-    }
-}
-
-/// Unscoped text that isn't a link: settings pages, apps, bookmarks, an answer, recent
-/// searches and files, over a web search for the text.
-fn unscoped(text: &str, history: &[HistoryEntry], catalog: &Catalog<'_>) -> SuggestResponse {
+/// Free text's rows: what leads it, then apps, recent searches and bookmarks, and at most
+/// two files or settings pages, over a web search for the text.
+fn free_rows(
+    reading: &Reading<'_>,
+    free: &Free<'_>,
+    history: &[HistoryEntry],
+    catalog: &Catalog<'_>,
+) -> SuggestResponse {
+    let text = reading.text.as_str();
     let now = catalog.now;
-    // "wifi settings", "settings dark": the pages lead and Enter opens the best; the web
-    // row stays right under them. An app named exactly this text still wins.
-    let intent: Vec<Suggestion> = catalog
-        .setting_intent(text)
-        .into_iter()
-        .map(match_item)
+    let lead_app = match &free.lead {
+        Lead::App(app) => Some(*app),
+        _ => None,
+    };
+    let pages: Vec<Suggestion> = match &free.lead {
+        Lead::Pages(pages) => pages.iter().copied().map(match_item).collect(),
+        _ => Vec::new(),
+    };
+    // Up to two other good app matches.
+    let other_apps: Vec<Suggestion> = free
+        .apps
+        .iter()
+        .filter(|(app, found)| {
+            *found >= apps::Strength::Substring && lead_app.is_none_or(|lead| lead.id != app.id)
+        })
+        .take(2)
+        .map(|(app, _)| app_item(app))
         .collect();
-    let (preferred, other_apps) = app_rows(text, catalog, !intent.is_empty());
-    let (exact_bookmark, other_bookmarks) = bookmark_rows(text, preferred.is_some());
-
+    // A bookmark named exactly also shows right under the pages it loses Enter to. Other
+    // matches show below and never take Enter, so searching stays the default.
+    let named_bookmark = match &free.lead {
+        Lead::Bookmark(bookmark) => Some(bookmark.clone()),
+        Lead::Pages(_) => catalog.bookmarks.named(text),
+        _ => None,
+    };
+    let other_bookmarks: Vec<Suggestion> = if text.trim().len() >= 2 {
+        catalog
+            .bookmarks
+            .matching(text, 3)
+            .iter()
+            .filter(|found| {
+                named_bookmark
+                    .as_ref()
+                    .is_none_or(|named| named.url != found.url)
+            })
+            .take(2)
+            .map(bookmark_item)
+            .collect()
+    } else {
+        Vec::new()
+    };
     // A page named exactly ("bluetooth", "dark mode") sits right under the web row; the web
     // search keeps Enter.
-    let exact_pane: Option<Suggestion> =
-        (intent.is_empty() && preferred.is_none() && exact_bookmark.is_none())
-            .then(|| settings::exact(catalog.settings, text, catalog.setting_opens, now))
-            .flatten()
-            .map(match_item);
+    let exact_pane: Option<Suggestion> = matches!(free.lead, Lead::Answer(_) | Lead::Search)
+        .then(|| settings::exact(catalog.settings, text, catalog.setting_opens, now))
+        .flatten()
+        .map(match_item);
     let incidental = incidental_rows(
         text,
         catalog,
-        preferred,
+        lead_app,
         &other_apps,
-        &intent,
+        &pages,
         exact_pane.as_ref(),
     );
 
-    // A calculation or time question answers in the top row, unless an app already claims
-    // Enter for this text.
-    let answer = (preferred.is_none() && exact_bookmark.is_none() && intent.is_empty())
-        .then(|| answer::inline(text, chrono::Utc::now()))
-        .flatten();
-
-    let has_intent = !intent.is_empty();
-    let mut items = intent;
-    if let Some(pane) = exact_pane {
-        items.push(pane);
+    let mut items = pages;
+    match &free.lead {
+        Lead::App(app) => items.push(app_item(app)),
+        Lead::Answer(answer) => items.push(answer_item(answer, text)),
+        Lead::Pages(_) | Lead::Bookmark(_) | Lead::Search => {}
     }
-    if let Some(app) = preferred {
-        items.push(app_item(app));
-    }
-    if let Some(bookmark) = &exact_bookmark {
-        items.push(bookmark_item(bookmark));
-    }
-    if let Some(answer) = &answer {
-        items.push(answer_item(answer, text));
-    }
+    items.extend(named_bookmark.as_ref().map(bookmark_item));
+    items.extend(exact_pane);
     // An app match keeps the apps together at the top; otherwise recent searches lead.
-    if preferred.is_some() {
+    if lead_app.is_some() {
         items.extend(other_apps);
         items.extend(history_items(history, text, now, 4));
     } else {
@@ -309,65 +269,17 @@ fn unscoped(text: &str, history: &[HistoryEntry], catalog: &Catalog<'_>) -> Sugg
     items.truncate(8 - incidental.len());
     items.extend(incidental);
 
-    // Suggestions only help when free text is going to a search: not under an app match or
-    // an inline answer.
-    let remote = !text.is_empty() && preferred.is_none() && answer.is_none();
     SuggestResponse {
         mode: "search".into(),
         items,
         notice: None,
-        preselect: (preferred.is_some()
-            || answer.is_some()
-            || exact_bookmark.is_some()
-            || has_intent)
-            .then_some(0),
+        preselect: reading.first_row_takes_enter().then_some(0),
         target: Some("web".into()),
         text: text.to_string(),
-        remote,
+        // Suggestions only help when free text is going to a search: not under an app match
+        // or an inline answer.
+        remote: !matches!(free.lead, Lead::App(_) | Lead::Answer(_)),
     }
-}
-
-/// The app Enter would launch (none when settings pages already lead), and up to two other
-/// good matches.
-fn app_rows<'a>(
-    text: &str,
-    catalog: &Catalog<'a>,
-    pages_lead: bool,
-) -> (Option<&'a App>, Vec<Suggestion>) {
-    // Ranked once: the app Enter would launch is the best of these.
-    let app_matches = catalog.ranked(text, 4);
-    let preferred = (!pages_lead)
-        .then(|| apps::preferred_of(&app_matches, catalog.overrides, text))
-        .flatten();
-    let others = app_matches
-        .into_iter()
-        .filter(|(app, found)| {
-            *found >= apps::Strength::Substring
-                && preferred.is_none_or(|chosen| chosen.id != app.id)
-        })
-        .take(2)
-        .map(|(app, _)| app_item(app))
-        .collect();
-    (preferred, others)
-}
-
-/// A bookmark titled exactly what was typed ("music") opens on Enter, like an app name;
-/// other matches show below but never take Enter, so searching stays the default.
-fn bookmark_rows(text: &str, app_claims_enter: bool) -> (Option<Bookmark>, Vec<Suggestion>) {
-    let exact = (!app_claims_enter)
-        .then(|| bookmarks::exact(text))
-        .flatten();
-    let others = if text.trim().len() >= 2 {
-        bookmarks::search(text, 3)
-            .iter()
-            .filter(|found| exact.as_ref().is_none_or(|exact| exact.url != found.url))
-            .take(2)
-            .map(bookmark_item)
-            .collect()
-    } else {
-        Vec::new()
-    };
-    (exact, others)
 }
 
 /// Files and settings never take Enter unscoped: at most two rows between them, below
@@ -664,15 +576,6 @@ fn file_item(hit: &Hit) -> Suggestion {
     }
 }
 
-/// What an empty `!set` lists: the app's own Settings window, then the most-used OS pages.
-fn starters(all: &[Setting], limit: usize) -> Vec<&Setting> {
-    let own = all.iter().find(|setting| setting.id == "zephyr.settings");
-    let system = all
-        .iter()
-        .filter(|setting| !matches!(setting.target, Target::Zephyr(_)));
-    own.into_iter().chain(system).take(limit).collect()
-}
-
 /// The empty bar: the last two searches (Recent) on top, then the last three apps opened from
 /// the bar, newest first. The bar adds its utilities below, and that is all that fits without
 /// scrolling.
@@ -849,10 +752,13 @@ fn string_list(value: Option<&Value>, query: &str) -> Vec<String> {
     items
 }
 
+// What Enter takes for each text is tested with the ranking, in query.rs; these are the
+// rows around it.
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::apps::LaunchEntry;
+    use crate::files::FileIndex;
 
     const SETTINGS: &[Setting] = &[
         Setting {
@@ -881,24 +787,39 @@ mod tests {
         },
     ];
 
-    fn local(input: &str, apps: &[App]) -> SuggestResponse {
-        local_with(input, apps, &[])
-    }
-
-    fn local_with(input: &str, apps: &[App], file_opens: &[LaunchEntry]) -> SuggestResponse {
-        static NO_FILES: std::sync::LazyLock<crate::files::FileIndex> =
-            std::sync::LazyLock::new(crate::files::FileIndex::default);
-        let catalog = Catalog {
+    /// A catalog with these apps and nothing saved.
+    fn catalog(apps: &[App]) -> Catalog<'_> {
+        static NO_FILES: std::sync::LazyLock<FileIndex> =
+            std::sync::LazyLock::new(FileIndex::default);
+        Catalog {
             apps,
             settings: SETTINGS,
             files: &NO_FILES,
+            bookmarks: &apps::NO_BOOKMARKS,
             launches: &[],
-            file_opens,
+            file_opens: &[],
             overrides: &[],
             setting_opens: &[],
             now: 0,
-        };
+        }
+    }
+
+    fn named(names: &[&str]) -> Vec<App> {
+        names
+            .iter()
+            .map(|name| App {
+                id: name.to_lowercase(),
+                name: (*name).into(),
+            })
+            .collect()
+    }
+
+    fn rows(input: &str, catalog: Catalog<'_>) -> SuggestResponse {
         tauri::async_runtime::block_on(gather(input, &[], catalog, false))
+    }
+
+    fn local(input: &str, apps: &[App]) -> SuggestResponse {
+        rows(input, catalog(apps))
     }
 
     fn local_full(
@@ -907,17 +828,9 @@ mod tests {
         history: &[HistoryEntry],
         include_remote: bool,
     ) -> SuggestResponse {
-        static NO_FILES: std::sync::LazyLock<crate::files::FileIndex> =
-            std::sync::LazyLock::new(crate::files::FileIndex::default);
         let catalog = Catalog {
-            apps,
-            settings: SETTINGS,
-            files: &NO_FILES,
-            launches: &[],
-            file_opens: &[],
-            overrides: &[],
-            setting_opens: &[],
             now: 1_000_000,
+            ..catalog(apps)
         };
         tauri::async_runtime::block_on(gather(input, history, catalog, include_remote))
     }
@@ -931,56 +844,53 @@ mod tests {
         }
     }
 
+    fn item_labels(response: &SuggestResponse) -> Vec<&str> {
+        response
+            .items
+            .iter()
+            .map(|item| item.label.as_str())
+            .collect()
+    }
+
+    fn item_kinds(response: &SuggestResponse) -> Vec<&str> {
+        response
+            .items
+            .iter()
+            .map(|item| item.kind.as_str())
+            .collect()
+    }
+
     #[test]
     fn a_first_launch_still_offers_common_apps() {
-        static NO_FILES: std::sync::LazyLock<crate::files::FileIndex> =
-            std::sync::LazyLock::new(crate::files::FileIndex::default);
-        let apps: Vec<App> = ["Zoom", "Steam", "Google Chrome", "Notepad", "Calculator"]
-            .iter()
-            .map(|name| App {
-                id: name.to_lowercase(),
-                name: (*name).into(),
-            })
-            .collect();
-        let opened = [apps::LaunchEntry {
+        let apps = named(&["Zoom", "Steam", "Google Chrome", "Notepad", "Calculator"]);
+        let opened = [LaunchEntry {
             app_id: "zoom".into(),
             uses: 1,
             last_used: 5,
         }];
-        let catalog = |launches| Catalog {
-            apps: &apps,
-            settings: SETTINGS,
-            files: &NO_FILES,
-            launches,
-            file_opens: &[],
-            overrides: &[],
-            setting_opens: &[],
-            now: 100,
-        };
-        let labels = |response: SuggestResponse| -> Vec<String> {
-            response.items.into_iter().map(|item| item.label).collect()
+        let empty_bar = |launches| {
+            let catalog = Catalog {
+                launches,
+                now: 100,
+                ..catalog(&apps)
+            };
+            recent(&[], &catalog)
         };
         assert_eq!(
-            labels(recent(&[], &catalog(&[]))),
+            item_labels(&empty_bar(&[])),
             ["Google Chrome", "Steam", "Notepad"]
         );
         // What was opened comes first; common apps only fill the rest.
         assert_eq!(
-            labels(recent(&[], &catalog(&opened))),
+            item_labels(&empty_bar(&opened)),
             ["Zoom", "Google Chrome", "Steam"]
         );
     }
 
     #[test]
     fn the_empty_bar_puts_recent_searches_above_apps() {
-        let apps: Vec<App> = ["Alpha", "Beta", "Gamma", "Delta"]
-            .iter()
-            .map(|name| App {
-                id: name.to_lowercase(),
-                name: (*name).into(),
-            })
-            .collect();
-        let launched = |id: &str, at: i64| apps::LaunchEntry {
+        let apps = named(&["Alpha", "Beta", "Gamma", "Delta"]);
+        let launched = |id: &str, at: i64| LaunchEntry {
             app_id: id.into(),
             uses: 9,
             last_used: at,
@@ -996,38 +906,27 @@ mod tests {
             last_used: when,
             ..searched(query, "google")
         };
-        static NO_FILES: std::sync::LazyLock<crate::files::FileIndex> =
-            std::sync::LazyLock::new(crate::files::FileIndex::default);
-        let catalog = |launches| Catalog {
-            apps: &apps,
-            settings: SETTINGS,
-            files: &NO_FILES,
-            launches,
-            file_opens: &[],
-            overrides: &[],
-            setting_opens: &[],
-            now: 100,
-        };
-        let labels = |response: SuggestResponse| {
-            response
-                .items
-                .into_iter()
-                .map(|item| item.label)
-                .collect::<Vec<_>>()
+        let empty_bar = |history: &[HistoryEntry], launches| {
+            let catalog = Catalog {
+                launches,
+                now: 100,
+                ..catalog(&apps)
+            };
+            recent(history, &catalog)
         };
 
         let history = [at("old", 5), at("newest", 50), at("middle", 35)];
         assert_eq!(
-            labels(recent(&history, &catalog(&launches))),
+            item_labels(&empty_bar(&history, &launches)),
             ["newest", "middle", "Beta", "Gamma", "Alpha"]
         );
         // Recent stays on top even when an app was opened since.
         let history = [at("before", 15)];
         assert_eq!(
-            labels(recent(&history, &catalog(&launches))),
+            item_labels(&empty_bar(&history, &launches)),
             ["before", "Beta", "Gamma", "Alpha"]
         );
-        assert_eq!(labels(recent(&history, &catalog(&[]))), ["before"]);
+        assert_eq!(item_labels(&empty_bar(&history, &[])), ["before"]);
     }
 
     #[test]
@@ -1043,23 +942,10 @@ mod tests {
 
     #[test]
     fn an_app_match_keeps_apps_above_recent_searches() {
-        let apps = [
-            App {
-                id: "code".into(),
-                name: "Visual Studio Code".into(),
-            },
-            App {
-                id: "vscodium".into(),
-                name: "VSCodium".into(),
-            },
-        ];
+        let apps = named(&["Visual Studio Code", "VSCodium"]);
         let history = [searched("vs code shortcuts", "google")];
         let response = local_full("vs", &apps, &history, false);
-        let kinds: Vec<&str> = response
-            .items
-            .iter()
-            .map(|item| item.kind.as_str())
-            .collect();
+        let kinds = item_kinds(&response);
         let first_history = kinds.iter().position(|kind| *kind == "history");
         let last_app = kinds.iter().rposition(|kind| *kind == "app");
         if let (Some(history), Some(app)) = (first_history, last_app) {
@@ -1105,24 +991,13 @@ mod tests {
     }
 
     #[test]
-    fn unscoped_settings_are_at_most_two_rows_below_and_never_preselected() {
-        let apps = [App {
-            id: "displayfusion".into(),
-            name: "DisplayFusion".into(),
-        }];
-        let response = local("display", &apps);
-        let kinds: Vec<_> = response
-            .items
-            .iter()
-            .map(|item| item.kind.as_str())
-            .collect();
-        assert_eq!(kinds, ["app", "setting", "setting"]);
+    fn unscoped_settings_are_at_most_two_rows_below() {
+        let response = local("display", &named(&["DisplayFusion"]));
+        assert_eq!(item_kinds(&response), ["app", "setting", "setting"]);
         assert_eq!(response.items[1].label, "Display");
-        assert_eq!(response.preselect, Some(0));
 
         let response = local("dark mode", &[]);
         assert_eq!(response.items[0].setting_id.as_deref(), Some("win.colors"));
-        assert_eq!(response.preselect, None);
     }
 
     #[test]
@@ -1136,64 +1011,71 @@ mod tests {
             uses: 1,
             last_used: 0,
         }];
+        let opened = Catalog {
+            file_opens: &opens,
+            ..catalog(&[])
+        };
 
-        let response = local_with("display", &[], &opens);
-        assert_eq!(response.preselect, None);
-        let kinds: Vec<&str> = response
-            .items
-            .iter()
-            .map(|item| item.kind.as_str())
-            .collect();
+        let response = rows("display", opened);
         // The page named exactly sits first (right under the web row), then the file.
-        assert_eq!(kinds, ["setting", "file", "setting"]);
+        assert_eq!(item_kinds(&response), ["setting", "file", "setting"]);
         assert_eq!(response.items[0].setting_id.as_deref(), Some("win.display"));
         assert_eq!(response.items[1].path.as_deref(), file.to_str());
 
-        let scoped = local_with("!f", &[], &opens);
-        assert_eq!(scoped.preselect, None);
-        assert_eq!(scoped.items[0].label, "Display calibration.pdf");
+        let scoped = rows("!f", opened);
+        assert_eq!(item_labels(&scoped), ["Display calibration.pdf"]);
         let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
-    fn the_settings_scope_preselects_its_best_match() {
-        let response = local("!set dark", &[]);
-        assert_eq!(response.items[0].label, "Colors");
-        assert_eq!(response.preselect, Some(0));
+    fn a_scope_lists_only_its_own_kind() {
+        let apps = named(&["Visual Studio Code"]);
+        let response = local("!app code", &apps);
+        assert_eq!(item_labels(&response), ["Visual Studio Code"]);
+        assert_eq!(response.text, "code");
+        assert_eq!(local("!app", &apps).notice, None);
 
-        let empty = local("!set", &[]);
-        assert_eq!(empty.items.len(), SETTINGS.len());
-        assert_eq!(empty.preselect, None);
-
-        let none = local("!set wallpaper", &[]);
-        assert!(none.items.is_empty());
-        assert_eq!(none.notice.as_deref(), Some("No setting matches wallpaper"));
-    }
-
-    fn item_labels(response: &SuggestResponse) -> Vec<&str> {
-        response
-            .items
-            .iter()
-            .map(|item| item.label.as_str())
-            .collect()
+        assert_eq!(item_labels(&local("!set dark", &apps)), ["Colors"]);
+        // Before anything is typed, the settings scope lists the usual pages.
+        assert_eq!(local("!set", &apps).items.len(), SETTINGS.len());
+        assert!(local("!set wallpaper", &apps).items.is_empty());
     }
 
     #[test]
-    fn the_app_scope_lists_only_apps_and_says_when_none_match() {
-        let apps = [App {
-            id: "code".into(),
-            name: "Visual Studio Code".into(),
-        }];
-        let response = local("!app code", &apps);
-        assert_eq!(item_labels(&response), ["Visual Studio Code"]);
-        assert_eq!(response.preselect, Some(0));
-        assert_eq!(response.text, "code");
+    fn the_bookmark_scope_lists_bookmarks_and_free_text_shows_at_most_two_more() {
+        let saved: Vec<Bookmark> = ["Music", "Music theory", "Musescore", "Mail"]
+            .iter()
+            .map(|title| Bookmark {
+                title: (*title).into(),
+                url: format!(
+                    "https://{}.example/",
+                    title.to_lowercase().replace(' ', "-")
+                ),
+                folder: "Bookmarks bar".into(),
+                source: String::new(),
+            })
+            .collect();
+        let with_bookmarks = Catalog {
+            bookmarks: &saved,
+            ..catalog(&[])
+        };
 
-        let none = local("!app zzz", &apps);
-        assert!(none.items.is_empty());
-        assert_eq!(none.notice.as_deref(), Some("No app matches zzz"));
+        let scoped = rows("!bm mus", with_bookmarks);
+        assert_eq!(item_labels(&scoped), ["Music", "Music theory", "Musescore"]);
+        assert_eq!(scoped.items[0].query, "https://music.example/");
+        assert_eq!(
+            rows("!bm zzz", with_bookmarks).notice.as_deref(),
+            Some("No bookmark matches zzz")
+        );
+        assert_eq!(
+            rows("!bm", catalog(&[])).notice.as_deref(),
+            Some("No browser bookmarks found")
+        );
 
-        assert_eq!(local("!app", &apps).notice, None);
+        // The one named exactly leads; two of the rest follow.
+        let free = rows("music", with_bookmarks);
+        assert_eq!(item_labels(&free), ["Music", "Music theory"]);
+        assert_eq!(item_kinds(&free), ["bookmark", "bookmark"]);
     }
 
     #[test]
@@ -1208,14 +1090,10 @@ mod tests {
 
     #[test]
     fn a_link_keeps_recent_searches_but_no_apps_or_answers() {
-        let apps = [App {
-            id: "example".into(),
-            name: "example.com".into(),
-        }];
+        let apps = named(&["example.com"]);
         let history = [searched("example.com/docs", "url")];
         let response = local_full("example.com", &apps, &history, false);
         assert_eq!(item_labels(&response), ["example.com/docs"]);
-        assert_eq!(response.preselect, None);
         assert!(!response.remote);
     }
 

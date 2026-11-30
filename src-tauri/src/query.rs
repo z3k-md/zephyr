@@ -1,7 +1,11 @@
 use serde::Serialize;
 
-use crate::apps::{self, Catalog};
-use crate::{bookmarks, files, settings};
+use crate::answer::{self, Answer};
+use crate::apps::{self, App, Catalog, Strength};
+use crate::bookmarks::{self, Bookmark};
+use crate::files::{self, Hit};
+use crate::net::{ip, ports};
+use crate::settings::{self, Match, Setting, Target};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Parsed {
@@ -78,91 +82,286 @@ pub fn parse_input(input: &str) -> Parsed {
     }
 }
 
+/// How the bar reads typed text: the one ranking of what Enter does with it before the
+/// user moves the selection. `suggest::gather` lists a reading's rows and `decide` acts on
+/// it, so the row shown selected and plain Enter come from the same place.
+pub struct Reading<'a> {
+    /// The text without its scope bang.
+    pub text: String,
+    pub kind: Kind<'a>,
+}
+
+/// What the text is read as: its scope when it has one, or else the first of the rest that
+/// fits, in this order.
+pub enum Kind<'a> {
+    /// Nothing typed.
+    Blank,
+    /// `!app`: the apps matching the text, best first; the most used before any is typed.
+    Apps(Vec<&'a App>),
+    /// `!set`: the matching settings pages; the usual ones before any text.
+    Settings(Vec<&'a Setting>),
+    /// `!f`: the matching files; the ones opened lately before any text.
+    Files(Vec<Hit>),
+    /// `!bm`: the matching bookmarks; the first ones before any text.
+    Bookmarks(Vec<Bookmark>),
+    /// `!note`: the bar lists the notes and opens or starts one from its rows.
+    Notes,
+    /// `!type`: the bar opens the typing test itself.
+    Typing,
+    /// `!emoji`: the emoji grid takes Enter.
+    Emoji,
+    /// A link, which names where the text goes, so apps stay out of the way.
+    Link,
+    /// "port 3000", or every listening port ("ports") with none named.
+    Ports(Option<u16>),
+    /// "my ip": this computer's addresses.
+    Addresses,
+    /// A bare "settings": the system's settings app, then the app's own Settings and the
+    /// usual pages.
+    SettingsWord {
+        app: Option<&'a App>,
+        pages: Vec<&'a Setting>,
+    },
+    /// Any other text.
+    Free(Free<'a>),
+}
+
+/// Free text: what leads its rows, and the apps it matches.
+pub struct Free<'a> {
+    pub lead: Lead<'a>,
+    /// Apps matching the text, best first: ranked once, for the lead and the rows under it.
+    pub apps: Vec<(&'a App, Strength)>,
+}
+
+/// What leads free text's rows and takes Enter: the first of these that fits.
+pub enum Lead<'a> {
+    /// "wifi settings", "settings dark": the pages asked for, best first. An app named
+    /// exactly this text still wins, and so does the web once the text was sent there.
+    Pages(Vec<Match<'a>>),
+    /// An app the text names well enough to launch.
+    App(&'a App),
+    /// A bookmark titled exactly the text ("music"), opened like an app name.
+    Bookmark(Bookmark),
+    /// A calculation or time question, answered in the top row.
+    Answer(Answer),
+    /// None of them: the text goes to the web.
+    Search,
+}
+
+/// Reads `input` the way the bar does.
+pub fn read<'a>(input: &str, catalog: &Catalog<'a>) -> Reading<'a> {
+    let Parsed { query: text, scope } = parse_input(input);
+    let kind = match scope.as_deref() {
+        Some(scope) => scoped(scope, &text, catalog),
+        None if text.is_empty() => Kind::Blank,
+        None => unscoped(&text, catalog),
+    };
+    Reading { text, kind }
+}
+
+fn scoped<'a>(scope: &str, text: &str, catalog: &Catalog<'a>) -> Kind<'a> {
+    let idle = text.is_empty();
+    if apps::is_scope(scope) {
+        Kind::Apps(if idle {
+            catalog.recent(8)
+        } else {
+            let ranked = catalog.ranked(text, 8);
+            ranked.into_iter().map(|(app, _)| app).collect()
+        })
+    } else if settings::is_scope(scope) {
+        Kind::Settings(if idle {
+            starters(catalog.settings, 8)
+        } else {
+            settings::ranked(catalog.settings, text, 8)
+        })
+    } else if files::is_scope(scope) {
+        Kind::Files(if idle {
+            files::recent(catalog.file_opens, catalog.now, 8)
+        } else {
+            catalog.files(text, 8)
+        })
+    } else if bookmarks::is_scope(scope) {
+        Kind::Bookmarks(catalog.bookmarks.matching(text, 8))
+    } else if crate::notes::is_scope(scope) {
+        Kind::Notes
+    } else if scope == "type" {
+        Kind::Typing
+    } else {
+        Kind::Emoji
+    }
+}
+
+/// What an empty `!set` lists: the app's own Settings window, then the most-used OS pages.
+fn starters(all: &[Setting], limit: usize) -> Vec<&Setting> {
+    let own = all.iter().find(|setting| setting.id == "zephyr.settings");
+    let system = all
+        .iter()
+        .filter(|setting| !matches!(setting.target, Target::Zephyr(_)));
+    own.into_iter().chain(system).take(limit).collect()
+}
+
+fn unscoped<'a>(text: &str, catalog: &Catalog<'a>) -> Kind<'a> {
+    if looks_like_url(text) {
+        return Kind::Link;
+    }
+    if let Some(port) = ports::asked_port(text) {
+        return Kind::Ports(Some(port));
+    }
+    if ports::asks_for_list(text) {
+        return Kind::Ports(None);
+    }
+    if ip::is_query(text) {
+        return Kind::Addresses;
+    }
+    if settings::is_bare(text) {
+        let own = catalog
+            .settings
+            .iter()
+            .find(|setting| setting.id == "zephyr.settings");
+        let usual = settings::favorites(catalog.settings, catalog.setting_opens, catalog.now, 4);
+        return Kind::SettingsWord {
+            app: catalog.system_settings_app(),
+            pages: own.into_iter().chain(usual).collect(),
+        };
+    }
+    Kind::Free(free(text, catalog))
+}
+
+fn free<'a>(text: &str, catalog: &Catalog<'a>) -> Free<'a> {
+    let apps = catalog.ranked(text, 4);
+    let pages = catalog.setting_intent(text);
+    let lead = if !pages.is_empty() {
+        Lead::Pages(pages)
+    } else if let Some(app) = apps::preferred_of(&apps, catalog.overrides, text) {
+        Lead::App(app)
+    } else if let Some(bookmark) = catalog.bookmarks.named(text) {
+        Lead::Bookmark(bookmark)
+    } else if let Some(answer) = answer::inline(text, catalog.clock()) {
+        Lead::Answer(answer)
+    } else {
+        Lead::Search
+    };
+    Free { lead, apps }
+}
+
+impl Reading<'_> {
+    /// A scope's first row, which Enter takes once something is typed.
+    fn first<'r, T>(&self, rows: &'r [T]) -> Option<&'r T> {
+        if self.text.is_empty() {
+            None
+        } else {
+            rows.first()
+        }
+    }
+
+    /// Whether Enter acts on the first row listed for this reading. A port's, an address's
+    /// and a note's rows are found by `suggest::gather`, which says for those.
+    pub fn first_row_takes_enter(&self) -> bool {
+        match &self.kind {
+            Kind::Apps(apps) => self.first(apps).is_some(),
+            Kind::Settings(pages) => self.first(pages).is_some(),
+            Kind::Files(hits) => self.first(hits).is_some(),
+            Kind::Bookmarks(found) => self.first(found).is_some(),
+            Kind::SettingsWord { app, pages } => app.is_some() || !pages.is_empty(),
+            Kind::Free(free) => !matches!(free.lead, Lead::Search),
+            Kind::Blank
+            | Kind::Notes
+            | Kind::Typing
+            | Kind::Emoji
+            | Kind::Link
+            | Kind::Ports(_)
+            | Kind::Addresses => false,
+        }
+    }
+
+    /// What Enter does with no row selected.
+    pub fn decision(&self) -> Decision {
+        let launch = |app: &App| Decision::Launch {
+            app_id: app.id.clone(),
+        };
+        let open = |setting: &Setting| Decision::OpenSetting {
+            setting_id: setting.id.to_string(),
+        };
+        match &self.kind {
+            Kind::Blank => Decision::Empty,
+            Kind::Apps(apps) => self.scope_enter("app", self.first(apps).map(|app| launch(app))),
+            Kind::Settings(pages) => {
+                self.scope_enter("setting", self.first(pages).map(|page| open(page)))
+            }
+            Kind::Files(hits) => self.scope_enter(
+                "file",
+                self.first(hits).map(|hit| Decision::OpenFile {
+                    path: hit.path.clone(),
+                }),
+            ),
+            // Bookmarks, notes and the typing test open from their rows and the emoji grid
+            // takes its own Enter; plain Enter has nothing else to do.
+            Kind::Bookmarks(_) | Kind::Notes | Kind::Typing | Kind::Emoji => Decision::Empty,
+            // A port's and an address's rows are the bar's own. With none of them selected
+            // the text is searched, like the web row the bar shows when nothing answers.
+            Kind::Link | Kind::Ports(_) | Kind::Addresses => web(&self.text),
+            Kind::SettingsWord { app, pages } => match (app, pages.first()) {
+                (Some(app), _) => launch(app),
+                (None, Some(page)) => open(page),
+                (None, None) => web(&self.text),
+            },
+            Kind::Free(free) => match &free.lead {
+                Lead::Pages(pages) => open(pages[0].setting),
+                Lead::App(app) => launch(app),
+                // A bookmark's and an answer's rows take Enter in the bar; plain Enter
+                // still searches the text.
+                Lead::Bookmark(_) | Lead::Answer(_) | Lead::Search => web(&self.text),
+            },
+        }
+    }
+
+    /// A scope's Enter: its first row, word that nothing matches, or nothing before any
+    /// text is typed.
+    fn scope_enter(&self, kind: &str, first: Option<Decision>) -> Decision {
+        match first {
+            Some(decision) => decision,
+            None if self.text.is_empty() => Decision::Empty,
+            None => Decision::Rejected {
+                message: no_match(kind, &self.text),
+            },
+        }
+    }
+}
+
+/// What a scope says when nothing in it matches the text.
+pub fn no_match(kind: &str, text: &str) -> String {
+    format!("No {kind} matches {text}")
+}
+
 /// What Enter does with `input`. `interpret` is off for a picked suggestion or recent
 /// search, whose text goes to the web as it is rather than to an app it happens to name.
 pub fn decide(input: &str, interpret: bool, catalog: Catalog<'_>) -> Decision {
-    let parsed = parse_input(input);
-    if parsed.query.is_empty() {
-        return Decision::Empty;
+    if interpret {
+        return read(input, &catalog).decision();
     }
-    if !interpret {
-        return web(&parsed.query);
+    let text = parse_input(input).query;
+    if text.is_empty() {
+        Decision::Empty
+    } else {
+        web(&text)
     }
+}
 
-    match parsed.scope.as_deref() {
-        Some(scope) if apps::is_scope(scope) => {
-            return match catalog.ranked(&parsed.query, 1).first() {
-                Some((app, _)) => Decision::Launch {
-                    app_id: app.id.clone(),
-                },
-                None => Decision::Rejected {
-                    message: format!("No app matches {}", parsed.query),
-                },
-            };
-        }
-        Some(scope) if settings::is_scope(scope) => {
-            return match settings::ranked(catalog.settings, &parsed.query, 1).first() {
-                Some(setting) => Decision::OpenSetting {
-                    setting_id: setting.id.to_string(),
-                },
-                None => Decision::Rejected {
-                    message: format!("No setting matches {}", parsed.query),
-                },
-            };
-        }
-        Some(scope) if files::is_scope(scope) => {
-            return match catalog.files(&parsed.query, 1).into_iter().next() {
-                Some(hit) => Decision::OpenFile { path: hit.path },
-                None => Decision::Rejected {
-                    message: format!("No file matches {}", parsed.query),
-                },
-            };
-        }
-        // Notes, bookmarks and the typing test open from their rows; plain Enter has
-        // nothing else to do.
-        Some(_) => return Decision::Empty,
-        None => {}
-    }
-
-    if looks_like_url(&parsed.query) {
-        return web(&parsed.query);
-    }
-
-    // A port or address question is answered in the bar's own rows. With none of them
-    // selected the text is searched, like the web row the bar shows when nothing answers.
-    if crate::net::ports::asked_port(&parsed.query).is_some()
-        || crate::net::ports::asks_for_list(&parsed.query)
-        || crate::net::ip::is_query(&parsed.query)
-    {
-        return web(&parsed.query);
-    }
-
-    // A bare "settings" opens the system's settings app (the app's own Settings when there's none).
-    if settings::is_bare(&parsed.query) {
-        return match catalog.system_settings_app() {
-            Some(app) => Decision::Launch {
-                app_id: app.id.clone(),
-            },
-            None => Decision::OpenSetting {
-                setting_id: "zephyr.settings".into(),
-            },
-        };
-    }
-
-    // "wifi settings": the page, unless an app has exactly this name.
-    if let Some(found) = catalog.setting_intent(&parsed.query).first() {
-        return Decision::OpenSetting {
-            setting_id: found.setting.id.to_string(),
-        };
-    }
-
-    if let Some(app) = catalog.preferred(&parsed.query) {
-        return Decision::Launch {
-            app_id: app.id.clone(),
-        };
-    }
-
-    web(&parsed.query)
+/// Whether a web search of `input` goes against what plain Enter does with it: launching an
+/// app or opening a settings page. Such a search is remembered, and Enter searches the
+/// text from then on.
+pub fn search_overrides_enter(input: &str, catalog: Catalog<'_>) -> bool {
+    let unlearned = Catalog {
+        overrides: &[],
+        ..catalog
+    };
+    matches!(
+        read(input, &unlearned).kind,
+        Kind::Free(Free {
+            lead: Lead::Pages(_) | Lead::App(_),
+            ..
+        })
+    )
 }
 
 /// A link opens as typed; anything else is searched.
@@ -218,9 +417,8 @@ fn ensure_scheme(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::apps::{App, Catalog};
+    use crate::apps::LaunchEntry;
     use crate::files::FileIndex;
-    use crate::settings::{Setting, Target};
 
     const SETTINGS: &[Setting] = &[
         Setting {
@@ -243,249 +441,424 @@ mod tests {
         },
     ];
 
-    fn no_files() -> &'static FileIndex {
-        static EMPTY: std::sync::LazyLock<FileIndex> = std::sync::LazyLock::new(FileIndex::default);
-        &EMPTY
+    /// What one fixture has installed, saved and learned.
+    #[derive(Default)]
+    struct World {
+        apps: Vec<App>,
+        bookmarks: Vec<Bookmark>,
+        files: FileIndex,
+        file_opens: Vec<LaunchEntry>,
+        overrides: Vec<String>,
     }
 
-    fn none() -> Catalog<'static> {
-        installed(&[], &[])
-    }
+    impl World {
+        fn catalog(&self) -> Catalog<'_> {
+            Catalog {
+                apps: &self.apps,
+                settings: SETTINGS,
+                files: &self.files,
+                bookmarks: &self.bookmarks,
+                launches: &[],
+                file_opens: &self.file_opens,
+                overrides: &self.overrides,
+                setting_opens: &[],
+                now: 0,
+            }
+        }
 
-    fn installed<'a>(apps: &'a [App], overrides: &'a [String]) -> Catalog<'a> {
-        Catalog {
-            apps,
-            settings: SETTINGS,
-            files: no_files(),
-            launches: &[],
-            file_opens: &[],
-            overrides,
-            setting_opens: &[],
-            now: 0,
+        fn sent_to_the_web(mut self, text: &str) -> Self {
+            self.overrides.push(text.into());
+            self
         }
     }
 
-    fn excel() -> Vec<App> {
-        vec![App {
-            id: "excel-id".into(),
-            name: "Excel".into(),
-        }]
+    /// A world with these apps, each one's id its name in lower case.
+    fn apps(names: &[&str]) -> World {
+        World {
+            apps: names
+                .iter()
+                .map(|name| App {
+                    id: name.to_lowercase(),
+                    name: (*name).into(),
+                })
+                .collect(),
+            ..World::default()
+        }
     }
 
-    fn search(query: &str) -> Decision {
-        Decision::Search {
-            query: query.into(),
+    const MUSIC: &str = "https://music.example/";
+
+    fn bookmarked(mut world: World, titles: &[&str]) -> World {
+        world.bookmarks = titles
+            .iter()
+            .map(|title| Bookmark {
+                title: (*title).into(),
+                url: format!(
+                    "https://{}.example/",
+                    title.to_lowercase().replace(' ', "-")
+                ),
+                folder: String::new(),
+                source: String::new(),
+            })
+            .collect();
+        world
+    }
+
+    /// The system's own settings app, as this platform names it.
+    const SYSTEM_SETTINGS: &str = if cfg!(windows) {
+        "Settings"
+    } else {
+        "System Settings"
+    };
+
+    /// What Enter comes to, whether a row was picked or `decide` was asked.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum Enter {
+        Search(String),
+        Link(String),
+        Launch(String),
+        Setting(String),
+        File(String),
+        Bookmark(String),
+        Copy(String),
+        NewNote(String),
+        Nothing,
+    }
+
+    fn search(text: &str) -> Enter {
+        Enter::Search(text.into())
+    }
+
+    fn link(url: &str) -> Enter {
+        Enter::Link(url.into())
+    }
+
+    fn launch(app_id: &str) -> Enter {
+        Enter::Launch(app_id.into())
+    }
+
+    fn setting(setting_id: &str) -> Enter {
+        Enter::Setting(setting_id.into())
+    }
+
+    fn enter_of(decision: Decision) -> Enter {
+        match decision {
+            Decision::Search { query } => Enter::Search(query),
+            Decision::Link { url } => Enter::Link(url),
+            Decision::Launch { app_id } => Enter::Launch(app_id),
+            Decision::OpenSetting { setting_id } => Enter::Setting(setting_id),
+            Decision::OpenFile { path } => Enter::File(path),
+            Decision::Empty | Decision::Rejected { .. } => Enter::Nothing,
+        }
+    }
+
+    fn rows(text: &str, world: &World) -> crate::suggest::SuggestResponse {
+        tauri::async_runtime::block_on(crate::suggest::gather(text, &[], world.catalog(), false))
+    }
+
+    /// Plain Enter: what `decide` does with no row selected.
+    fn plain_enter(text: &str, world: &World) -> Enter {
+        enter_of(decide(text, true, world.catalog()))
+    }
+
+    /// Enter on the row the bar selects for `text` before the user moves: the one `gather`
+    /// preselects, or the web row the bar puts on top of free text when it preselects none.
+    fn enter_on_the_selected_row(text: &str, world: &World) -> Enter {
+        let response = rows(text, world);
+        let row = response
+            .preselect
+            .and_then(|index| response.items.get(index));
+        match row {
+            Some(row) => match row.kind.as_str() {
+                "app" => Enter::Launch(row.app_id.clone().unwrap()),
+                "setting" => Enter::Setting(row.setting_id.clone().unwrap()),
+                "file" => Enter::File(row.path.clone().unwrap()),
+                "bookmark" => Enter::Bookmark(row.query.clone()),
+                "answer" => Enter::Copy(row.label.clone()),
+                "noteNew" => Enter::NewNote(row.query.clone()),
+                other => panic!("{text}: no Enter known for a {other} row"),
+            },
+            None if response.target.is_some() && !response.text.is_empty() => {
+                enter_of(web(&response.text))
+            }
+            None => Enter::Nothing,
+        }
+    }
+
+    /// Every fixture's text has one reading, so plain Enter and Enter on the selected row
+    /// both come to what is listed here.
+    #[test]
+    fn enter_and_the_selected_row_follow_one_ranking() {
+        let root = std::env::temp_dir().join(format!("zephyr-query-{}", std::process::id()));
+        let documents = root.join("Documents");
+        std::fs::create_dir_all(&documents).unwrap();
+        let budget = documents.join("budget.xlsx");
+        std::fs::write(&budget, b"").unwrap();
+        let budget = budget.to_string_lossy().into_owned();
+        let with_files = || World {
+            files: FileIndex::with_paths(
+                vec![root.clone()],
+                &[(
+                    &*format!("Documents{}budget.xlsx", std::path::MAIN_SEPARATOR),
+                    false,
+                )],
+            ),
+            ..World::default()
+        };
+        let file = || Enter::File(budget.clone());
+
+        let fixtures: Vec<(World, Vec<(&str, Enter)>)> = vec![
+            (
+                World::default(),
+                vec![
+                    ("", Enter::Nothing),
+                    ("   ", Enter::Nothing),
+                    ("crispr", search("crispr")),
+                    ("C++ templates", search("C++ templates")),
+                    ("hello!world", search("hello!world")),
+                    ("budget", search("budget")),
+                    // Only scope words are bangs; the rest stay in the text.
+                    ("crispr !pm", search("crispr !pm")),
+                    ("cats !w", search("cats !w")),
+                    ("!", search("!")),
+                    ("example.com", link("https://example.com")),
+                    ("example.com/docs", link("https://example.com/docs")),
+                    ("https://example.com", link("https://example.com")),
+                    ("localhost:1420", link("https://localhost:1420")),
+                    // A settings word at either end asks for the page.
+                    ("display settings", setting("win.display")),
+                    ("settings display", setting("win.display")),
+                    ("displays prefs", setting("win.display")),
+                    (
+                        "iphone display settings not working",
+                        search("iphone display settings not working"),
+                    ),
+                    // A page named exactly, without a settings word, still searches.
+                    ("display", search("display")),
+                    ("dark mode", search("dark mode")),
+                    // With no system settings app, a bare "settings" opens the app's own.
+                    ("settings", setting("zephyr.settings")),
+                    ("!set dark mode", setting("win.colors")),
+                    ("!set dark", setting("win.colors")),
+                    ("display !settings", setting("win.display")),
+                    ("!set wallpaper", Enter::Nothing),
+                    ("!set", Enter::Nothing),
+                    ("!app", Enter::Nothing),
+                    ("!f", Enter::Nothing),
+                    ("!bm", Enter::Nothing),
+                    ("!bm music", Enter::Nothing),
+                    ("!note", Enter::Nothing),
+                    ("!type", Enter::Nothing),
+                    ("!emoji", Enter::Nothing),
+                    ("wave !emoji", Enter::Nothing),
+                ],
+            ),
+            (
+                apps(&["Excel"]),
+                vec![
+                    ("exc", launch("excel")),
+                    ("excel pivot tables", search("excel pivot tables")),
+                    ("cel !app", launch("excel")),
+                    ("!app xl", Enter::Nothing),
+                    ("!app", Enter::Nothing),
+                ],
+            ),
+            // Text sent to the web on purpose stays there.
+            (
+                apps(&["Excel"]).sent_to_the_web("excel"),
+                vec![("excel", search("excel")), ("exc", launch("excel"))],
+            ),
+            (
+                World::default().sent_to_the_web("display settings"),
+                vec![("display settings", search("display settings"))],
+            ),
+            // An app named exactly the text wins over the page it asks for.
+            (
+                apps(&["Display Settings"]),
+                vec![("display settings", launch("display settings"))],
+            ),
+            (
+                apps(&[SYSTEM_SETTINGS]),
+                vec![("settings", launch(&SYSTEM_SETTINGS.to_lowercase()))],
+            ),
+            (
+                apps(&["Visual Studio Code", "VSCodium"]),
+                vec![
+                    ("vs", launch("vscodium")),
+                    ("vsc", launch("vscodium")),
+                    ("!app code", launch("visual studio code")),
+                    ("!app zzz", Enter::Nothing),
+                ],
+            ),
+            (
+                apps(&["DisplayFusion"]),
+                vec![("display", launch("displayfusion"))],
+            ),
+            // A link stays a link whatever is installed.
+            (
+                apps(&["example.com"]),
+                vec![("example.com", link("https://example.com"))],
+            ),
+            (
+                with_files(),
+                vec![
+                    ("!f budget", file()),
+                    ("budg !files", file()),
+                    ("!f taxes", Enter::Nothing),
+                    ("!f", Enter::Nothing),
+                    ("budget", search("budget")),
+                ],
+            ),
+            // A file opened before shows under free text and in the empty scope, and takes
+            // Enter in neither.
+            (
+                World {
+                    file_opens: vec![LaunchEntry {
+                        app_id: budget.clone(),
+                        uses: 1,
+                        last_used: 0,
+                    }],
+                    ..with_files()
+                },
+                vec![("budget", search("budget")), ("!f", Enter::Nothing)],
+            ),
+            (
+                bookmarked(World::default(), &["Music", "Mail"]),
+                vec![
+                    // Only an exact title leads; other matches never take Enter.
+                    ("mus", search("mus")),
+                    ("!bm", Enter::Nothing),
+                    ("!bm zzz", Enter::Nothing),
+                ],
+            ),
+            // An app and a settings page both come before a bookmark of the same name.
+            (
+                bookmarked(apps(&["Music"]), &["Music"]),
+                vec![("music", launch("music"))],
+            ),
+            (
+                bookmarked(World::default(), &["Display Settings"]),
+                vec![("display settings", setting("win.display"))],
+            ),
+        ];
+
+        for (world, texts) in &fixtures {
+            for (text, expected) in texts {
+                assert_eq!(&plain_enter(text, world), expected, "plain Enter: {text}");
+                assert_eq!(
+                    &enter_on_the_selected_row(text, world),
+                    expected,
+                    "the selected row: {text}"
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The readings whose selected row does something plain Enter doesn't: the text, the
+    /// row's Enter, then plain Enter.
+    #[test]
+    fn plain_enter_leaves_these_rows_to_the_bar() {
+        let saved = bookmarked(World::default(), &["Music", "Mail"]);
+        let apart = [
+            // A bookmark's and an answer's rows take Enter; plain Enter searches the text.
+            (
+                &saved,
+                "music",
+                Enter::Bookmark(MUSIC.into()),
+                search("music"),
+            ),
+            (
+                &World::default(),
+                "12 * 7",
+                Enter::Copy("84".into()),
+                search("12 * 7"),
+            ),
+            // The bookmark and note scopes open from their rows only.
+            (
+                &saved,
+                "!bm mus",
+                Enter::Bookmark(MUSIC.into()),
+                Enter::Nothing,
+            ),
+            (
+                &World::default(),
+                "!note shopping",
+                Enter::NewNote("shopping".into()),
+                Enter::Nothing,
+            ),
+        ];
+        for (world, text, on_row, plain) in apart {
+            assert_eq!(enter_on_the_selected_row(text, world), on_row, "{text}");
+            assert_eq!(plain_enter(text, world), plain, "{text}");
+        }
+    }
+
+    /// Port and address rows are read from this computer, so only plain Enter is checked.
+    #[test]
+    fn a_port_or_address_question_never_launches_an_app() {
+        let world = apps(&["Ports Monitor", "IP Scanner"]);
+        assert_eq!(plain_enter("ip sc", &world), launch("ip scanner"));
+        for text in ["ip", "my ip", "ports", "port 3000", ":3000"] {
+            assert_eq!(plain_enter(text, &world), search(text), "{text}");
         }
     }
 
     #[test]
-    fn an_app_name_launches_and_free_text_still_searches() {
-        let apps = excel();
-        assert_eq!(
-            decide("exc", true, installed(&apps, &[])),
-            Decision::Launch {
-                app_id: "excel-id".into()
-            }
-        );
-        assert_eq!(
-            decide("excel pivot tables", true, installed(&apps, &[])),
-            search("excel pivot tables")
-        );
+    fn a_scope_with_no_match_says_so_in_the_list_and_on_enter() {
+        let world = apps(&["Excel"]);
+        for (text, message) in [
+            ("!app xl", "No app matches xl"),
+            ("!set wallpaper", "No setting matches wallpaper"),
+            ("!f taxes", "No file matches taxes"),
+        ] {
+            assert_eq!(
+                decide(text, true, world.catalog()),
+                Decision::Rejected {
+                    message: message.into()
+                }
+            );
+            assert_eq!(rows(text, &world).notice.as_deref(), Some(message));
+        }
     }
 
     #[test]
     fn a_picked_suggestion_searches_even_when_it_names_an_app() {
-        let apps = excel();
+        let world = apps(&["Excel"]);
+        let picked = |text: &str| decide(text, false, world.catalog());
         assert_eq!(
-            decide("excel", false, installed(&apps, &[])),
-            search("excel")
+            picked("excel"),
+            Decision::Search {
+                query: "excel".into()
+            }
         );
+        assert_eq!(
+            picked("example.com"),
+            Decision::Link {
+                url: "https://example.com".into()
+            }
+        );
+        assert_eq!(picked("!app"), Decision::Empty);
     }
 
     #[test]
-    fn a_learned_override_keeps_the_text_on_the_web() {
-        static OVERRIDES: std::sync::LazyLock<Vec<String>> =
-            std::sync::LazyLock::new(|| vec!["excel".to_string()]);
-        let apps = excel();
-        assert_eq!(
-            decide("excel", true, installed(&apps, &OVERRIDES)),
-            search("excel")
-        );
+    fn a_search_overrides_enter_when_enter_would_launch_or_open_a_page() {
+        let world = apps(&["Excel", "IP Scanner"]);
+        let overrides = |text: &str| search_overrides_enter(text, world.catalog());
+        assert!(overrides("excel"));
+        assert!(overrides("display settings"));
+        assert!(!overrides("excel pivot tables"));
+        assert!(!overrides("example.com"));
+        assert!(!overrides("settings"));
+        assert!(!overrides("ip"));
+        assert!(!overrides("!app excel"));
+        // Text already learned still counts, so searching it again keeps it learned.
+        let learned = apps(&["Excel"]).sent_to_the_web("excel");
+        assert!(search_overrides_enter("excel", learned.catalog()));
     }
 
     #[test]
-    fn a_settings_word_opens_the_page_unless_sent_to_the_web_before() {
-        let decide_with = |text: &str, apps: &[App], overrides: &[String]| {
-            decide(text, true, installed(apps, overrides))
-        };
-        let page = Decision::OpenSetting {
-            setting_id: "win.display".into(),
-        };
-        assert_eq!(decide_with("display settings", &[], &[]), page);
-        assert_eq!(decide_with("settings display", &[], &[]), page);
-        assert_eq!(decide_with("displays prefs", &[], &[]), page);
-        // Picking the web row once keeps this text on the web.
-        let sent = ["display settings".to_string()];
-        assert_eq!(
-            decide_with("display settings", &[], &sent),
-            search("display settings")
-        );
-        assert_eq!(
-            decide_with("iphone display settings not working", &[], &[]),
-            search("iphone display settings not working")
-        );
-        // An exact page name without a settings word still searches.
-        assert_eq!(decide_with("display", &[], &[]), search("display"));
-        // An app named exactly the text wins.
-        let named = [App {
-            id: "ds".into(),
-            name: "Display Settings".into(),
-        }];
-        assert_eq!(
-            decide_with("display settings", &named, &[]),
-            Decision::Launch {
-                app_id: "ds".into()
-            }
-        );
-    }
-
-    #[test]
-    fn a_bare_settings_word_opens_the_system_settings_app() {
-        let system = [App {
-            id: "system-settings".into(),
-            name: if cfg!(windows) {
-                "Settings"
-            } else {
-                "System Settings"
-            }
-            .into(),
-        }];
-        assert_eq!(
-            decide("settings", true, installed(&system, &[])),
-            Decision::Launch {
-                app_id: "system-settings".into()
-            }
-        );
-        assert_eq!(
-            decide("settings", true, none()),
-            Decision::OpenSetting {
-                setting_id: "zephyr.settings".into()
-            }
-        );
-    }
-
-    #[test]
-    fn a_port_or_address_question_never_launches_an_app() {
-        let apps = [
-            App {
-                id: "ports".into(),
-                name: "Ports Monitor".into(),
-            },
-            App {
-                id: "scanner".into(),
-                name: "IP Scanner".into(),
-            },
-        ];
-        let catalog = installed(&apps, &[]);
-        assert_eq!(
-            decide("ip sc", true, catalog),
-            Decision::Launch {
-                app_id: "scanner".into()
-            }
-        );
-        for text in ["ip", "my ip", "ports", "port 3000", ":3000"] {
-            assert_eq!(decide(text, true, catalog), search(text), "{text}");
-        }
-    }
-
-    #[test]
-    fn the_app_scope_launches_the_best_match_or_says_none() {
-        let apps = excel();
-        let catalog = installed(&apps, &[]);
-        assert_eq!(
-            decide("!app xl", true, catalog),
-            Decision::Rejected {
-                message: "No app matches xl".into()
-            }
-        );
-        assert_eq!(
-            decide("cel !app", true, catalog),
-            Decision::Launch {
-                app_id: "excel-id".into()
-            }
-        );
-        assert_eq!(decide("!app", true, catalog), Decision::Empty);
-    }
-
-    #[test]
-    fn the_settings_scope_opens_the_best_match_and_free_text_never_does() {
-        let decide_text = |text: &str| decide(text, true, none());
-        assert_eq!(
-            decide_text("!set dark mode"),
-            Decision::OpenSetting {
-                setting_id: "win.colors".into()
-            }
-        );
-        assert_eq!(
-            decide_text("display !settings"),
-            Decision::OpenSetting {
-                setting_id: "win.display".into()
-            }
-        );
-        assert_eq!(
-            decide_text("!set wallpaper"),
-            Decision::Rejected {
-                message: "No setting matches wallpaper".into()
-            }
-        );
-        assert_eq!(decide_text("!set"), Decision::Empty);
-        // Unscoped, Enter keeps searching even when the text names a setting exactly.
-        assert_eq!(decide_text("display"), search("display"));
-        assert_eq!(decide_text("dark mode"), search("dark mode"));
-    }
-
-    #[test]
-    fn the_file_scope_opens_the_best_match_and_free_text_never_does() {
-        let root = std::env::temp_dir().join("zephyr-query-files");
-        let files = FileIndex::with_paths(
-            vec![root.clone()],
-            &[(
-                &*format!("Documents{}budget.xlsx", std::path::MAIN_SEPARATOR),
-                false,
-            )],
-        );
-        let catalog = Catalog {
-            files: &files,
-            ..none()
-        };
-        let decide_text = |text: &str| decide(text, true, catalog);
-        let expected = root
-            .join("Documents")
-            .join("budget.xlsx")
-            .to_string_lossy()
-            .into_owned();
-        assert_eq!(
-            decide_text("!f budget"),
-            Decision::OpenFile {
-                path: expected.clone()
-            }
-        );
-        assert_eq!(
-            decide_text("budg !files"),
-            Decision::OpenFile { path: expected }
-        );
-        assert_eq!(
-            decide_text("!f taxes"),
-            Decision::Rejected {
-                message: "No file matches taxes".into()
-            }
-        );
-        assert_eq!(decide_text("!f"), Decision::Empty);
-        assert_eq!(decide_text("budget"), search("budget"));
-    }
-
-    #[test]
-    fn emoji_is_a_scope() {
+    fn only_scope_words_are_bangs() {
         assert!(is_scope("emoji"));
         assert!(!is_scope("emojis"));
         assert_eq!(
@@ -502,12 +875,6 @@ mod tests {
                 scope: Some("emoji".into()),
             }
         );
-        assert_eq!(decide("!emoji", true, none()), Decision::Empty);
-        assert_eq!(decide("wave !emoji", true, none()), Decision::Empty);
-    }
-
-    #[test]
-    fn only_scope_words_are_bangs() {
         assert_eq!(
             parse_input("crispr !pm"),
             Parsed {
@@ -515,214 +882,12 @@ mod tests {
                 scope: None,
             }
         );
-        assert_eq!(decide("crispr !wiki", true, none()), search("crispr !wiki"));
-        assert_eq!(decide("!", true, none()), search("!"));
     }
 
     #[test]
-    fn urls_open_directly() {
-        let link = |text: &str| match decide(text, true, none()) {
-            Decision::Link { url } => url,
-            other => panic!("expected a link, got {other:?}"),
-        };
-        assert_eq!(link("example.com/docs"), "https://example.com/docs");
-        assert_eq!(link("https://example.com"), "https://example.com");
-        assert!(link("localhost:1420").starts_with("https://localhost:1420"));
-    }
-
-    #[test]
-    fn ordinary_words_and_punctuation_stay_searches() {
-        assert_eq!(
-            decide("C++ templates", true, none()),
-            search("C++ templates")
-        );
+    fn numbers_and_punctuation_are_not_links() {
         assert!(!looks_like_url("3.14"));
         assert!(!looks_like_url("hello!world"));
-        assert_eq!(decide("hello!world", true, none()), search("hello!world"));
-    }
-
-    /// What Enter comes to, whether a row was picked or `decide` was asked.
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    enum Enter {
-        Search(String),
-        Link(String),
-        Launch(String),
-        Setting(String),
-        File(String),
-        Copy(String),
-        Nothing,
-    }
-
-    fn enter_of(decision: Decision) -> Enter {
-        match decision {
-            Decision::Search { query } => Enter::Search(query),
-            Decision::Link { url } => Enter::Link(url),
-            Decision::Launch { app_id } => Enter::Launch(app_id),
-            Decision::OpenSetting { setting_id } => Enter::Setting(setting_id),
-            Decision::OpenFile { path } => Enter::File(path),
-            Decision::Empty | Decision::Rejected { .. } => Enter::Nothing,
-        }
-    }
-
-    /// Enter on the row the bar selects for `text` before the user moves: the one `gather`
-    /// preselects, or the web row the bar puts on top of free text when it preselects none.
-    fn enter_on_the_selected_row(text: &str, catalog: Catalog<'_>) -> Enter {
-        let response =
-            tauri::async_runtime::block_on(crate::suggest::gather(text, &[], catalog, false));
-        let row = response
-            .preselect
-            .and_then(|index| response.items.get(index));
-        match row {
-            Some(row) => match row.kind.as_str() {
-                "app" => Enter::Launch(row.app_id.clone().unwrap()),
-                "setting" => Enter::Setting(row.setting_id.clone().unwrap()),
-                "file" => Enter::File(row.path.clone().unwrap()),
-                "answer" => Enter::Copy(row.label.clone()),
-                other => panic!("{text}: no Enter known for a {other} row"),
-            },
-            None if response.target.is_some() && !response.text.is_empty() => {
-                enter_of(web(&response.text))
-            }
-            None => Enter::Nothing,
-        }
-    }
-
-    #[test]
-    fn plain_enter_does_what_the_selected_row_does() {
-        let excel = excel();
-        let editors = [
-            App {
-                id: "code".into(),
-                name: "Visual Studio Code".into(),
-            },
-            App {
-                id: "vscodium".into(),
-                name: "VSCodium".into(),
-            },
-        ];
-        let named = |name: &str| {
-            [App {
-                id: name.to_lowercase(),
-                name: name.into(),
-            }]
-        };
-        let (page_app, fusion, site_app) = (
-            named("Display Settings"),
-            named("DisplayFusion"),
-            named("example.com"),
-        );
-        let system = named(if cfg!(windows) {
-            "Settings"
-        } else {
-            "System Settings"
-        });
-        let sent_excel = ["excel".to_string()];
-        let sent_page = ["display settings".to_string()];
-
-        let root = std::env::temp_dir().join("zephyr-query-agreement");
-        let files = FileIndex::with_paths(
-            vec![root.clone()],
-            &[(
-                &*format!("Documents{}budget.xlsx", std::path::MAIN_SEPARATOR),
-                false,
-            )],
-        );
-        let with_files = Catalog {
-            files: &files,
-            ..none()
-        };
-        let opened = [crate::apps::LaunchEntry {
-            app_id: root
-                .join("Documents")
-                .join("budget.xlsx")
-                .to_string_lossy()
-                .into_owned(),
-            uses: 1,
-            last_used: 0,
-        }];
-        let with_opened = Catalog {
-            file_opens: &opened,
-            ..with_files
-        };
-
-        let fixtures: Vec<(Catalog<'_>, &[&str])> = vec![
-            (
-                none(),
-                &[
-                    "display settings",
-                    "settings display",
-                    "displays prefs",
-                    "iphone display settings not working",
-                    "display",
-                    "dark mode",
-                    "settings",
-                    "!set dark mode",
-                    "!set dark",
-                    "display !settings",
-                    "!set wallpaper",
-                    "!set",
-                    "!type",
-                    "!emoji",
-                    "wave !emoji",
-                    "crispr",
-                    "crispr !pm",
-                    "crispr !wiki",
-                    "cats !w",
-                    "!",
-                    "example.com",
-                    "example.com/docs",
-                    "https://example.com",
-                    "localhost:1420",
-                    "C++ templates",
-                    "hello!world",
-                    "12 * 7",
-                    "budget",
-                ],
-            ),
-            (
-                installed(&excel, &[]),
-                &["exc", "excel pivot tables", "!app xl", "cel !app", "!app"],
-            ),
-            (installed(&excel, &sent_excel), &["excel"]),
-            (installed(&[], &sent_page), &["display settings"]),
-            (installed(&page_app, &[]), &["display settings"]),
-            (installed(&system, &[]), &["settings"]),
-            (
-                installed(&editors, &[]),
-                &["vs", "!app code", "!app zzz", "!app"],
-            ),
-            (installed(&fusion, &[]), &["display"]),
-            (installed(&site_app, &[]), &["example.com"]),
-            (
-                with_files,
-                &["!f budget", "budg !files", "!f taxes", "!f", "budget"],
-            ),
-            (with_opened, &["budget", "!f"]),
-        ];
-
-        // Where plain Enter and the selected row part ways: the text, what the row does,
-        // what `decide` does.
-        let apart = [
-            // An answer's row copies it; plain Enter searches the sum.
-            (
-                "12 * 7",
-                Enter::Copy("84".into()),
-                Enter::Search("12 * 7".into()),
-            ),
-        ];
-
-        for (catalog, texts) in fixtures {
-            for text in texts {
-                let row = enter_on_the_selected_row(text, catalog);
-                let plain = enter_of(decide(text, true, catalog));
-                match apart.iter().find(|(known, ..)| known == text) {
-                    Some((_, on_row, on_plain)) => {
-                        assert_eq!((&row, &plain), (on_row, on_plain), "{text}");
-                    }
-                    None => assert_eq!(row, plain, "{text}"),
-                }
-            }
-        }
     }
 
     #[test]

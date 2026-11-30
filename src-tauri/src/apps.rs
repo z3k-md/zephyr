@@ -4,6 +4,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::bookmarks::Bookmark;
+
 /// Bang words that scope the bar to apps.
 pub const SCOPE_TRIGGERS: &[&str] = &["app", "apps"];
 
@@ -33,13 +35,41 @@ pub fn is_scope(trigger: &str) -> bool {
     SCOPE_TRIGGERS.contains(&trigger)
 }
 
+/// Browser bookmarks as local matching reads them: the browsers' own files in the app, a
+/// fixed list in tests.
+pub trait Bookmarks: Sync {
+    /// The bookmark titled exactly `text` (any case).
+    fn named(&self, text: &str) -> Option<Bookmark>;
+    /// Bookmarks matching `text`, best first; with no text, the first ones.
+    fn matching(&self, text: &str, limit: usize) -> Vec<Bookmark>;
+}
+
+#[cfg(test)]
+impl Bookmarks for Vec<Bookmark> {
+    fn named(&self, text: &str) -> Option<Bookmark> {
+        let text = text.trim();
+        self.iter()
+            .find(|bookmark| !text.is_empty() && bookmark.title.eq_ignore_ascii_case(text))
+            .cloned()
+    }
+
+    fn matching(&self, text: &str, limit: usize) -> Vec<Bookmark> {
+        crate::bookmarks::rank(self, text, limit)
+    }
+}
+
+/// A catalog's bookmarks for tests that have none.
+#[cfg(test)]
+pub static NO_BOOKMARKS: Vec<Bookmark> = Vec::new();
+
 /// What local matching needs to know, borrowed from the app index, the settings catalog, the
-/// file index and saved state.
+/// file index, the browsers' bookmarks and saved state.
 #[derive(Clone, Copy)]
 pub struct Catalog<'a> {
     pub apps: &'a [App],
     pub settings: &'a [crate::settings::Setting],
     pub files: &'a crate::files::FileIndex,
+    pub bookmarks: &'a dyn Bookmarks,
     pub launches: &'a [LaunchEntry],
     /// Files opened from the bar, keyed by full path.
     pub file_opens: &'a [LaunchEntry],
@@ -54,13 +84,9 @@ impl<'a> Catalog<'a> {
         ranked(self.apps, self.launches, query, self.now, limit)
     }
 
-    pub fn preferred(&self, query: &str) -> Option<&'a App> {
-        preferred(self.apps, self.launches, self.overrides, query, self.now)
-    }
-
-    /// Like `preferred`, but ignoring learned overrides: would this text have launched an app?
-    pub fn would_launch(&self, query: &str) -> bool {
-        preferred(self.apps, self.launches, &[], query, self.now).is_some()
+    /// `now` as a moment, for answers about the time.
+    pub fn clock(&self) -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::from_timestamp(self.now, 0).unwrap_or_default()
     }
 
     /// Whether this text was sent to the web on purpose before.
@@ -242,30 +268,8 @@ pub fn recent<'a>(
     all.into_iter().map(|(app, _)| app).collect()
 }
 
-/// The app Enter should launch for unscoped free text, if any.
-pub fn preferred<'a>(
-    apps: &'a [App],
-    launches: &[LaunchEntry],
-    overrides: &[String],
-    query: &str,
-    now: i64,
-) -> Option<&'a App> {
-    let query = query.trim();
-    if query.chars().count() < 2 {
-        return None;
-    }
-    let lowered = query.to_lowercase();
-    if overrides.iter().any(|entry| entry == &lowered) {
-        return None;
-    }
-    ranked(apps, launches, query, now, 1)
-        .into_iter()
-        .next()
-        .filter(|(_, found)| found.is_strong())
-        .map(|(app, _)| app)
-}
-
-/// `preferred`, from matches already ranked for this query (best first).
+/// The app Enter should launch for unscoped free text, if any, from the matches ranked
+/// for it (best first).
 pub fn preferred_of<'a>(
     matches: &[(&'a App, Strength)],
     overrides: &[String],
@@ -738,6 +742,16 @@ mod tests {
         assert_eq!(strength("Photoshop", "phsp"), Some(Strength::Subsequence));
         assert_eq!(strength("Notion", "notion api"), None);
         assert_eq!(strength("Notion", "  "), None);
+    }
+
+    fn preferred<'a>(
+        apps: &'a [App],
+        launches: &[LaunchEntry],
+        overrides: &[String],
+        query: &str,
+        now: i64,
+    ) -> Option<&'a App> {
+        preferred_of(&ranked(apps, launches, query, now, 1), overrides, query)
     }
 
     #[test]

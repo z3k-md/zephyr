@@ -3,6 +3,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use super::{blocking, record};
 use crate::apps::{self, Catalog};
+use crate::bookmarks::{self, Bookmark};
 use crate::files;
 use crate::query::{self, Decision, DispatchOutcome};
 use crate::settings::{self, Target};
@@ -47,11 +48,25 @@ pub async fn warm_suggestions() {
     suggest::warm().await;
 }
 
+/// Bookmarks read from the browsers' own files.
+struct BrowserBookmarks;
+
+impl apps::Bookmarks for BrowserBookmarks {
+    fn named(&self, text: &str) -> Option<Bookmark> {
+        bookmarks::exact(text)
+    }
+
+    fn matching(&self, text: &str, limit: usize) -> Vec<Bookmark> {
+        bookmarks::search(text, limit)
+    }
+}
+
 fn catalog<'a>(installed: &'a [apps::App], snapshot: &'a Persisted) -> Catalog<'a> {
     Catalog {
         apps: installed,
         settings: settings::catalog(),
         files: files::index(),
+        bookmarks: &BrowserBookmarks,
         launches: &snapshot.launches,
         file_opens: &snapshot.file_opens,
         overrides: &snapshot.app_overrides,
@@ -129,19 +144,10 @@ pub async fn dispatch(
     let installed = apps::index().snapshot();
     let catalog = catalog(&installed, &snapshot);
     let decision = query::decide(&query, interpret, catalog);
-    // Text that would have launched an app but went to the web from its row was meant for
-    // the web; remember it so plain Enter stops launching the app for it.
-    let typed = query::parse_input(&query).query;
-    let overrode_app = catalog.would_launch(&typed)
-        || (!catalog.overridden(&typed)
-            && !settings::intent(
-                catalog.settings,
-                &typed,
-                catalog.setting_opens,
-                catalog.now,
-                1,
-            )
-            .is_empty());
+    // Text that plain Enter takes to an app or a settings page but that went to the web from
+    // its row was meant for the web; remember it so Enter searches it from then on.
+    let meant_for_web = matches!(decision, Decision::Search { .. })
+        && query::search_overrides_enter(&query, catalog);
 
     let (text, url, link) = match decision {
         Decision::Search { query } => {
@@ -161,8 +167,8 @@ pub async fn dispatch(
     window::hide_bar(&app);
     record(&app, &state, "history", |persisted| {
         persisted.record(&text, link, now_secs());
-        if overrode_app && !link {
-            persisted.record_app_override(&typed);
+        if meant_for_web {
+            persisted.record_app_override(&text);
         }
     });
     log::info!("opened a {}", if link { "link" } else { "search" });
