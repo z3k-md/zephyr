@@ -11,6 +11,7 @@ src-tauri/src/state.rs
 src-tauri/src/saved.rs
 src-tauri/src/startup.rs
 src-tauri/src/login_task.rs
+src-tauri/src/autostart.rs
 src/settings/BootChoice.vue
 src-tauri/src/tray.rs
 src-tauri/src/web.rs

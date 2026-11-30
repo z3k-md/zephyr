@@ -1,11 +1,9 @@
-use tauri::{AppHandle, Manager, State};
-use tauri_plugin_autostart::ManagerExt;
+use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
 use super::{blocking, publish, save, save_now};
 use crate::shortcut;
 use crate::state::{AppState, Persisted};
-use crate::util::LogErr;
 use crate::window;
 
 /// Opens first-run setup again (Settings › General › Run setup again).
@@ -112,19 +110,12 @@ pub async fn save_settings(
     launch_at_startup: bool,
 ) -> Result<Persisted, String> {
     blocking(move || {
-        let previous = app.state::<AppState>().snapshot()?;
+        // The summon shortcut can only be checked by registering it, so `shortcut::apply`
+        // does that before it saves. Starting at sign-in then follows what was saved.
         shortcut::apply(&app, |persisted| {
             persisted.set_general(summon_shortcut.clone(), launch_at_startup)
         })?;
-        if let Err(err) = apply_autostart(&app, launch_at_startup, previous.instant_startup) {
-            // Launch at startup didn't take, so the setting and the shortcut go back too.
-            shortcut::apply(&app, |persisted| {
-                persisted.set_general(previous.summon_shortcut.clone(), previous.launch_at_startup)
-            })
-            .log_err("couldn't put the general settings back");
-            return Err(err);
-        }
-        publish(&app)
+        start_at_sign_in(&app, publish(&app)?)
     })
     .await
 }
@@ -134,54 +125,26 @@ pub async fn save_settings(
 #[tauri::command]
 pub async fn save_instant_startup(app: AppHandle, enabled: bool) -> Result<Persisted, String> {
     blocking(move || {
-        let state = app.state::<AppState>();
-        let current = state.snapshot()?;
-        apply_autostart(&app, current.launch_at_startup, enabled)?;
-        save_now(&app, |persisted| {
+        let saved = save_now(&app, |persisted| {
             persisted.instant_startup = enabled;
             Ok(())
-        })
+        })?;
+        start_at_sign_in(&app, saved)
     })
     .await
 }
 
-/// Starts the app at sign-in, or stops doing so. Normally that's the system's startup list
-/// (the Run key on Windows). `instant` (Windows only, opt-in) uses a Task Scheduler logon
-/// task instead, which starts right at sign-in, skipping Windows' delay for the startup
-/// list; Defender's behavior scan can mistake that for malware persistence, so it's never
-/// the default. Only one of the two is ever set up. Dev builds leave this to the installed
-/// app, so the login item never points at a debug build.
-pub fn apply_autostart(app: &AppHandle, enabled: bool, instant: bool) -> Result<(), String> {
-    if cfg!(debug_assertions) {
-        return Ok(());
+/// Makes starting at sign-in match the settings that were just saved, and answers with
+/// them. If the system refuses, that is the error, and the saved settings stand: every
+/// start tries again.
+fn start_at_sign_in(app: &AppHandle, saved: Persisted) -> Result<Persisted, String> {
+    match crate::autostart::apply(app, &saved) {
+        Ok(()) => Ok(saved),
+        Err(err) => Err(format!(
+            "{}. Zephyr will try again the next time it starts.",
+            err.trim_end_matches('.')
+        )),
     }
-    #[cfg(windows)]
-    {
-        crate::login_task::set(enabled && instant)?;
-        autolaunch(app, enabled && !instant)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = instant;
-        autolaunch(app, enabled)
-    }
-}
-
-fn autolaunch(app: &AppHandle, enabled: bool) -> Result<(), String> {
-    let autostart = app.autolaunch();
-    let currently = autostart
-        .is_enabled()
-        .map_err(|err| format!("Couldn't read startup setting: {err}"))?;
-    if enabled && !currently {
-        autostart
-            .enable()
-            .map_err(|err| format!("Couldn't turn on startup: {err}"))?;
-    } else if !enabled && currently {
-        autostart
-            .disable()
-            .map_err(|err| format!("Couldn't turn off startup: {err}"))?;
-    }
-    Ok(())
 }
 
 #[tauri::command]

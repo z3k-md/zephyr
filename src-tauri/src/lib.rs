@@ -2,6 +2,7 @@ mod answer;
 mod app_window;
 mod apps;
 mod audio;
+mod autostart;
 mod bar;
 mod bindings;
 mod bookmarks;
@@ -389,11 +390,10 @@ fn refresh_on_summon() {
 }
 
 /// Off the startup path: on Windows it runs schtasks, which takes a moment.
-fn apply_autostart_later(app: &tauri::AppHandle, snapshot: &Persisted) {
-    let app = app.clone();
-    let (launch_at_startup, instant) = (snapshot.launch_at_startup, snapshot.instant_startup);
+fn apply_autostart_later(app: &tauri::AppHandle, snapshot: &std::sync::Arc<Persisted>) {
+    let (app, snapshot) = (app.clone(), snapshot.clone());
     std::thread::spawn(move || {
-        if let Err(err) = commands::settings::apply_autostart(&app, launch_at_startup, instant) {
+        if let Err(err) = autostart::apply(&app, &snapshot) {
             log::error!("{err}");
         }
     });
