@@ -411,11 +411,6 @@
     }
   }
 
-  function apply(next: Snapshot) {
-    snapshot.value = next;
-    formError.value = null;
-  }
-
   // Esc closes Settings, unless something open took it first: a dropdown, a shortcut
   // being recorded, or search text (which Esc clears).
   function onEscape(event: KeyboardEvent) {
@@ -983,7 +978,7 @@
         </div>
         <div class="field" data-focus="startup">
           <span>Run at boot</span>
-          <BootChoice :snapshot="snapshot" @apply="apply" />
+          <BootChoice :snapshot="snapshot" />
         </div>
         <label class="field">
           <span>When Zephyr opens</span>
@@ -1329,7 +1324,6 @@
         v-show="!search && active === 'launchgroups'"
         :snapshot="snapshot"
         :shown="!search && active === 'launchgroups'"
-        @apply="apply"
       />
       <section v-if="snapshot" v-show="!search && active === 'resources'" id="section-resources">
         <h2>Resources</h2>
@@ -1465,7 +1459,6 @@
         v-if="snapshot"
         v-show="!search && active === 'shortcuts'"
         :snapshot="snapshot"
-        @apply="apply"
       />
       <PermissionsSection
         v-if="snapshot && SECTIONS.some((section) => section.id === 'permissions')"

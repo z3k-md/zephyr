@@ -14,10 +14,10 @@
   import { GLYPHS } from '../bar/glyphs';
   import { LIGHT_SCHEME, MODES, STYLES, THEMES, resolveMode } from '../themes';
   import BootChoice from '../settings/BootChoice.vue';
+  import { saves } from '../settings/saves';
   import Keys from '../components/Keys.vue';
   import { captureShortcut, heldModifiers, isModifierKey, SHORTCUT_HELP } from '../keys';
   import { loadSnapshot, snapshot } from '../snapshot';
-  import type { Snapshot } from '../types';
   import { useWindowListener } from '../windowEvents';
 
   // First-run setup: three quick choices, each already set to a good default, so any step
@@ -27,8 +27,8 @@
   const step = ref(0);
   /** Which way the last move went, for the slide. */
   const direction = ref<'forward' | 'back'>('forward');
-  const error = ref<string | null>(null);
-  const busy = ref(false);
+  // Every choice saves as it's made, and the buttons wait while one does.
+  const { busy, error, save } = saves();
   const listening = ref(false);
   /** The modifiers held while recording, shown as they're pressed. */
   const held = ref('');
@@ -53,27 +53,6 @@
     if (listening.value) held.value = heldModifiers(event);
   }
 
-  function apply(next: Snapshot) {
-    snapshot.value = next;
-  }
-
-  async function run(task: () => Promise<Snapshot | void>) {
-    busy.value = true;
-    error.value = null;
-    try {
-      const next = await task();
-      if (next) snapshot.value = next;
-    } catch (err) {
-      error.value = errorMessage(err);
-    } finally {
-      busy.value = false;
-    }
-  }
-
-  function save(shortcut: string, startup: boolean) {
-    return run(() => saveSettings(shortcut, startup));
-  }
-
   function go(to: number) {
     if (to < 0 || to > last || to === step.value) return;
     direction.value = to > step.value ? 'forward' : 'back';
@@ -90,23 +69,23 @@
   }
 
   async function finish() {
-    await run(() => finishOnboarding());
+    await save(() => finishOnboarding());
   }
 
   /** This window takes the theme at once, so the choice shows while it's being made. */
   function chooseTheme(id: string) {
     document.documentElement.dataset.theme = id;
-    void run(() => saveTheme(id));
+    void save(() => saveTheme(id));
   }
 
   function chooseStyle(id: string) {
     document.documentElement.dataset.style = id;
-    void run(() => saveStyle(id));
+    void save(() => saveStyle(id));
   }
 
   function chooseMode(id: string) {
     document.documentElement.dataset.mode = resolveMode(id, osLight.value);
-    void run(() => saveMode(id));
+    void save(() => saveMode(id));
   }
 
   const lightQuery = window.matchMedia(LIGHT_SCHEME);
@@ -117,8 +96,7 @@
   );
 
   function recordShortcut(event: KeyboardEvent) {
-    const current = snapshot.value;
-    if (!current) return;
+    if (!snapshot.value) return;
     if (event.key === 'Escape') {
       listening.value = false;
       return;
@@ -130,7 +108,9 @@
       return;
     }
     listening.value = false;
-    void save(shortcut, current.launchAtStartup);
+    // One command saves the shortcut and Run at boot together, so startup goes with it as
+    // it is when the save's turn comes.
+    void save((settings) => saveSettings(shortcut, settings.launchAtStartup));
   }
 
   // Enter goes on, ⇧Enter or ⌘[ goes back, Esc asks to skip. A shortcut being recorded
@@ -278,7 +258,7 @@
 
           <template v-else>
             <h1>Run at boot</h1>
-            <BootChoice :snapshot="snapshot" @apply="apply" />
+            <BootChoice :snapshot="snapshot" />
           </template>
 
           <p v-if="error" class="notice">{{ error }}</p>

@@ -1,18 +1,20 @@
 <script setup lang="ts">
   import { computed, nextTick, onMounted, ref } from 'vue';
-  import { bindingFailures, errorMessage, saveBinding, takePendingBinding } from '../api';
+  import { bindingFailures, saveBinding, takePendingBinding } from '../api';
   import { commandTargets, targetKind } from '../bar/rows';
   import { useEvent } from '../events';
   import { formatShortcut } from '../keys';
   import ShortcutRecorder from '../components/ShortcutRecorder.vue';
   import type { Binding, Snapshot } from '../types';
   import InfoTip from '../components/InfoTip.vue';
+  import { saves } from './saves';
 
   // Settings › Shortcuts: a global hotkey and/or a typed alias for any command, app, bookmark
   // or settings page. Apps, bookmarks and pages are added from the bar (Ctrl+K, Set hotkey or
   // alias…); commands can be added here too.
   const props = defineProps<{ snapshot: Snapshot }>();
-  const emit = defineEmits<{ apply: [snapshot: Snapshot] }>();
+  // The page takes edits while one saves, and a refusal shows at the shortcut it was for.
+  const { error: refusal, save: send } = saves();
 
   // Views, searches and commands, plus each launch group.
   const COMMANDS = computed(() => [
@@ -56,16 +58,20 @@
     failures.value = await bindingFailures().catch(() => []);
   }
 
+  /** Saves a change to one shortcut, on top of what is saved for it when the save's turn
+   *  comes, so two edits made close together both stay. */
   async function save(binding: Binding, change: Partial<Binding>) {
-    const next = { ...binding, ...change };
-    try {
-      emit('apply', await saveBinding(next));
-      error.value = null;
-      if (draft.value?.target === binding.target) draft.value = null;
-      await refreshFailures();
-    } catch (err) {
-      error.value = { target: binding.target, message: errorMessage(err) };
+    const went = await send((settings) => {
+      const saved = settings.bindings?.find((item) => item.target === binding.target);
+      return saveBinding({ ...(saved ?? binding), ...change });
+    });
+    if (!went) {
+      error.value = { target: binding.target, message: refusal.value ?? '' };
+      return;
     }
+    error.value = null;
+    if (draft.value?.target === binding.target) draft.value = null;
+    await refreshFailures();
   }
 
   function remove(binding: Binding) {

@@ -2,7 +2,7 @@
 group: LaunchGroup, index: number) { if (event.key === 'Delete' || event.key === 'Backspace') {
 <script setup lang="ts">
   import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-  import { bindingFailures, errorMessage, pickFolder, saveBinding, saveLaunchGroups } from '../api';
+  import { bindingFailures, pickFolder, saveBinding, saveLaunchGroups } from '../api';
   import { formatShortcut } from '../keys';
   import ShortcutRecorder from '../components/ShortcutRecorder.vue';
   import RowIcon from '../bar/RowIcon.vue';
@@ -17,9 +17,10 @@ group: LaunchGroup, index: number) { if (event.key === 'Delete' || event.key ===
   // is dropped when the page is left.
   /** `shown`: the page is on screen; leaving it drops empty groups. */
   const props = defineProps<{ snapshot: Snapshot; shown: boolean }>();
-  const emit = defineEmits<{ apply: [snapshot: Snapshot] }>();
 
   const { busy, error, draft } = saves();
+  // A hotkey saves without holding the page's buttons.
+  const hotkeys = saves();
   const groups = computed(() => props.snapshot.launchGroups ?? []);
 
   // Edits build on the last one sent, not the last one saved, and save in order, so a rename
@@ -124,24 +125,25 @@ group: LaunchGroup, index: number) { if (event.key === 'Delete' || event.key ===
     return bindingOf(group)?.hotkey ?? '';
   }
 
+  /** Saves a group's hotkey, keeping the alias saved for it when the save's turn comes. */
   async function saveHotkey(group: LaunchGroup, hotkey: string) {
-    const saved = bindingOf(group);
-    try {
-      emit(
-        'apply',
-        await saveBinding({
-          target: `group:${group.id}`,
-          label: group.name,
-          hotkey,
-          alias: saved?.alias ?? '',
-          direct: saved?.direct ?? false,
-        })
-      );
-      failures.value = await bindingFailures().catch(() => []);
-      error.value = null;
-    } catch (err) {
-      error.value = errorMessage(err);
+    const target = `group:${group.id}`;
+    const went = await hotkeys.save((settings) => {
+      const saved = settings.bindings?.find((binding) => binding.target === target);
+      return saveBinding({
+        target,
+        label: group.name,
+        hotkey,
+        alias: saved?.alias ?? '',
+        direct: saved?.direct ?? false,
+      });
+    });
+    if (!went) {
+      error.value = hotkeys.error.value;
+      return;
     }
+    failures.value = await bindingFailures().catch(() => []);
+    error.value = null;
   }
 </script>
 
