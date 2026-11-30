@@ -145,7 +145,13 @@ pub async fn save_launch_groups(
             persisted.launch_groups = groups;
             Ok(())
         })?;
-        shortcut::register(&app, &snapshot.summon_shortcut, snapshot.extra_shortcuts())?;
+        // The groups are saved either way. A summon shortcut another app holds is logged, as
+        // it is at startup.
+        if let Err(err) =
+            shortcut::register(&app, &snapshot.summon_shortcut, snapshot.extra_shortcuts())
+        {
+            log::error!("{err}");
+        }
         publish(&app, snapshot)
     })
     .await
