@@ -1,11 +1,13 @@
-//! Telling the windows what is saved. Every window keeps a copy of the settings and replaces
-//! it with whatever a `state-changed` event carries, so the events have to reach it in the
-//! order the settings were written.
+//! Telling the windows what is saved. Every window holds a snapshot of the settings and
+//! replaces it with whatever a `state-changed` event carries, so the events have to reach it
+//! in the order the settings were written.
 //!
 //! A write and the event after it are two steps, and two writers can take the second in the
 //! opposite order to the first. So an event never carries a writer's own copy: [`announce`]
 //! sends the settings as they are saved at that moment, one caller at a time. What it sends
 //! is never older than what it sent before, and the last thing sent is the last thing written.
+//! Anything that writes settings a window shows tells the windows through here, or through
+//! [`record`].
 
 use std::sync::{Mutex, PoisonError};
 
