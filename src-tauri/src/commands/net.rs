@@ -34,7 +34,7 @@ pub async fn save_watch_connection(app: AppHandle, watch: bool) -> Result<Persis
         Ok(())
     })
     .await?;
-    crate::net::set_enabled(watch);
+    crate::net::apply(&snapshot);
     Ok(snapshot)
 }
 

@@ -55,8 +55,10 @@ fn monitor() -> &'static Mutex<Option<Monitor>> {
     MONITOR.get_or_init(Default::default)
 }
 
-/// Turns the monitor on or off (Settings › Network); off forgets what it measured.
-pub fn set_enabled(enabled: bool) {
+/// Makes the monitor match the saved setting (Settings › Network): watching, or not, which
+/// forgets what it measured. Startup calls it, and so does Settings after saving.
+pub fn apply(settings: &crate::state::Persisted) {
+    let enabled = settings.watch_connection;
     ENABLED.store(enabled, Ordering::SeqCst);
     if !enabled
         && let Ok(mut guard) = monitor().lock()

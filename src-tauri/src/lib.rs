@@ -406,7 +406,7 @@ fn apply_autostart_later(app: &tauri::AppHandle, snapshot: &Persisted) {
 fn start_monitors(app: &tauri::AppHandle, snapshot: &Persisted) {
     // The 15 minutes of totals System Resources graphs is always being kept, and the
     // connection watched unless Settings turned that off.
-    net::set_enabled(snapshot.watch_connection);
+    net::apply(snapshot);
     net::start();
     cputemp::start(snapshot.cpu_temp);
     stats::start(app.clone());
