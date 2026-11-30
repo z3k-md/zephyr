@@ -4,6 +4,7 @@
 import { isMac, shortcutKeys } from '../keys';
 import type { Binding, LaunchGroup, Snapshot, SuggestionRow, SuggestResponse } from '../types';
 import type { PastAnswer } from './answerHistory';
+import { scopeCommand } from './scopes';
 
 export interface RowCtx {
   snapshot: Snapshot | null;
@@ -215,37 +216,17 @@ const COMMANDS: Command[] = [
     icon: 'glyph:sync',
     names: ['update', 'updates', 'upgrade', 'update zephyr'],
   },
-  {
-    id: 'scope:files',
-    label: 'Search files',
-    icon: 'glyph:folder',
-    names: ['files', 'file', 'find file', 'folders'],
-  },
-  {
-    id: 'scope:bookmarks',
-    label: 'Search bookmarks',
-    icon: 'glyph:link',
-    names: ['bookmarks', 'bookmark'],
-  },
-  {
-    id: 'scope:settings',
-    label: 'Search settings',
-    icon: 'glyph:gear',
-    names: ['settings', 'setting', 'preferences'],
-  },
-  { id: 'scope:apps', label: 'Search apps', icon: 'glyph:grid', names: ['apps', 'applications'] },
+  scopeCommand('files'),
+  scopeCommand('bookmarks'),
+  scopeCommand('settings'),
+  scopeCommand('apps'),
   {
     id: 'pick-color',
     label: 'Pick a color from the screen',
     icon: 'glyph:eyedropper',
     names: ['pick color', 'color picker', 'eyedropper'],
   },
-  {
-    id: 'scope:emoji',
-    label: 'Emoji',
-    icon: 'glyph:sparkle',
-    names: ['emoji', 'emojis', 'symbols'],
-  },
+  scopeCommand('emoji'),
 ];
 
 /**

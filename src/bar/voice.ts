@@ -2,6 +2,8 @@
 // The model returns capitalized, punctuated sentences. Command words and scope words
 // are whole words only, at the start or the end, never inside another word.
 
+import { spokenPrefix } from './scopes';
+
 /** `type` only fills the box and waits for Enter; the rest run when the key is let go. */
 export type VoiceAction = 'type' | 'top' | 'search' | 'ask' | 'cancel';
 
@@ -30,24 +32,6 @@ const LEADING: Record<string, VoiceAction> = {
   open: 'top',
 };
 
-/** Spoken scope words, only when more words follow. Values are the bar's own prefixes. */
-const SCOPES: Record<string, string> = {
-  file: '!f ',
-  files: '!f ',
-  bookmark: '!bm ',
-  bookmarks: '!bm ',
-  setting: '!set ',
-  settings: '!set ',
-  app: '!app ',
-  apps: '!app ',
-  clipboard: '!clip ',
-  clip: '!clip ',
-  note: '!note ',
-  emoji: '!emoji ',
-  shell: '> ',
-  terminal: '> ',
-};
-
 const EDGE = /^[.,!?\s]+|[.,!?\s]+$/g;
 
 /** The model writes "11 p.m."; the power commands read "11 pm". */
@@ -72,11 +56,12 @@ function tokenKey(token: string): string {
   return token.replace(/^[.,!?]+|[.,!?]+$/g, '').toLowerCase();
 }
 
+/** A spoken scope word first becomes the bar's own prefix, only when more words follow. */
 function withScope(query: string, action: VoiceAction): VoiceCommand {
   const cleaned = normalize(query);
   if (!cleaned) return { query: '', action };
   const parts = cleaned.split(' ');
-  const prefix = parts.length > 1 ? SCOPES[tokenKey(parts[0])] : undefined;
+  const prefix = parts.length > 1 ? spokenPrefix(tokenKey(parts[0])) : undefined;
   if (!prefix) return { query: cleaned, action };
   return { query: prefix + parts.slice(1).join(' '), action };
 }
