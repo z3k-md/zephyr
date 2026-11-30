@@ -19,6 +19,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_updater::{Update, UpdaterExt};
 use url::Url;
 
+use crate::state::Persisted;
 use crate::timer::Debounce;
 use crate::util::now_ms;
 
@@ -111,16 +112,22 @@ fn downloaded_slot() -> &'static Mutex<Option<Downloaded>> {
     DOWNLOADED.get_or_init(Default::default)
 }
 
-/// Which manifests checks read, from the saved setting. True when the channel changed.
-pub fn set_channel(channel: &str) -> bool {
-    let nightly = channel == "nightly";
+/// Which manifests checks read, from the saved settings. True when the channel changed.
+fn set_channel(settings: &Persisted) -> bool {
+    let nightly = settings.update_channel == "nightly";
     NIGHTLY.swap(nightly, Ordering::SeqCst) != nightly
 }
 
-/// Settings switched channels: an update put off from the old channel is let go, and the new
-/// channel is checked now.
-pub fn switch_channel(app: &AppHandle, channel: &str) {
-    if !set_channel(channel) {
+/// At launch: takes the channel from the saved settings and checks it a few seconds in.
+pub fn start(app: &AppHandle, settings: &Persisted) {
+    set_channel(settings);
+    spawn_background_checks(app.clone());
+}
+
+/// Makes the updater match the saved channel, after Settings saves it. When that switched
+/// channels, an update put off from the old one is let go and the new one is checked now.
+pub fn switch_channel(app: &AppHandle, settings: &Persisted) {
+    if !set_channel(settings) {
         return;
     }
     if current().is_none() {
@@ -137,7 +144,7 @@ pub fn switch_channel(app: &AppHandle, channel: &str) {
 }
 
 /// The check at launch, a few seconds in.
-pub fn spawn_background_checks(app: AppHandle) {
+fn spawn_background_checks(app: AppHandle) {
     if cfg!(debug_assertions) {
         return;
     }

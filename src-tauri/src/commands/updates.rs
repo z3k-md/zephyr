@@ -10,13 +10,12 @@ pub async fn save_update_channel(app: AppHandle, channel: String) -> Result<Pers
     if !updater::CHANNELS.contains(&channel.as_str()) {
         return Err(format!("Unknown update channel {channel}"));
     }
-    let saved = channel.clone();
     let snapshot = save(app.clone(), move |persisted| {
-        persisted.update_channel = saved;
+        persisted.update_channel = channel;
         Ok(())
     })
     .await?;
-    updater::switch_channel(&app, &channel);
+    updater::switch_channel(&app, &snapshot);
     Ok(snapshot)
 }
 

@@ -365,8 +365,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         snapshot.file_config(),
         commands::files::file_cache_path(app.handle()),
     );
-    updater::set_channel(&snapshot.update_channel);
-    updater::spawn_background_checks(app.handle().clone());
+    updater::start(app.handle(), &snapshot);
     Ok(())
 }
 
