@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WindowEvent};
 
+use super::LABEL;
 use super::lifecycle::{Effect, Event, Moment, Told};
-use super::{LABEL, placement};
+use super::placement::{self, Screen};
 use crate::timer;
 use crate::window::unseen;
 
@@ -171,111 +172,66 @@ pub fn set_height(app: &AppHandle, height: f64, width: Option<f64>) -> Result<()
         .get_webview_window(LABEL)
         .ok_or("Main window is missing")?;
     let scale = window.scale_factor().map_err(|err| err.to_string())?;
-    let scale = if scale.is_finite() && scale > 0.0 {
-        scale
-    } else {
-        1.0
-    };
-    let css_width = width
-        .unwrap_or(placement::WIDTH)
-        .clamp(placement::WIDTH, 1200.0);
-    let width = (css_width * scale).round() as u32;
-    // The limits are in CSS pixels; clamping after scaling cut a Retina bar off at half height.
-    let height = (height.clamp(48.0, 720.0) * scale).round() as u32;
     let current = window.outer_size().map_err(|err| err.to_string())?;
-    // The page reports its height as it lays out, mostly unchanged; a resize then is wasted.
-    if current.width == width && current.height == height {
+    let current = (current.width, current.height);
+    let Some(resize) = placement::resize(current, scale, height, width) else {
         return Ok(());
-    }
-    if current.width != width
+    };
+    if let Some(shift) = resize.shift
         && let Ok(position) = window.outer_position()
     {
-        let shift = (current.width as i32 - width as i32) / 2;
         let _ = window.set_position(PhysicalPosition::new(position.x + shift, position.y));
     }
     window
-        .set_size(PhysicalSize::new(width, height))
+        .set_size(PhysicalSize::new(resize.width, resize.height))
         .map_err(|err| err.to_string())?;
     Ok(())
 }
 
-/// Opens the bar where the user last dragged it, pulled fully onto that screen, or centered
-/// near the top of the screen with the cursor when there is no such spot or its monitor is
-/// gone.
+/// Puts the bar where it opens (see `placement::open_at`), at its width for that screen.
 fn place(window: &tauri::WebviewWindow) -> Result<(), String> {
     let monitors = window.available_monitors().map_err(|err| err.to_string())?;
+    let screens: Vec<Screen> = monitors.iter().map(screen).collect();
     let saved = window
         .app_handle()
         .state::<crate::state::AppState>()
         .snapshot()
         .ok()
-        .and_then(|snapshot| snapshot.bar_position);
-    let on_saved_screen = saved.and_then(|spot| {
-        // The monitor under the bar's top-left corner, nudged inside it.
-        let corner = PhysicalPosition::new(spot.x as f64 + 24.0, spot.y as f64 + 12.0);
-        monitors
-            .iter()
-            .find(|monitor| contains(monitor, corner))
-            .map(|monitor| (monitor, spot))
-    });
-    let (monitor, spot) = match on_saved_screen {
-        Some((monitor, spot)) => (monitor, Some(spot)),
-        None => {
-            let cursor = window.cursor_position().map_err(|err| err.to_string())?;
-            let monitor = monitors
-                .iter()
-                .find(|monitor| contains(monitor, cursor))
-                .or_else(|| monitors.first())
-                .ok_or("No monitor is available")?;
-            (monitor, None)
-        }
+        .and_then(|snapshot| snapshot.bar_position)
+        .map(|spot| (spot.x, spot.y));
+    let cursor = || {
+        let cursor = window.cursor_position().map_err(|err| err.to_string())?;
+        Ok((cursor.x, cursor.y))
     };
-
-    let work = monitor.work_area();
-    let scale = monitor.scale_factor();
-    let scale = if scale.is_finite() && scale > 0.0 {
-        scale
-    } else {
-        1.0
-    };
-    let width = (placement::WIDTH * scale)
-        .round()
-        .clamp(1.0, work.size.width as f64) as u32;
-    let height = window
-        .outer_size()
-        .map(|size| size.height)
-        .unwrap_or(120)
-        .max(48);
-    let area = (
-        work.position.x,
-        work.position.y,
-        work.size.width as i32,
-        work.size.height as i32,
-    );
-    let (x, y) = match spot {
-        Some(spot) => placement::clamp_into((spot.x, spot.y), area, width as i32, height as i32),
-        None => (
-            area.0 + ((area.2 - width as i32) / 2).max(0),
-            area.1 + area.3 / 6,
-        ),
-    };
+    let height = window.outer_size().ok().map(|size| size.height);
+    let opening = placement::open_at(&screens, saved, cursor, height)?;
 
     window
-        .set_size(PhysicalSize::new(width, height))
+        .set_size(PhysicalSize::new(opening.width, opening.height))
         .map_err(|err| err.to_string())?;
     window
-        .set_position(PhysicalPosition::new(x, y))
+        .set_position(PhysicalPosition::new(opening.x, opening.y))
         .map_err(|err| err.to_string())?;
     Ok(())
 }
 
-fn contains(monitor: &tauri::Monitor, cursor: tauri::PhysicalPosition<f64>) -> bool {
-    let position = monitor.position();
-    let size = monitor.size();
-    cursor.x >= position.x as f64
-        && cursor.x < position.x as f64 + size.width as f64
-        && cursor.y >= position.y as f64
-        && cursor.y < position.y as f64 + size.height as f64
+fn screen(monitor: &tauri::Monitor) -> Screen {
+    let (position, size, work) = (monitor.position(), monitor.size(), monitor.work_area());
+    Screen {
+        bounds: (
+            position.x,
+            position.y,
+            size.width as i32,
+            size.height as i32,
+        ),
+        work: (
+            work.position.x,
+            work.position.y,
+            work.size.width as i32,
+            work.size.height as i32,
+        ),
+        scale: monitor.scale_factor(),
+    }
 }
 
 #[cfg(target_os = "macos")]

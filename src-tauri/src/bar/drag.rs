@@ -199,23 +199,10 @@ mod grid {
             }
         }
         let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
-        let (x, y) = placement::snap_position((rect.left, rect.top), area, width, height);
-        drag.snap = ((x, y) != (rect.left, rect.top)).then_some((x, y));
+        drag.snap = placement::snap((rect.left, rect.top), area, width, height);
         if let Some(app) = &drag.app {
-            // Relative to the grid window, in physical pixels; the page scales them.
-            let preview = drag.snap.map(|(x, y)| {
-                serde_json::json!({
-                    "x": x - area.0,
-                    "y": y - area.1,
-                    "width": width,
-                    "height": height,
-                })
-            });
-            let _ = app.emit_to(
-                "grid",
-                "grid-preview",
-                preview.unwrap_or(serde_json::Value::Null),
-            );
+            let preview = placement::preview(drag.snap, area, width, height);
+            let _ = app.emit_to("grid", "grid-preview", preview);
         }
     }
 
@@ -334,21 +321,9 @@ pub mod free_drag {
             return;
         };
         let (width, height) = (size.width as i32, size.height as i32);
-        let (sx, sy) = placement::snap_position((x, y), drag.area, width, height);
-        drag.snap = ((sx, sy) != (x, y)).then_some((sx, sy));
-        let preview = drag.snap.map(|(sx, sy)| {
-            serde_json::json!({
-                "x": sx - drag.area.0,
-                "y": sy - drag.area.1,
-                "width": width,
-                "height": height,
-            })
-        });
-        let _ = app.emit_to(
-            "grid",
-            "grid-preview",
-            preview.unwrap_or(serde_json::Value::Null),
-        );
+        drag.snap = placement::snap((x, y), drag.area, width, height);
+        let preview = placement::preview(drag.snap, drag.area, width, height);
+        let _ = app.emit_to("grid", "grid-preview", preview);
     }
 
     /// The drop: hides the grid and puts the bar where it snapped, if it did.
@@ -367,7 +342,7 @@ pub mod free_drag {
 }
 
 /// Makes Windows' move loop show where the bar would snap while the user drags it (see
-/// `placement::snap_position`).
+/// `placement::snap`).
 #[cfg(windows)]
 pub fn install_snapping(window: &tauri::WebviewWindow) {
     use windows::Win32::UI::Shell::SetWindowSubclass;
