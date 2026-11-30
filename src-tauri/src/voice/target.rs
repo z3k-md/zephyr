@@ -34,6 +34,12 @@ impl Target {
         self.0 != 0 && self.0 == other.0
     }
 
+    /// A made-up app, for tests. No two ids are the same app.
+    #[cfg(test)]
+    pub(super) fn app(id: isize) -> Self {
+        Self(id)
+    }
+
     /// The window's handle, or 0 for no target.
     #[cfg(windows)]
     pub(crate) fn window(&self) -> isize {

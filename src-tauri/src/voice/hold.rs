@@ -1,10 +1,15 @@
 //! One use of voice, as a state machine.
 //!
-//! A hold is the voice shortcut held to talk into the bar. [`Hold`] is told what happens:
-//! keys, what the microphone recorded, what the model answered, the time. It answers with
-//! what to do about it: [`Ask`]s for the microphone and the model, and [`Effect`]s for the
-//! rest of the app. It reads the microphone it was told is open, and otherwise touches no
-//! device, window or thread, so a whole hold can be played in a test.
+//! A hold is the voice shortcut held to talk into the bar, or the dictate shortcut held
+//! (or tapped, to keep listening) to type into the app in front. [`Hold`] is told what
+//! happens: keys, what the microphone recorded, what the model answered, the time. It
+//! answers with what to do about it: [`Ask`]s for the microphone and the model, and
+//! [`Effect`]s for the rest of the app. It reads the microphone it was told is open, and
+//! otherwise touches no device, window or thread, so a whole hold can be played in a test.
+//!
+//! There is one hold at a time. A press of either shortcut during a hold is ignored,
+//! except the press that ends a tapped dictation. The two kinds of hold share everything
+//! here but what [`Policy`] answers and the few places marked as dictation's own.
 //!
 //! Partials and the final pass see the speech gate's trimmed buffer, not the raw hold.
 //! A partial runs only when that buffer gains speech; trailing silence does not start one.
@@ -14,15 +19,20 @@
 
 use std::time::{Duration, Instant};
 
+use super::dictation_text;
+pub(super) use super::policy::Policy;
 use super::ports::{Mic, NOT_INSTALLED, Reply};
+use super::target::Target;
 use super::vad::{self, SpeechCursor, SpeechGate};
 
 pub(super) const SAMPLE_RATE: u32 = 16_000;
 const PARTIAL_EVERY: Duration = Duration::from_millis(250);
 const MIN_PARTIAL: Duration = Duration::from_millis(500);
-/// A hold shorter than this is a tap: nothing was said.
+/// A bar hold with less audio than this is a tap: nothing was said. A dictate key let go
+/// sooner than this is a tap too, and leaves the dictation listening.
 const TAP_MAX: Duration = Duration::from_millis(300);
-const HOLD_CAP: Duration = Duration::from_secs(30);
+/// A paste continues the previous one when it hits the same target within this long.
+const CONTINUE_FOR: Duration = Duration::from_secs(2 * 60);
 const IDLE_UNLOAD: Duration = Duration::from_secs(15 * 60);
 const LEVEL_EVERY: Duration = Duration::from_millis(50);
 
@@ -30,65 +40,17 @@ pub(super) fn samples_for(duration: Duration) -> usize {
     (u128::from(SAMPLE_RATE) * duration.as_millis() / 1_000) as usize
 }
 
-/// What a hold is for. The shared machine asks its policy wherever the two differ.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Policy {
-    /// The voice shortcut, held to talk into the bar.
-    Bar,
-}
-
-impl Policy {
-    /// The longest a hold may run. The hold stops itself here, and the microphone is
-    /// opened with room for exactly this much.
-    pub(super) fn longest_hold(self) -> Duration {
-        match self {
-            Policy::Bar => HOLD_CAP,
-        }
-    }
-
-    /// Whether a hold shorter than [`TAP_MAX`] ends empty without asking the model.
-    fn taps(self) -> bool {
-        match self {
-            Policy::Bar => true,
-        }
-    }
-
-    fn show(self) -> Effect {
-        match self {
-            Policy::Bar => Effect::ShowBar,
-        }
-    }
-
-    fn state(self, stage: Stage, model_ready: bool) -> Effect {
-        match self {
-            Policy::Bar => Effect::Bar(BarEvent::State { stage, model_ready }),
-        }
-    }
-
-    fn level(self, level: f32) -> Effect {
-        match self {
-            Policy::Bar => Effect::Bar(BarEvent::Level(level)),
-        }
-    }
-
-    fn partial(self, text: String) -> Effect {
-        match self {
-            Policy::Bar => Effect::Bar(BarEvent::Partial(text)),
-        }
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            Policy::Bar => "voice",
-        }
-    }
-}
-
 /// A key the hold answers to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Key {
     BarDown,
     BarUp,
+    DictateDown,
+    DictateUp,
+    /// Enter, taken from the app in front while a dictation listens.
+    Enter,
+    /// Esc, taken from the app in front while a dictation runs.
+    Escape,
 }
 
 /// Something that happened.
@@ -110,6 +72,10 @@ pub(super) enum Event {
     Speech(Reply),
     /// The model's thread has gone away; nothing will be answered.
     SpeechStopped(String),
+    /// The answer to [`Effect::Aim`]: what is in front now.
+    Front(Target),
+    /// The answer to [`Effect::Paste`] or [`Effect::Copy`].
+    Placed(Placed),
 }
 
 /// What the outer part saw when it looked at the app for a hold that was just claimed.
@@ -121,6 +87,18 @@ pub(super) struct Scene {
     pub enabled: bool,
     /// The speech model is on disk.
     pub installed: bool,
+    /// What is in front, for a dictation to aim at.
+    pub front: Target,
+}
+
+/// How putting a dictation's words into the target went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Placed {
+    Pasted,
+    /// On the clipboard, but keystrokes can't be sent yet.
+    NeedsPermission,
+    Copied,
+    Failed(String),
 }
 
 /// What the hold wants done, in order.
@@ -164,13 +142,26 @@ impl std::fmt::Debug for Ask {
     }
 }
 
-/// Something for the rest of the app: a window to show, an event for a page.
+/// Something for the rest of the app: a window to show, an event for a page, words to
+/// put somewhere.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Effect {
     /// Look at the app for the hold that was just claimed. Answered with [`Event::Began`].
     Begin(Policy),
     ShowBar,
+    /// Show the dictation pill on the screen this target is on.
+    ShowPill(Target),
+    HidePill(Hide),
+    /// Which keys to keep from the app in front from now on.
+    TakeKeys(Taking),
     Bar(BarEvent),
+    Pill(PillEvent),
+    /// Say what is in front now. Answered with [`Event::Front`].
+    Aim,
+    /// Paste these words into the app in front. Answered with [`Event::Placed`].
+    Paste(String),
+    /// Leave these words on the clipboard. Answered with [`Event::Placed`].
+    Copy(String),
     /// The model is out of memory, for whoever asked for that.
     Unloaded,
 }
@@ -185,11 +176,56 @@ pub(super) enum BarEvent {
     Error(String),
 }
 
+/// An event for the dictation pill's page.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum PillEvent {
+    State {
+        stage: Stage,
+        latched: bool,
+        model_ready: bool,
+    },
+    Level(f32),
+    Partial(String),
+    Done {
+        outcome: Outcome,
+        message: Option<String>,
+    },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Stage {
     Listening,
     Finishing,
     Idle,
+}
+
+/// How a dictation ended, for the pill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Outcome {
+    Pasted,
+    Copied,
+    NeedsPermission,
+    Empty,
+    Cancelled,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Hide {
+    /// At once: an empty or cancelled dictation has nothing to leave on screen.
+    Now,
+    /// After the outcome has been up long enough to read.
+    Later,
+}
+
+/// Which keys the keyboard hook keeps from the app in front.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Taking {
+    Nothing,
+    /// A dictation is listening: Esc cancels it and Enter finishes it.
+    EscAndEnter,
+    /// A dictation is finishing: Esc still cancels it.
+    Esc,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,6 +263,11 @@ enum Early {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PassKind {
     Partial,
+    /// A dictation window that has reached its pause. Its text is kept and the window
+    /// moves to `end`, a sample of the hold's buffer.
+    Commit {
+        end: usize,
+    },
     Final,
 }
 
@@ -265,6 +306,26 @@ struct Model {
     generation: u64,
 }
 
+/// What only a dictation keeps.
+struct Dictation {
+    /// When the dictate key went down, while it is still down.
+    held_since: Option<Instant>,
+    /// A tap left the dictation listening with the key up. The next press ends it.
+    latched: bool,
+    /// The text of the windows already closed.
+    committed: String,
+    last_speech: Instant,
+    /// What was in front when the dictation began.
+    target: Target,
+}
+
+/// A finished dictation's words on their way into its target.
+struct Placing {
+    /// The words, until they are handed over to be pasted or copied.
+    text: Option<String>,
+    target: Target,
+}
+
 /// How a hold ends.
 enum Ending {
     Said(String),
@@ -294,11 +355,16 @@ pub(super) struct Hold {
     final_started: Instant,
     last_used: Option<Instant>,
     pending: Option<Pending>,
-    /// Where the audio still to be transcribed starts in the hold's buffer.
+    /// Where the audio still to be transcribed starts in the hold's buffer. A dictation
+    /// moves it on with each commit.
     window_start: usize,
     passes_run: u32,
     passes_skipped: u32,
     final_reused: bool,
+    dictation: Dictation,
+    placing: Option<Placing>,
+    /// Where the last dictation was pasted, and when.
+    last_paste: Option<(Target, Instant)>,
 }
 
 impl Hold {
@@ -331,6 +397,15 @@ impl Hold {
             passes_run: 0,
             passes_skipped: 0,
             final_reused: false,
+            dictation: Dictation {
+                held_since: None,
+                latched: false,
+                committed: String::new(),
+                last_speech: now,
+                target: Target::none(),
+            },
+            placing: None,
+            last_paste: None,
         }
     }
 
@@ -351,6 +426,8 @@ impl Hold {
             Event::Speech(Reply::Transcript { id, result }) => self.on_transcript(id, result),
             Event::Speech(Reply::Unloaded) => self.say(Effect::Unloaded),
             Event::SpeechStopped(message) => self.on_speech_stopped(message),
+            Event::Front(front) => self.on_front(front),
+            Event::Placed(placed) => self.on_placed(placed),
         }
         std::mem::take(&mut self.out)
     }
@@ -390,7 +467,9 @@ impl Hold {
     }
 
     fn say_state(&mut self, stage: Stage) {
-        let state = self.policy.state(stage, self.model.ready);
+        let state = self
+            .policy
+            .state(stage, self.dictation.latched, self.model.ready);
         self.say(state);
     }
 
@@ -407,6 +486,41 @@ impl Hold {
                     self.stop_listening();
                 }
             }
+            Key::DictateDown => {
+                if self.phase == Phase::Idle {
+                    self.claim(Policy::Dictate);
+                } else if self.policy == Policy::Dictate && self.dictation.latched {
+                    // The press that ends a tapped dictation.
+                    self.stop_listening();
+                }
+            }
+            Key::DictateUp => self.on_dictate_up(),
+            // Finishes the dictation as a press of the shortcut would, held or tapped.
+            // The key coming up afterwards has nothing left to end.
+            Key::Enter => {
+                if self.policy == Policy::Dictate && self.phase != Phase::Idle {
+                    self.dictation.held_since = None;
+                    self.stop_listening();
+                }
+            }
+            Key::Escape => self.on_cancel(),
+        }
+    }
+
+    /// Dictation's own: a release before [`TAP_MAX`] leaves it listening, a longer one
+    /// finishes it. The release of the press that ended a tapped dictation is ignored.
+    fn on_dictate_up(&mut self) {
+        let Some(down_at) = self.dictation.held_since.take() else {
+            return;
+        };
+        if self.since(down_at) >= TAP_MAX {
+            self.stop_listening();
+            return;
+        }
+        self.dictation.latched = true;
+        if self.phase == Phase::Listening {
+            log::info!("dictate latched");
+            self.say_state(Stage::Listening);
         }
     }
 
@@ -414,6 +528,8 @@ impl Hold {
         self.phase = Phase::Claimed;
         self.policy = policy;
         self.early = Early::Nothing;
+        self.dictation.held_since = (policy == Policy::Dictate).then_some(self.now);
+        self.dictation.latched = false;
         self.say(Effect::Begin(policy));
     }
 
@@ -423,14 +539,22 @@ impl Hold {
         }
         if scene.recording || !scene.enabled {
             self.phase = Phase::Idle;
+            self.dictation.held_since = None;
+            self.dictation.latched = false;
             return;
         }
         self.started = self.now;
+        self.dictation.target = scene.front;
+        self.dictation.last_speech = self.started;
+        self.dictation.committed.clear();
+        let show = self.policy.show(self.dictation.target);
         if !scene.installed {
-            let show = self.policy.show();
             self.say(show);
             self.fail(NOT_INSTALLED.to_string());
             return;
+        }
+        if self.policy == Policy::Dictate {
+            self.say(Effect::TakeKeys(Taking::EscAndEnter));
         }
         self.phase = Phase::Listening;
         self.last_partial_at = self.started;
@@ -447,7 +571,6 @@ impl Hold {
         self.passes_run = 0;
         self.passes_skipped = 0;
         self.final_reused = false;
-        let show = self.policy.show();
         self.say(show);
         match self.early {
             // The key was already up: there is nothing to record.
@@ -650,6 +773,16 @@ impl Hold {
             self.stop_listening();
             return;
         }
+        // Dictation's own: with the key up, a long silence is the end of it.
+        if self.gate.cursor().open {
+            self.dictation.last_speech = self.now;
+        } else if self.dictation.latched
+            && self.since(self.dictation.last_speech) >= self.policy.latched_silence()
+        {
+            log::info!("dictate ended after a silence");
+            self.stop_listening();
+            return;
+        }
         self.maybe_partial(mic);
     }
 
@@ -657,6 +790,9 @@ impl Hold {
     /// holds at least half a second of trimmed audio, the previous pass started at least
     /// 250 ms ago, and the window has gained speech since.
     fn maybe_partial(&mut self, mic: &impl Mic) {
+        if self.policy.commits() && self.try_commit(mic) {
+            return;
+        }
         let len = mic.with_samples(<[f32]>::len);
         let input_len =
             vad::model_input_span_len(len, &self.gate.segments(), self.window_start, len);
@@ -674,7 +810,7 @@ impl Hold {
             self.last_partial_at = self.now;
             return;
         }
-        // Only the open window is copied, and the fingerprint is taken after the
+        // Only the open window is copied, and its fingerprint is taken after the
         // microphone's buffer is let go.
         let window_start = self.window_start;
         let gate = &mut self.gate;
@@ -693,6 +829,35 @@ impl Hold {
         self.submitted = Some((self.gate.cursor(), self.window_start));
         self.last_partial_at = self.now;
         self.start_pass(input, PassKind::Partial);
+    }
+
+    /// Dictation's own: starts a commit pass when the open window should close. True when
+    /// one was started.
+    fn try_commit(&mut self, mic: &impl Mic) -> bool {
+        if self.pass.is_some() || !self.model.ready {
+            return false;
+        }
+        let window_start = self.window_start;
+        let gate = &self.gate;
+        let Some((cut, input)) = mic.with_samples(|audio| {
+            let cut = vad::commit_point(audio, window_start, gate.closed(), gate.open())?;
+            (cut.end > window_start).then(|| {
+                let input = vad::model_input_span(audio, &gate.segments(), window_start, cut.end);
+                (cut, input)
+            })
+        }) else {
+            return false;
+        };
+        if input.is_empty() {
+            return false;
+        }
+        log::info!(
+            "dictate commit queued, {} samples, forced {}",
+            input.len(),
+            cut.forced
+        );
+        self.start_pass(input, PassKind::Commit { end: cut.end });
+        true
     }
 
     fn start_pass(&mut self, samples: Vec<f32>, kind: PassKind) {
@@ -714,6 +879,9 @@ impl Hold {
     }
 
     fn begin_finish(&mut self, samples: Vec<f32>) {
+        if self.policy == Policy::Dictate {
+            self.say(Effect::TakeKeys(Taking::Esc));
+        }
         self.gate.observe(&samples);
         self.final_reused = false;
         self.phase = Phase::Finishing;
@@ -737,11 +905,21 @@ impl Hold {
             self.finish("");
             return;
         }
+        // The window moves when a commit lands, and that pumps again.
+        if matches!(
+            self.pass,
+            Some(Pass {
+                kind: PassKind::Commit { .. },
+                ..
+            })
+        ) {
+            return;
+        }
         let Some((empty, fingerprint, len)) = self.gated() else {
             return;
         };
         if empty {
-            // No speech left: the model is not called.
+            // No speech left in the window: the model is not called.
             log::info!(
                 "{} final skipped, no speech, {count} samples",
                 self.policy.name()
@@ -785,7 +963,8 @@ impl Hold {
     }
 
     /// The trimmed audio of the window still to be transcribed: whether it is empty, its
-    /// fingerprint and its length. Worked out once the microphone has closed.
+    /// fingerprint and its length. Worked out once the microphone has closed, and again
+    /// after a commit moves the window.
     fn gated(&mut self) -> Option<(bool, u64, usize)> {
         let pending = self.pending.as_mut()?;
         if pending.gated.is_none() {
@@ -821,6 +1000,7 @@ impl Hold {
             }
         };
         match pass.kind {
+            PassKind::Commit { end } => self.commit(end, &text),
             PassKind::Final => {
                 log::info!(
                     "{} final pass {} ms",
@@ -845,8 +1025,9 @@ impl Hold {
                     self.finish(&text);
                 } else if self.phase == Phase::Listening {
                     // Told only when the words changed.
-                    if text.trim() != self.last_partial.trim() {
-                        self.last_partial = text;
+                    let shown = self.shown(&text);
+                    if shown.trim() != self.last_partial.trim() {
+                        self.last_partial = shown;
                         let partial = self.policy.partial(self.last_partial.clone());
                         self.say(partial);
                     }
@@ -857,6 +1038,44 @@ impl Hold {
         }
     }
 
+    /// Dictation's own: keeps a closed window's text and moves the window past it.
+    fn commit(&mut self, end: usize, chunk: &str) {
+        if !chunk.is_empty() {
+            self.dictation.committed = dictation_text::join(&self.dictation.committed, chunk);
+        }
+        self.window_start = end.max(self.window_start);
+        self.transcribed = None;
+        self.submitted = None;
+        // A final buffer gated before the commit still holds the committed audio.
+        if let Some(pending) = self.pending.as_mut() {
+            pending.gated = None;
+        }
+        log::info!("dictate committed, window at {} samples", self.window_start);
+        // The pill keeps the last partial, which already covers this chunk; showing only
+        // the committed text would shrink it until the next partial.
+        if self.phase == Phase::Finishing {
+            self.pump_final();
+        }
+    }
+
+    /// The whole hold's text, given the model's text for the window still open. The bar
+    /// has one window. A dictation has the windows it committed before it.
+    fn whole(&self, window: &str) -> String {
+        match self.policy {
+            Policy::Bar => window.trim().to_string(),
+            Policy::Dictate if window.is_empty() => self.dictation.committed.clone(),
+            Policy::Dictate => dictation_text::join(&self.dictation.committed, window),
+        }
+    }
+
+    /// What a partial shows. The pill shows spoken line breaks as breaks.
+    fn shown(&self, window: &str) -> String {
+        match self.policy {
+            Policy::Bar => window.to_string(),
+            Policy::Dictate => dictation_text::apply_spoken_commands(&self.whole(window)),
+        }
+    }
+
     /// Ends the hold with the model's text for the window that was still open.
     fn finish(&mut self, window: &str) {
         let count = self
@@ -864,13 +1083,8 @@ impl Hold {
             .as_ref()
             .map(|pending| pending.samples.len())
             .unwrap_or(0);
-        let model_samples = self
-            .pending
-            .as_ref()
-            .and_then(|pending| pending.gated.as_ref().map(|gated| gated.input.len()))
-            .unwrap_or_else(|| self.gate.model_input_len(count));
         log::info!(
-            "{} gate: raw {count} samples, model input {model_samples} samples, {} speech segments, passes run {} skipped {}, final reused {}",
+            "{} gate: raw {count} samples, {} speech segments, passes run {} skipped {}, final reused {}",
             self.policy.name(),
             self.gate.segment_count(),
             self.passes_run,
@@ -882,7 +1096,8 @@ impl Hold {
             self.policy.name(),
             self.since(self.started).as_millis()
         );
-        self.end(Ending::Said(window.trim().to_string()));
+        let text = self.whole(window);
+        self.end(Ending::Said(text));
     }
 
     fn fail(&mut self, message: String) {
@@ -894,18 +1109,20 @@ impl Hold {
     /// inside the model is forgotten so its transcript cannot land on a later hold, and
     /// the next press can start a new one.
     fn end(&mut self, ending: Ending) {
-        match self.mic {
-            MicState::Open => self.out.push(Out::CloseMic { keep: false }),
-            // A device still starting is closed when it reports open.
-            MicState::Opening { .. } | MicState::Closing | MicState::Closed => {}
+        // A device still starting is closed when it reports open.
+        if self.mic == MicState::Open {
+            self.out.push(Out::CloseMic { keep: false });
         }
         self.mic = MicState::Closed;
         self.pass = None;
         self.pending = None;
         self.phase = Phase::Idle;
         self.last_used = Some(self.now);
+        self.dictation.held_since = None;
+        self.dictation.latched = false;
         match self.policy {
             Policy::Bar => self.end_bar(ending),
+            Policy::Dictate => self.end_dictation(ending),
         }
     }
 
@@ -923,5 +1140,79 @@ impl Hold {
         };
         self.say(Effect::Bar(BarEvent::Final { text, cancelled }));
         self.say_state(Stage::Idle);
+    }
+
+    fn end_dictation(&mut self, ending: Ending) {
+        self.say(Effect::TakeKeys(Taking::Nothing));
+        match ending {
+            Ending::Said(text) => self.place(&text),
+            Ending::Cancelled => self.pill_done(Outcome::Cancelled, None, Hide::Now),
+            Ending::Failed(message) => self.pill_done(Outcome::Error, Some(message), Hide::Later),
+        }
+    }
+
+    /// Starts putting a dictation's words into its target. A dictation into the same
+    /// target soon after the last one continues it, so its words follow a space.
+    fn place(&mut self, said: &str) {
+        let spoken = dictation_text::apply_spoken_commands(said);
+        let target = self.dictation.target;
+        let continues = self.last_paste.is_some_and(|(pasted_into, at)| {
+            pasted_into.same_as(&target) && self.since(at) < CONTINUE_FOR
+        });
+        let text = dictation_text::for_paste(&spoken, continues);
+        // A spoken "new line" on its own is a line break to insert, not an empty hold.
+        if text.trim().is_empty() && !text.contains('\n') {
+            self.pill_done(Outcome::Empty, None, Hide::Now);
+            return;
+        }
+        self.placing = Some(Placing {
+            text: Some(text),
+            target,
+        });
+        self.say(Effect::Aim);
+    }
+
+    /// The words are pasted only if what they were aimed at is still in front. Anything
+    /// else in front gets them on the clipboard instead.
+    fn on_front(&mut self, front: Target) {
+        let Some(placing) = self.placing.as_mut() else {
+            return;
+        };
+        let Some(text) = placing.text.take() else {
+            return;
+        };
+        if placing.target.same_as(&front) {
+            self.say(Effect::Paste(text));
+        } else {
+            self.say(Effect::Copy(text));
+        }
+    }
+
+    fn on_placed(&mut self, placed: Placed) {
+        let Some(placing) = self.placing.take() else {
+            return;
+        };
+        let (outcome, message) = match placed {
+            Placed::Pasted => {
+                self.last_paste = Some((placing.target, self.now));
+                (Outcome::Pasted, None)
+            }
+            Placed::NeedsPermission => (Outcome::NeedsPermission, None),
+            Placed::Copied => (Outcome::Copied, None),
+            Placed::Failed(message) => (Outcome::Error, Some(message)),
+        };
+        log::info!("dictate {outcome:?}");
+        self.pill_done(outcome, message, Hide::Later);
+    }
+
+    /// Tells the pill how the dictation ended, hides it, and says the hold is over.
+    fn pill_done(&mut self, outcome: Outcome, message: Option<String>, hide: Hide) {
+        self.say(Effect::Pill(PillEvent::Done { outcome, message }));
+        self.say(Effect::HidePill(hide));
+        self.say(Effect::Pill(PillEvent::State {
+            stage: Stage::Idle,
+            latched: false,
+            model_ready: self.model.ready,
+        }));
     }
 }

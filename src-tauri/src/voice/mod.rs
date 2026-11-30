@@ -19,6 +19,8 @@ mod driver;
 mod engine;
 #[cfg(test)]
 mod hold;
+#[cfg(test)]
+mod policy;
 mod ports;
 #[cfg(test)]
 mod scenarios;
