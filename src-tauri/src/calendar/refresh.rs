@@ -1,22 +1,35 @@
-//! The background thread that keeps feeds fresh, and the events it holds in memory.
+//! When each feed is fetched, and what the agenda holds.
+//!
+//! A feed is fetched when it is new, and again once its copy is five minutes old. One that
+//! fails is tried again after 30 seconds, then one, two and five minutes, and a summon does
+//! not shorten that wait. A failed fetch keeps the events the feed last loaded.
+//!
+//! The clock, the saved feeds, the fetch and the bar are reached through a [`Host`], so the
+//! schedule can be run against a scripted one.
 
-use std::sync::{Condvar, Mutex, OnceLock};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
-use chrono_tz::Tz;
-use futures_util::StreamExt;
-use tauri::{AppHandle, Emitter, Manager};
-
-use super::feeds::{SECRET_SERVICE, normalize_feed_url, owner_email};
-use super::ics::parse_events;
 use super::{Agenda, Event, Feed, FeedStatus};
-use crate::state::AppState;
-use crate::util::now_ms;
 
 const FRESH_MS: u64 = 5 * 60 * 1000;
-/// A feed larger than this is refused. Checked on Content-Length, then again while streaming.
-const MAX_FEED_BYTES: usize = 8 * 1024 * 1024;
+/// How long the loop sleeps when nothing wakes it.
+const TICK: Duration = Duration::from_secs(15);
+/// A feed keeps this many events, the first it is given.
+const MAX_EVENTS: usize = 300;
+
+/// What the refresh needs from the app around it.
+pub(super) trait Host {
+    /// Now, in ms since the epoch.
+    fn now_ms(&self) -> u64;
+    /// The feeds saved in Settings.
+    fn feeds(&self) -> Vec<Feed>;
+    /// A feed's events, or the error Settings shows beside it.
+    fn fetch(&self, id: &str) -> Result<Vec<Event>, String>;
+    /// Sends the agenda to the bar.
+    fn emit(&self, agenda: &Agenda);
+}
 
 struct FeedMem {
     id: String,
@@ -38,71 +51,87 @@ struct Shared {
     summon: bool,
 }
 
-static SHARED: OnceLock<(Mutex<Shared>, Condvar)> = OnceLock::new();
+/// The feeds held in memory, and the loop that keeps them fresh.
+pub(super) struct Refresher {
+    shared: Mutex<Shared>,
+    wake: Condvar,
+}
 
-/// Starts the thread that keeps feeds fresh. Events are never written to disk.
-pub fn start(app: &AppHandle) {
-    let shared = Shared {
-        feeds: Vec::new(),
-        generation: 0,
-        summon: false,
-    };
-    if SHARED.set((Mutex::new(shared), Condvar::new())).is_err() {
-        return;
+/// What the loop does after a pass.
+enum Next<'a> {
+    /// Settings changed or the bar was summoned during the pass, so another follows at once.
+    Again,
+    /// Nothing is waiting. The loop sleeps on this lock until woken, or for one tick.
+    Sleep(MutexGuard<'a, Shared>),
+    /// The lock is poisoned.
+    Stop,
+}
+
+impl Refresher {
+    pub(super) fn new() -> Self {
+        Self {
+            shared: Mutex::new(Shared {
+                feeds: Vec::new(),
+                generation: 0,
+                summon: false,
+            }),
+            wake: Condvar::new(),
+        }
     }
-    let app = app.clone();
-    std::thread::spawn(move || run(app));
-}
 
-/// The events and feed statuses held in memory.
-pub fn agenda() -> Agenda {
-    let Some((shared, _)) = SHARED.get() else {
-        return Agenda::default();
-    };
-    let Ok(guard) = shared.lock() else {
-        return Agenda::default();
-    };
-    snapshot(&guard.feeds)
-}
-
-/// Settings changed: read the feed list again and fetch anything new.
-pub fn refresh() {
-    wake(|shared| shared.generation = shared.generation.wrapping_add(1));
-}
-
-/// The bar was summoned. A feed older than five minutes is fetched, unless it's waiting
-/// out a failure.
-pub fn on_summon() {
-    wake(|shared| shared.summon = true);
-}
-
-fn wake(mark: impl FnOnce(&mut Shared)) {
-    let Some((shared, wake)) = SHARED.get() else {
-        return;
-    };
-    if let Ok(mut guard) = shared.lock() {
-        mark(&mut guard);
-        wake.notify_one();
+    /// The events and feed statuses held in memory.
+    pub(super) fn agenda(&self) -> Agenda {
+        let Ok(guard) = self.shared.lock() else {
+            return Agenda::default();
+        };
+        snapshot(&guard.feeds)
     }
-}
 
-fn run(app: AppHandle) {
-    let Some((shared, wake)) = SHARED.get() else {
-        return;
-    };
-    loop {
+    /// Settings changed: the loop reads the feed list again and fetches anything new.
+    pub(super) fn settings_changed(&self) {
+        self.nudge(|shared| shared.generation = shared.generation.wrapping_add(1));
+    }
+
+    /// The bar was summoned: the loop looks at the feeds now instead of at its next tick.
+    pub(super) fn summoned(&self) {
+        self.nudge(|shared| shared.summon = true);
+    }
+
+    fn nudge(&self, mark: impl FnOnce(&mut Shared)) {
+        if let Ok(mut guard) = self.shared.lock() {
+            mark(&mut guard);
+            self.wake.notify_one();
+        }
+    }
+
+    /// Keeps the feeds fresh for as long as the app runs.
+    pub(super) fn run(&self, host: &impl Host) {
+        loop {
+            match self.pass(host) {
+                Next::Again => {}
+                Next::Sleep(guard) => {
+                    let _ = self.wake.wait_timeout(guard, TICK);
+                }
+                Next::Stop => return,
+            }
+        }
+    }
+
+    /// One trip round the loop: takes up what changed in Settings, fetches the feeds that
+    /// are due, and sends the bar the agenda if anything was fetched or the list changed.
+    fn pass(&self, host: &impl Host) -> Next<'_> {
         let seen = {
-            let Ok(guard) = shared.lock() else { return };
+            let Ok(guard) = self.shared.lock() else {
+                return Next::Stop;
+            };
             guard.generation
         };
-        let settings = app
-            .state::<AppState>()
-            .snapshot()
-            .map(|persisted| persisted.calendar_feeds.clone())
-            .unwrap_or_default();
-        let now = now_ms();
+        let settings = host.feeds();
+        let now = host.now_ms();
         let (due, changed) = {
-            let Ok(mut guard) = shared.lock() else { return };
+            let Ok(mut guard) = self.shared.lock() else {
+                return Next::Stop;
+            };
             guard.summon = false;
             let changed = reconcile(&mut guard.feeds, &settings);
             let due = guard
@@ -117,7 +146,7 @@ fn run(app: AppHandle) {
             let mut results = Vec::new();
             for id in &due {
                 // A panic in one feed is that feed's error. The thread keeps refreshing the rest.
-                let result = std::panic::catch_unwind(|| fetch_feed(id));
+                let result = catch_unwind(AssertUnwindSafe(|| host.fetch(id)));
                 let result = match result {
                     Ok(result) => result,
                     Err(_) => {
@@ -127,21 +156,23 @@ fn run(app: AppHandle) {
                 };
                 results.push((id.clone(), result));
             }
-            if let Ok(mut guard) = shared.lock() {
-                let fetched = now_ms();
+            if let Ok(mut guard) = self.shared.lock() {
+                let fetched = host.now_ms();
                 for (id, result) in results {
                     apply_fetch(&mut guard.feeds, &id, result, fetched);
                 }
             }
         }
         if !due.is_empty() || changed {
-            let _ = app.emit("calendar", &agenda());
+            host.emit(&self.agenda());
         }
-        let Ok(guard) = shared.lock() else { return };
+        let Ok(guard) = self.shared.lock() else {
+            return Next::Stop;
+        };
         if guard.generation != seen || guard.summon {
-            continue;
+            return Next::Again;
         }
-        let _ = wake.wait_timeout(guard, Duration::from_secs(15));
+        Next::Sleep(guard)
     }
 }
 
@@ -210,6 +241,7 @@ fn apply_fetch(feeds: &mut [FeedMem], id: &str, result: Result<Vec<Event>, Strin
     feed.tried_at = fetched;
     match result {
         Ok(mut events) => {
+            events.truncate(MAX_EVENTS);
             for event in &mut events {
                 event.feed_id.clone_from(&feed.id);
                 event.color.clone_from(&feed.color);
@@ -247,63 +279,4 @@ fn snapshot(feeds: &[FeedMem]) -> Agenda {
         events,
         feeds: status,
     }
-}
-
-fn fetch_feed(id: &str) -> Result<Vec<Event>, String> {
-    let url = crate::secrets::get(SECRET_SERVICE, id)
-        .map_err(|_| "Couldn't read the saved link".to_string())?
-        .filter(|url| !url.is_empty())
-        .ok_or_else(|| "The calendar link is missing".to_string())?;
-    let owner = owner_email(&url);
-    let url =
-        normalize_feed_url(url.trim()).ok_or_else(|| "The calendar link is missing".to_string())?;
-    let ics = tauri::async_runtime::block_on(fetch_ics(&url))?;
-    let (now, zone) = local_clock();
-    let mut events = parse_events(&ics, owner.as_deref(), now, zone)?;
-    if events.len() > 300 {
-        events.truncate(300);
-    }
-    Ok(events)
-}
-
-fn local_clock() -> (DateTime<Utc>, Tz) {
-    (Utc::now(), local_zone())
-}
-
-/// The machine's zone. Floating times use the offset in effect on their own date.
-fn local_zone() -> Tz {
-    iana_time_zone::get_timezone()
-        .ok()
-        .and_then(|name| name.parse().ok())
-        .unwrap_or(chrono_tz::UTC)
-}
-
-async fn fetch_ics(url: &str) -> Result<String, String> {
-    let response = crate::util::http()
-        .get(url)
-        .timeout(Duration::from_secs(20))
-        .header("accept", "text/calendar, text/plain, */*")
-        .send()
-        .await
-        .map_err(|_| "Couldn't reach the calendar".to_string())?;
-    let status = response.status();
-    if !status.is_success() {
-        return Err(format!("The calendar replied {status}"));
-    }
-    if response
-        .content_length()
-        .is_some_and(|len| len > MAX_FEED_BYTES as u64)
-    {
-        return Err("The calendar is too large".into());
-    }
-    let mut body = Vec::new();
-    let mut stream = response.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|_| "Couldn't read the calendar".to_string())?;
-        if body.len().saturating_add(chunk.len()) > MAX_FEED_BYTES {
-            return Err("The calendar is too large".into());
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Ok(String::from_utf8_lossy(&body).into_owned())
 }

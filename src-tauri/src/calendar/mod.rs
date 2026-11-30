@@ -8,13 +8,14 @@
 
 mod feeds;
 mod ics;
+mod live;
 mod meeting;
 mod refresh;
 
 use serde::Serialize;
 
 pub use feeds::{SECRET_SERVICE, move_feed, next_color, validate_link, validate_name};
-pub use refresh::{agenda, on_summon, refresh, start};
+pub use live::{agenda, on_summon, refresh, start};
 
 /// A feed as Settings stores it. The link is not here; it lives in the keychain.
 #[derive(Debug, Clone, Default, Serialize, serde::Deserialize, PartialEq, Eq)]
