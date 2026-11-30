@@ -1,5 +1,8 @@
 // Reading "timer 120", "timer 5m", "timer 1h30m tea", "focus 50m" and "focus deep work" into
-// a length and a name, and how a running timer's time left reads. Pure, so it's tested on its own.
+// a length and a name, how a running timer's time left reads, and the rows the bar lists for
+// them. Pure: the time is passed in.
+
+import type { Countdown, SuggestionRow } from '../types';
 
 /** The longest timer the app takes (countdown.rs MAX_SECONDS): a week. */
 export const MAX_TIMER_SECONDS = 7 * 24 * 3600;
@@ -124,4 +127,101 @@ export function timeLeft(seconds: number): string {
   const minutes = Math.floor((left % 3600) / 60);
   const secs = String(left % 60).padStart(2, '0');
   return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${secs}` : `${minutes}:${secs}`;
+}
+
+function runningRow(timer: Countdown, now: number): SuggestionRow {
+  const left = timeLeft(timer.at - now / 1000);
+  const name = timer.focus
+    ? timer.label || `${timerLength(timer.seconds)} focus`
+    : timer.label || `${timerLength(timer.seconds)} timer`;
+  return {
+    kind: 'timerPending',
+    label: `${name} · ${left}`,
+    query: '',
+    target: '',
+    hint: timer.focus ? 'Enter ends' : 'Enter cancels',
+    keyHints: [{ keys: 'enter', label: timer.focus ? 'ends' : 'cancels' }],
+    section: timer.focus ? 'focus' : 'timer',
+    icon: timer.focus ? 'glyph:focus' : 'glyph:clock',
+    timer: { id: timer.id, seconds: timer.seconds, label: timer.label, focus: timer.focus },
+  };
+}
+
+function startRow(seconds: number, label: string, focus: boolean): SuggestionRow {
+  const noun = focus ? 'focus' : 'timer';
+  return {
+    kind: 'timer',
+    label: `Start a ${timerLength(seconds)} ${noun}${label ? ` · ${label}` : ''}`,
+    query: '',
+    target: '',
+    hint: 'Start',
+    section: focus ? 'focus' : 'timer',
+    icon: focus ? 'glyph:focus' : 'glyph:clock',
+    timer: { seconds, label, focus },
+  };
+}
+
+/** A bare "focus" offers the presets; a name with no length uses the one saved in Settings. */
+function focusLengths(ask: FocusAsk, saved: number | undefined): number[] {
+  if (ask.seconds !== null) return [ask.seconds];
+  if (!ask.label) return FOCUS_PRESETS;
+  return [saved && saved >= 1 && saved <= MAX_TIMER_SECONDS ? saved : DEFAULT_FOCUS_SECONDS];
+}
+
+/**
+ * Timer and focus rows to lead the list with, and which one takes Enter (null leaves it).
+ * `typed` is the text the results are for, `focusSeconds` the length saved in Settings, and
+ * `now` is in ms.
+ */
+export function timerRows(
+  typed: string,
+  running: Countdown[],
+  focusSeconds: number | undefined,
+  now: number
+): { rows: SuggestionRow[]; preselect: number | null } {
+  const text = typed.trim();
+  const ask = parseTimer(typed);
+  const focusAsk = parseFocus(typed);
+  const timers = [...running].sort((a, b) => a.at - b.at);
+  const rows: SuggestionRow[] = [];
+
+  // A running focus session sits above the presets of a bare "focus".
+  if (!text || focusAsk) {
+    for (const timer of timers) {
+      if (timer.focus) rows.push(runningRow(timer, now));
+    }
+  }
+  let preselect: number | null = null;
+  if (focusAsk) {
+    const bare = focusAsk.seconds === null && focusAsk.label === '';
+    const start = focusLengths(focusAsk, focusSeconds).map((seconds) =>
+      startRow(seconds, focusAsk.label, true)
+    );
+    // A bare "focus" may be for an app or a system setting, so its presets don't take Enter.
+    if (bare) {
+      rows.push(...start);
+    } else {
+      rows.unshift(...start);
+      preselect = 0;
+    }
+  }
+
+  const timerStart = rows.length;
+  if (!text || ask) {
+    for (const timer of timers) {
+      if (!timer.focus) rows.push(runningRow(timer, now));
+    }
+  }
+  if (ask) {
+    const start = (ask.seconds === null ? TIMER_PRESETS : [ask.seconds]).map((seconds) =>
+      startRow(seconds, ask.label, false)
+    );
+    const at = rows.length;
+    rows.push(...start);
+    // The start row takes Enter, ahead of running timers.
+    if (at > timerStart) rows.splice(timerStart, 0, ...rows.splice(at));
+    preselect = timerStart;
+  }
+
+  return { rows, preselect };
 }

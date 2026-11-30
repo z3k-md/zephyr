@@ -7,6 +7,8 @@ code:
   - src/bar/RowIcon.vue
   - src/bar/rows.ts
   - src/bar/rows.test.ts
+  - src/bar/lineup.ts
+  - src/bar/lineup.test.ts
   - src/bar/selection.ts
   - src/bar/selection.test.ts
   - src/bar/useRunKey.ts

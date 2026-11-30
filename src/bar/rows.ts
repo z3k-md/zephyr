@@ -7,8 +7,7 @@ import type { PastAnswer } from './answerHistory';
 
 export interface RowCtx {
   snapshot: Snapshot | null;
-  /** The parked workspace ("Back to …"), if any. */
-  parked: string;
+  /** The parked workspace's name ("Back to …"), or '' with none parked. */
   parkedName: string;
   /** The text as typed, for matching command names; empty in a scoped search. */
   typed: string;
@@ -119,7 +118,7 @@ function offeredViews(ctx: RowCtx): string[] {
 function jumpRows(ctx: RowCtx): SuggestionRow[] {
   const rows: SuggestionRow[] = [];
   const settings = ctx.snapshot;
-  if (ctx.parked && ctx.parkedName) {
+  if (ctx.parkedName) {
     rows.push(
       view('back', `Back to ${ctx.parkedName}`, 'glyph:back', {
         hint: 'Esc again to clear',

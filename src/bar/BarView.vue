@@ -300,7 +300,6 @@
 
   const rowCtx = computed<RowCtx>(() => ({
     snapshot: snapshot.value,
-    parked: parked.value,
     parkedName: MODE_NAMES[parked.value] ?? '',
     typed: scope.value ? '' : lastQuery.value,
     pastAnswers: pastAnswers.value,

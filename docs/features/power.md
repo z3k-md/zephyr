@@ -9,6 +9,7 @@ code:
   - src-tauri/src/power.rs
   - src-tauri/src/commands/power.rs
   - src/bar/usePower.ts
+  - src/bar/power.ts
 ---
 
 Type `shutdown`, `restart`, `sleep`, `lock`, `sign out`, and on Windows `bios` (restart to UEFI). Shutting down, restarting and signing out need a second Enter. `shutdown in 30m` or `restart at 11pm` schedules one, and `cancel shutdown` stops it. Sleep and lock run immediately without a second Enter.

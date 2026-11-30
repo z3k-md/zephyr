@@ -14,7 +14,7 @@ function snapshot(extra: Partial<Snapshot> = {}): Snapshot {
 }
 
 function ctx(typed: string, extra: Partial<RowCtx> = {}): RowCtx {
-  return { snapshot: snapshot(), parked: '', parkedName: '', typed, ...extra };
+  return { snapshot: snapshot(), parkedName: '', typed, ...extra };
 }
 
 function row(kind: SuggestionRow['kind'], label: string, extra: Partial<SuggestionRow> = {}) {
@@ -50,10 +50,7 @@ describe('buildRows', () => {
   });
 
   it('offers a parked workspace first among the views', () => {
-    const { rows } = buildRows(
-      response({ mode: 'recent' }),
-      ctx('', { parked: 'shell', parkedName: 'Shell' })
-    );
+    const { rows } = buildRows(response({ mode: 'recent' }), ctx('', { parkedName: 'Shell' }));
     expect(rows[0]).toMatchObject({ kind: 'view', target: 'back', label: 'Back to Shell' });
   });
 
