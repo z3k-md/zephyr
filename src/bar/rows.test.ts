@@ -38,8 +38,7 @@ const labels = (rows: SuggestionRow[]) => rows.map((item) => item.label);
 describe('buildRows', () => {
   it('lists recent items, then views, on the empty bar', () => {
     const recent = row('app', 'Firefox', { appId: 'firefox', section: 'recent' });
-    const { rows, preselect } = buildRows(response({ mode: 'recent', items: [recent] }), ctx(''));
-    expect(preselect).toBeNull();
+    const { rows } = buildRows(response({ mode: 'recent', items: [recent] }), ctx(''));
     expect(labels(rows)).toEqual([
       'Firefox',
       'Clipboard history',
@@ -57,12 +56,11 @@ describe('buildRows', () => {
   it.each([
     ['web search', 'web', 'glyph:google', 'Search · AI Mode'],
     ['link', 'url', 'glyph:link', 'Open'],
-  ])('puts a %s row on top, selected', (_, target, icon, hint) => {
-    const { rows, preselect } = buildRows(
+  ])('puts a %s row on top', (_, target, icon, hint) => {
+    const { rows } = buildRows(
       response({ text: 'hello', target, items: [row('remote', 'hello world')] }),
       ctx('hello')
     );
-    expect(preselect).toBe(0);
     expect(rows[0]).toMatchObject({ kind: 'query', label: 'hello', target, icon, hint });
     expect(rows[1].label).toBe('hello world');
   });
@@ -77,16 +75,15 @@ describe('buildRows', () => {
   });
 
   it.each([
-    ['typing', 'Typing test', 0],
-    ['typ', 'Typing test', null],
-    ['clipboard', 'Clipboard history', 0],
-    ['pick color', 'Pick a color from the screen', 0],
-    ['color picker', 'Pick a color from the screen', 0],
-    ['eyedropper', 'Pick a color from the screen', 0],
-  ])('offers commands by name: %s', (typed, label, preselect) => {
-    const { rows, preselect: chosen } = buildRows(response({ text: typed }), ctx(typed));
+    ['typing', 'Typing test'],
+    ['typ', 'Typing test'],
+    ['clipboard', 'Clipboard history'],
+    ['pick color', 'Pick a color from the screen'],
+    ['color picker', 'Pick a color from the screen'],
+    ['eyedropper', 'Pick a color from the screen'],
+  ])('offers commands by name: %s', (typed, label) => {
+    const { rows } = buildRows(response({ text: typed }), ctx(typed));
     expect(labels(rows)).toContain(label);
-    expect(chosen).toBe(preselect);
   });
 
   it('leaves the clipboard out while it is off', () => {
@@ -97,21 +94,10 @@ describe('buildRows', () => {
     expect(labels(rows)).not.toContain('Clipboard history');
   });
 
-  it('lets an app named exactly keep Enter over a command', () => {
-    const terminal = row('app', 'Terminal', { appId: 'terminal' });
-    const { rows, preselect } = buildRows(
-      response({ text: 'terminal', items: [terminal], preselect: 0 }),
-      ctx('terminal')
-    );
-    expect(rows[0].label).toBe('Terminal');
-    expect(preselect).toBe(0);
-  });
-
   it('shows the network card for "ping", with the speed test under it', () => {
-    const { rows, preselect } = buildRows(response({ text: 'ping' }), ctx('ping'));
+    const { rows } = buildRows(response({ text: 'ping' }), ctx('ping'));
     expect(rows[0]).toMatchObject({ kind: 'netCard', target: 'network' });
     expect(rows[1]).toMatchObject({ kind: 'view', target: 'speedtest' });
-    expect(preselect).toBe(0);
   });
 
   it('puts an alias the user set above everything', () => {
@@ -122,12 +108,11 @@ describe('buildRows', () => {
       alias: 'vs',
       direct: false,
     };
-    const { rows, preselect } = buildRows(
+    const { rows } = buildRows(
       response({ text: 'vs', target: 'web' }),
       ctx('vs', { snapshot: snapshot({ bindings: [binding] }) })
     );
     expect(rows[0]).toMatchObject({ kind: 'app', appId: 'code', hint: 'Alias “vs”' });
-    expect(preselect).toBe(0);
   });
 });
 
@@ -167,7 +152,7 @@ describe('bindingForAlias', () => {
     alias: 'sh',
     direct: false,
   };
-  const withBinding = ctx('', { snapshot: snapshot({ bindings: [binding] }) });
+  const withBinding = snapshot({ bindings: [binding] });
 
   it.each([
     ['sh', true],
@@ -179,7 +164,7 @@ describe('bindingForAlias', () => {
   });
 
   it('finds nothing without settings', () => {
-    expect(bindingForAlias(ctx('', { snapshot: null }), 'sh')).toBeUndefined();
+    expect(bindingForAlias(null, 'sh')).toBeUndefined();
   });
 });
 

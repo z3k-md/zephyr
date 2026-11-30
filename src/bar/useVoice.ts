@@ -5,8 +5,6 @@ import { nextTick, onMounted, onUnmounted, ref, type Ref } from 'vue';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { errorMessage, openUrl, voiceCancel } from '../api';
 import type {
-  SuggestionRow,
-  SuggestResponse,
   VoiceErrorPayload,
   VoiceFinalPayload,
   VoiceLevelPayload,
@@ -14,6 +12,7 @@ import type {
   VoiceTextPayload,
 } from '../types';
 import { googleUrl } from './google';
+import type { Lineup } from './lineup';
 import { parseVoice, type VoiceAction } from './voice';
 
 export type VoicePhase = 'idle' | 'listening' | 'finishing';
@@ -55,13 +54,11 @@ export function useVoice(ctx: {
   scope: { value: unknown };
   view: { value: string };
   notice: Ref<string | null>;
-  selected: Ref<number>;
-  lastQuery: Ref<string>;
+  /** The rows showing, the selected one, and the reply they were built from. */
+  lineup: Pick<Lineup, 'rows' | 'selectedRow' | 'select' | 'reply' | 'asked'>;
   /** The text the last applied suggest reply was fetched for (`typedText()` at the time). */
   lastTyped: Ref<string>;
-  lastResponse: Ref<SuggestResponse | null>;
   typedText: () => string;
-  items: () => SuggestionRow[];
   /** The saved shortcut, or the default while settings haven't loaded. */
   shortcut: () => string;
   /** True while the box holds words from the mic, so traces omit them. */
@@ -160,18 +157,17 @@ export function useVoice(ctx: {
   async function waitForResults() {
     const deadline = performance.now() + RESULT_WAIT_MS;
     while (performance.now() < deadline) {
-      if (ctx.lastTyped.value === ctx.typedText() && ctx.lastQuery.value === ctx.query.value) {
-        return;
-      }
+      const fetched = ctx.lastTyped.value === ctx.typedText();
+      if (fetched && ctx.lineup.asked.value === ctx.query.value) return;
       await delay(30);
     }
   }
 
   async function runSearch() {
-    const rows = ctx.items();
+    const rows = ctx.lineup.rows.value;
     const index = rows.findIndex((row) => row.kind === 'query' && row.target === 'web');
     if (index >= 0) {
-      ctx.selected.value = index;
+      ctx.lineup.select(index);
       await ctx.accept();
       return;
     }
@@ -186,18 +182,18 @@ export function useVoice(ctx: {
   }
 
   async function runAsk() {
-    const rows = ctx.items();
+    const rows = ctx.lineup.rows.value;
     const index = rows.findIndex((row) => row.kind === 'query' && row.target === 'web');
-    if (index >= 0) ctx.selected.value = index;
+    if (index >= 0) ctx.lineup.select(index);
     else {
-      const current = ctx.selected.value >= 0 ? rows[ctx.selected.value] : undefined;
+      const current = ctx.lineup.selectedRow.value;
       const searchable =
         !!current &&
         (current.kind === 'query' || current.kind === 'history' || current.kind === 'remote') &&
         current.target === 'web';
-      if (!searchable) ctx.selected.value = -1;
+      if (!searchable) ctx.lineup.select(-1);
     }
-    if (index >= 0 || ctx.lastResponse.value?.target === 'web') {
+    if (index >= 0 || ctx.lineup.reply.value?.target === 'web') {
       await ctx.googleAiMode();
       return;
     }

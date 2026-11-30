@@ -6,16 +6,13 @@ import { onUnmounted, ref, watch, type Ref } from 'vue';
 import { errorMessage, timerCancel, timerStart } from '../api';
 import type { Snapshot } from '../types';
 import { barShown } from '../visibility';
-import { timerRows as buildTimerRows } from './timers';
 
 export function useTimers(ctx: {
   snapshot: Ref<Snapshot | null>;
-  /** The text the shown results are for. */
-  typed: () => string;
   query: Ref<string>;
   notice: Ref<string | null>;
 }) {
-  const { snapshot, typed, query, notice } = ctx;
+  const { snapshot, query, notice } = ctx;
 
   // Running timers count down by the second while the bar shows them.
   const now = ref(Date.now());
@@ -32,12 +29,6 @@ export function useTimers(ctx: {
     { immediate: true }
   );
   onUnmounted(() => window.clearInterval(tick));
-
-  /** Timer and focus rows to lead the list with, and which one takes Enter (null leaves it). */
-  function timerRows() {
-    const settings = snapshot.value;
-    return buildTimerRows(typed(), settings?.timers ?? [], settings?.focus?.seconds, now.value);
-  }
 
   async function startTimer(seconds: number, label: string, focus = false) {
     const replaced = focus ? snapshot.value?.timers?.find((timer) => timer.focus) : undefined;
@@ -59,5 +50,5 @@ export function useTimers(ctx: {
     }
   }
 
-  return { timerRows, startTimer, cancelTimer, now };
+  return { startTimer, cancelTimer, now };
 }

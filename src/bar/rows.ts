@@ -1,5 +1,5 @@
-// Turns a suggest response into the bar's sectioned list: the query row, command rows and
-// section headers. Pure functions, so the bar only wires them up.
+// Turns a suggest response into rows: the query row, command rows and section headers.
+// Pure functions; the lineup adds the rows that come from elsewhere.
 
 import { isMac, shortcutKeys } from '../keys';
 import type { Binding, LaunchGroup, Snapshot, SuggestionRow, SuggestResponse } from '../types';
@@ -437,10 +437,10 @@ export function groups(rows: SuggestionRow[]): Group[] {
 }
 
 /** The binding an alias names, matched case-insensitively. */
-export function bindingForAlias(ctx: RowCtx, alias: string): Binding | undefined {
+export function bindingForAlias(snapshot: Snapshot | null, alias: string): Binding | undefined {
   const wanted = alias.trim().toLowerCase();
   if (!wanted) return undefined;
-  return ctx.snapshot?.bindings?.find((binding) => binding.alias && binding.alias === wanted);
+  return snapshot?.bindings?.find((binding) => binding.alias && binding.alias === wanted);
 }
 
 /** The command (mode or scoped search) a view: or scope: target names. */
@@ -492,7 +492,7 @@ function bindingRow(binding: Binding, groups: LaunchGroup[] = []): SuggestionRow
 }
 
 function aliasRow(ctx: RowCtx): SuggestionRow | null {
-  const binding = bindingForAlias(ctx, ctx.typed);
+  const binding = bindingForAlias(ctx.snapshot, ctx.typed);
   return binding ? bindingRow(binding, ctx.snapshot?.launchGroups) : null;
 }
 

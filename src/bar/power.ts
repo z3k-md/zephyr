@@ -1,5 +1,5 @@
 // Power rows ("shutdown in 30m"): a pending schedule with its countdown, what the typed
-// text would do, and a few delays under a plain "shutdown". Pure: the time is passed in.
+// text would do, and a few delays under a plain "shutdown". Pure: the clock is passed in.
 
 import type { PowerPreview, Snapshot, SuggestionRow } from '../types';
 
@@ -47,19 +47,20 @@ function untilText(at: number, now: number): string {
 
 /**
  * The power rows, and which one takes Enter: only a command named outright ("shutdown").
- * `armed` is the key of the command waiting for its second Enter, and `now` is in ms.
+ * `armed` is the key of the command waiting for its second Enter. `now` gives the time in
+ * ms, and is only asked when a row shows it.
  */
 export function powerRows(
   pending: Snapshot['power'] | undefined,
   preview: PowerPreview | null,
   armed: string,
-  now: number
+  now: () => number
 ): { rows: SuggestionRow[]; preselect: number | null } {
   const rows: SuggestionRow[] = [];
   if (pending) {
     rows.push({
       kind: 'powerPending',
-      label: `${POWER_NAMES[pending.action] ?? 'Scheduled'} ${untilText(pending.at, now)}`,
+      label: `${POWER_NAMES[pending.action] ?? 'Scheduled'} ${untilText(pending.at, now())}`,
       query: '',
       target: '',
       hint: 'Enter cancels',
@@ -90,7 +91,7 @@ export function powerRows(
     // Under a plain "shutdown", a few timers, so it's clear they exist. They're cancelable
     // from the top of the bar, so they skip the second Enter.
     if (!preview.at && !preview.cancel && preview.action !== 'lock') {
-      const seconds = Math.floor(now / 1000);
+      const seconds = Math.floor(now() / 1000);
       for (const [delay, words] of [
         [300, '5 minutes'],
         [900, '15 minutes'],

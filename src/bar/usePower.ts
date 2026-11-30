@@ -1,12 +1,9 @@
-// Power commands ("shutdown in 30m"): what the typed text would do, a pending schedule with
-// its countdown, and the first Enter of a shutdown, restart or sign-out waiting for its
-// second.
+// Power commands ("shutdown in 30m"): asking Rust what the typed text would do, and
+// running or cancelling one.
 
 import { ref, type Ref } from 'vue';
 import { errorMessage, powerCancel, powerPreview, powerRun } from '../api';
-import { clock } from '../format';
-import type { PowerPreview, Snapshot, SuggestionRow } from '../types';
-import { powerKey, powerRows as buildPowerRows } from './power';
+import type { PowerPreview } from '../types';
 
 /** Text that could be a power command (power.rs WORDS, three letters in), so other text
  *  skips asking. */
@@ -18,32 +15,12 @@ export function previewPower(typed: string): Promise<PowerPreview | null> {
   return POWER_WORD.test(typed) ? powerPreview(typed).catch(() => null) : Promise.resolve(null);
 }
 
-export function usePower(ctx: {
-  snapshot: Ref<Snapshot | null>;
-  query: Ref<string>;
-  notice: Ref<string | null>;
-}) {
-  const { snapshot, query, notice } = ctx;
+export function usePower(ctx: { query: Ref<string>; notice: Ref<string | null> }) {
+  const { query, notice } = ctx;
   /** What the typed text would do. */
   const powerRow = ref<PowerPreview | null>(null);
-  /** A command waiting for its second Enter (a power action, or a port's quit). */
-  const confirmArm = ref('');
 
-  function powerRows(): SuggestionRow[] {
-    // Read through the clock, so a schedule's time left keeps up.
-    const now = Math.max(clock.value, Date.now());
-    return buildPowerRows(snapshot.value?.power, powerRow.value, confirmArm.value, now).rows;
-  }
-
-  /** Shut down, restart and sign out take a second Enter; sleep and lock go at once. */
   async function runPower(preview: PowerPreview) {
-    const key = powerKey(preview);
-    if (preview.confirm && !preview.at && confirmArm.value !== key) {
-      confirmArm.value = key;
-      notice.value = `Press Enter again to ${preview.label.toLowerCase()}, or Esc to back out`;
-      return;
-    }
-    confirmArm.value = '';
     try {
       await powerRun(preview.action, preview.at);
       query.value = '';
@@ -63,5 +40,5 @@ export function usePower(ctx: {
     }
   }
 
-  return { powerRow, confirmArm, powerRows, runPower, cancelPower };
+  return { powerRow, runPower, cancelPower };
 }

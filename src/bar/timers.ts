@@ -1,6 +1,6 @@
 // Reading "timer 120", "timer 5m", "timer 1h30m tea", "focus 50m" and "focus deep work" into
 // a length and a name, how a running timer's time left reads, and the rows the bar lists for
-// them. Pure: the time is passed in.
+// them. Pure: the clock is passed in.
 
 import type { Countdown, SuggestionRow } from '../types';
 
@@ -170,14 +170,14 @@ function focusLengths(ask: FocusAsk, saved: number | undefined): number[] {
 
 /**
  * Timer and focus rows to lead the list with, and which one takes Enter (null leaves it).
- * `typed` is the text the results are for, `focusSeconds` the length saved in Settings, and
- * `now` is in ms.
+ * `typed` is the text the results are for and `focusSeconds` the length saved in Settings.
+ * `now` gives the time in ms, and is only asked when a running timer is listed.
  */
 export function timerRows(
   typed: string,
   running: Countdown[],
   focusSeconds: number | undefined,
-  now: number
+  now: () => number
 ): { rows: SuggestionRow[]; preselect: number | null } {
   const text = typed.trim();
   const ask = parseTimer(typed);
@@ -188,7 +188,7 @@ export function timerRows(
   // A running focus session sits above the presets of a bare "focus".
   if (!text || focusAsk) {
     for (const timer of timers) {
-      if (timer.focus) rows.push(runningRow(timer, now));
+      if (timer.focus) rows.push(runningRow(timer, now()));
     }
   }
   let preselect: number | null = null;
@@ -209,7 +209,7 @@ export function timerRows(
   const timerStart = rows.length;
   if (!text || ask) {
     for (const timer of timers) {
-      if (!timer.focus) rows.push(runningRow(timer, now));
+      if (!timer.focus) rows.push(runningRow(timer, now()));
     }
   }
   if (ask) {

@@ -487,6 +487,17 @@ describe('selection', () => {
     expect(lineup.selectedRow.value?.label).toBe('Standup');
   });
 
+  it('leaves the rows alone on a tick that none of them shows', async () => {
+    const { state, lineup, type } = setup({
+      snapshot: snapshot({ timers: [timer()] }),
+      agenda: agenda(meeting()),
+    });
+    await type('hello', web('hello', row('remote', 'hello world')));
+    const before = lineup.rows.value;
+    state.now = NOW + 1000;
+    expect(lineup.rows.value).toBe(before);
+  });
+
   it('follows the row the user moved to when rows arrive above it', () => {
     const { state, lineup } = setup({ agenda: agenda(meeting({ startMs: NOW + 20 * MINUTE })) });
     lineup.show(recent(firefox, chrome), '');
@@ -711,8 +722,7 @@ describe('a second Enter', () => {
   });
 
   it('quits a port’s process only after the menu asked for it', () => {
-    const use = port();
-    const { lineup } = selecting(row('port', 'node', { portUse: use }));
+    const { lineup } = selecting(row('port', 'node', { portUse: port() }));
     expect(lineup.on('enter')).toEqual({ do: 'showProcess', pid: 4242 });
     expect(lineup.confirmText.value).toBe('');
     const quit = lineup.actions.value.find((item) => item.label === 'Quit node');
@@ -722,13 +732,17 @@ describe('a second Enter', () => {
       notice: 'Press Enter to quit node, or Esc to back out',
     });
     lineup.arm({ kind: 'port', pid: 4242, force: false });
-    expect(lineup.on('enter')).toEqual({ do: 'quitProcess', use, force: false });
+    expect(lineup.on('enter')).toEqual({
+      do: 'quitProcess',
+      pid: 4242,
+      name: 'node',
+      force: false,
+    });
     expect(lineup.confirmText.value).toBe('Quit node?');
   });
 
   it('force quits when that was asked, and lets the card do the asking', () => {
-    const use = port({ name: '' });
-    const { lineup } = selecting(row('portCard', ':3000', { portUse: use }));
+    const { lineup } = selecting(row('portCard', ':3000', { portUse: port({ name: '' }) }));
     const force = lineup.actions.value.find((item) => item.label === 'Force quit PID 4242');
     expect(force?.action).toEqual({
       do: 'arm',
@@ -736,7 +750,12 @@ describe('a second Enter', () => {
       notice: null,
     });
     lineup.arm({ kind: 'port', pid: 4242, force: true });
-    expect(lineup.on('enter')).toEqual({ do: 'quitProcess', use, force: true });
+    expect(lineup.on('enter')).toEqual({
+      do: 'quitProcess',
+      pid: 4242,
+      name: 'PID 4242',
+      force: true,
+    });
     expect(lineup.confirmText.value).toBe('Force quit PID 4242?');
   });
 
@@ -763,7 +782,8 @@ describe('a second Enter', () => {
     made.lineup.select(0);
     made.lineup.arm({ kind: 'port', pid: 4242, force: false });
     made.lineup.select(1);
-    expect(made.lineup.on('enter')).toMatchObject({ do: 'quitProcess', use: { port: 3001 } });
+    expect(made.lineup.selectedRow.value?.label).toBe('node :3001');
+    expect(made.lineup.on('enter')).toMatchObject({ do: 'quitProcess', pid: 4242 });
   });
 
   it('waits on one thing at a time', async () => {

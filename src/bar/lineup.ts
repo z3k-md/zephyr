@@ -24,7 +24,8 @@ import { timerRows } from './timers';
 export interface LineupSources {
   /** Settings and live state from the app. */
   snapshot: () => Snapshot | null;
-  /** The time in ms. Countdowns and meetings are placed against it. */
+  /** The time in ms. Countdowns and meetings are placed against it; it is read only while
+   *  a row shows one, so a clock behind it redraws nothing else. */
   now: () => number;
   /** The text in the search box. */
   query: () => string;
@@ -57,7 +58,7 @@ export type RowAction =
   /** The first Enter of two: the row waits, and `notice` says so. */
   | { do: 'arm'; arm: Armed; notice: string | null }
   | { do: 'showProcess'; pid: number }
-  | { do: 'quitProcess'; use: PortUse; force: boolean }
+  | { do: 'quitProcess'; pid: number; name: string; force: boolean }
   /** Opens a view or runs a command by its id. */
   | { do: 'view'; id: string }
   | { do: 'open'; url: string; clears: Clears }
@@ -238,9 +239,10 @@ export function createLineup(src: LineupSources, lapsed?: () => void): Lineup {
     });
     // A bare `cal` or `calendar` keeps Calculator or the Calendar app on top; the day follows.
     if (agenda) list.rows.push(...agenda.rows);
-    const waiting = armed.value?.kind === 'power' ? armed.value.key : '';
-    lead(list, powerRows(snapshot?.power, src.power(), waiting, src.now()));
-    lead(list, timerRows(typed, snapshot?.timers ?? [], snapshot?.focus?.seconds, src.now()));
+    const preview = src.power();
+    const waiting = preview && armed.value?.kind === 'power' ? armed.value.key : '';
+    lead(list, powerRows(snapshot?.power, preview, waiting, src.now));
+    lead(list, timerRows(typed, snapshot?.timers ?? [], snapshot?.focus?.seconds, src.now));
     // Only a truly empty main bar grows a meeting row.
     if (!src.scope() && !typed.trim()) lead(list, soonBlock());
     if (looksLikeCommand(asked.value)) list.rows.push(SHELL_ROW);
@@ -388,8 +390,9 @@ export function createLineup(src: LineupSources, lapsed?: () => void): Lineup {
     }
     if (item.portUse) {
       const waiting = portArm(item.portUse);
-      if (waiting) return { do: 'quitProcess', use: item.portUse, force: waiting === 'force' };
-      return { do: 'showProcess', pid: item.portUse.pid };
+      const { pid } = item.portUse;
+      if (!waiting) return { do: 'showProcess', pid };
+      return { do: 'quitProcess', pid, name: portName(item.portUse), force: waiting === 'force' };
     }
     if (item.kind === 'netCard') {
       return item.target === 'ip'

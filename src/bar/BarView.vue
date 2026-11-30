@@ -68,6 +68,7 @@
   import { vTip } from '../tip';
   import { isMac } from '../keys';
   import { barShown } from '../visibility';
+  import { clock } from '../format';
   import { useLater } from '../poll';
   import { useWindowListener } from '../windowEvents';
   import NowPlayingStrip from './NowPlayingStrip.vue';
@@ -76,16 +77,14 @@
   import { GLYPHS } from './glyphs';
   import { useNowPlaying } from './nowPlaying';
   import { useFooterStats } from './footerStats';
-  import { bindingForAlias, bindingTarget, buildRows, groups, rowKey, type RowCtx } from './rows';
-  import { reconcileSelection } from './selection';
+  import { bindingForAlias, groups } from './rows';
+  import { createLineup, scopedText, type Clears, type RowAction } from './lineup';
   import { footerFit } from './footerFit';
   import { colonEmojiQuery, isEmojiColon, takeEmojiScope } from './emoji/query';
-  import { googleUrl } from './google';
   import { useDevices } from './useDevices';
   import { usePower } from './usePower';
   import { useTimers } from './useTimers';
   import { useCalendar } from './useCalendar';
-  import { enterAction } from './calendar';
   import { useRunKey } from './useRunKey';
   import { useSuggest } from './useSuggest';
   import { useVoice } from './useVoice';
@@ -105,10 +104,8 @@
     isSnapshot,
     type Binding,
     type Snapshot,
-    type SuggestionRow,
     type SystemStats,
     type SuggestResponse,
-    type PortUse,
     type VolumeShown,
   } from '../types';
   // Views used now and then load on demand, and are fetched in the background on the first
@@ -178,20 +175,15 @@
   const emojiGrid = ref<InstanceType<typeof EmojiGridComponent> | null>(null);
   /** What Rust sees: the text, behind its scope's bang when there is one. */
   function typedText(): string {
-    return scope.value ? `!${scope.value.bang} ${query.value}` : query.value;
+    return scopedText(scope.value, query.value);
   }
-  // The last suggest reply and the text it was for; the rows are built from it, so command
-  // rows and job counts stay current without asking again.
-  const lastResponse = shallowRef<SuggestResponse | null>(null);
-  const lastQuery = ref('');
-  /** What was sent for the reply in `lastQuery`, scope bang included, so voice can tell
+  /** What was sent for the reply the rows show, scope bang included, so voice can tell
    *  its results from an earlier search of the same words. */
   const lastTyped = ref('');
   /** While the box shows words from the mic, bug captures omit that text. */
   const voiceRedact = ref(false);
   const mode = ref<'search' | 'recent'>('recent');
   const notice = ref<string | null>(null);
-  const selected = ref(-1);
   const loadError = ref<string | null>(null);
 
   // Views that take over the bar. Workspaces (typing and Shell) stick: every open lands back
@@ -284,47 +276,20 @@
   const menu = useActionMenu(() => actions.value);
   const { open: actionsOpen, index: actionIndex } = menu;
 
-  let userMoved = false;
-  // Arrow presses that land before the first rows do.
-  let pendingMove = 0;
-
   watch(emojiOpen, (open) => {
-    if (!open) return;
-    actionsOpen.value = false;
-    pendingMove = 0;
+    if (open) actionsOpen.value = false;
   });
   let unlistens: UnlistenFn[] = [];
   // A list caught up a moment after a quit or close; dropped if the bar goes first.
   const later = useLater();
   let observer: ResizeObserver | null = null;
 
-  const rowCtx = computed<RowCtx>(() => ({
-    snapshot: snapshot.value,
-    parkedName: MODE_NAMES[parked.value] ?? '',
-    typed: scope.value ? '' : lastQuery.value,
-    pastAnswers: pastAnswers.value,
-  }));
+  // Power commands ("shutdown in 30m"): what the typed text would do, and running it.
+  const { powerRow, runPower, cancelPower } = usePower({ query, notice });
 
-  // Power commands ("shutdown in 30m"), and the first Enter of one waiting for its second.
-  const { powerRow, confirmArm, powerRows, runPower, cancelPower } = usePower({
-    snapshot,
-    query,
-    notice,
-  });
-
-  // Countdown timers ("timer 5m") and focus sessions ("focus 50m"): starting one, and
-  // running ones ticking down. The clock only moves while the bar shows.
-  const {
-    timerRows,
-    startTimer,
-    cancelTimer,
-    now: timerNow,
-  } = useTimers({
-    snapshot,
-    typed: () => (scope.value ? '' : lastQuery.value),
-    query,
-    notice,
-  });
+  // Countdown timers ("timer 5m") and focus sessions ("focus 50m"): starting and ending
+  // one. The clock only moves while the bar shows.
+  const { startTimer, cancelTimer, now: timerNow } = useTimers({ snapshot, query, notice });
   const focusNow = computed(() => snapshot.value?.timers?.find((timer) => timer.focus) ?? null);
 
   // `cal` lists the day. A meeting about to start leads the empty bar.
@@ -342,94 +307,38 @@
     });
   }
 
+  // The rows, which one is selected, and what Enter and the action menu do with it.
+  const lineup = createLineup(
+    {
+      snapshot: () => snapshot.value,
+      // Read through the clocks that tick while a countdown or a meeting shows, so the
+      // rows keep up with them.
+      now: () => Math.max(timerNow.value, calendar.now.value, clock.value, Date.now()),
+      query: () => query.value,
+      scope: () => scope.value,
+      parkedName: () => MODE_NAMES[parked.value] ?? '',
+      power: () => powerRow.value,
+      agenda: () => calendar.agenda.value,
+      pastAnswers: () => pastAnswers.value,
+      // The emoji grid covers the results, including in the moment before it mounts.
+      covered: () => emojiOpen.value,
+      previewing: () => previewOpen.value,
+    },
+    // A quit that stopped waiting takes its prompt with it.
+    () => (notice.value = null)
+  );
+  const { rows: items, selected, selectedRow: selectedItem, hover } = lineup;
+  const portConfirmText = lineup.confirmText;
+  const sections = computed(() => groups(items.value));
+
   const { scheduleSuggest } = useSuggest({
     text: typedText,
-    shown: () => lastResponse.value?.items ?? [],
+    shown: () => lineup.reply.value?.items ?? [],
     powerRow,
     apply: applySuggestions,
     notice,
     trace,
   });
-
-  const built = computed(() => {
-    const typed = scope.value ? '' : lastQuery.value;
-    const agenda = calendar.rowsFor(typed);
-    if (agenda?.leads) return agenda;
-    if (!lastResponse.value) return agenda ?? { rows: [] as SuggestionRow[], preselect: null };
-    const result = buildRows(lastResponse.value, rowCtx.value);
-    // A bare `cal` or `calendar` keeps Calculator or the Calendar app on top; the day follows.
-    if (agenda) result.rows.push(...agenda.rows);
-    // Power rows lead; a command named outright ("shutdown") takes Enter.
-    const power = powerRows();
-    if (power.length) {
-      result.rows.unshift(...power);
-      const named = power.findIndex((row) => row.kind === 'power' && row.power?.exact);
-      result.preselect =
-        named >= 0 ? named : result.preselect === null ? null : result.preselect + power.length;
-    }
-    // Timer and focus rows lead too; "timer 5m" and "focus 50m" take Enter.
-    const timers = timerRows();
-    if (timers.rows.length) {
-      result.rows.unshift(...timers.rows);
-      result.preselect =
-        timers.preselect === null
-          ? result.preselect === null
-            ? null
-            : result.preselect + timers.rows.length
-          : timers.preselect;
-    }
-    // A scope blanks `typed` above. Only a truly empty main bar grows a meeting row.
-    if (!scope.value && !typed.trim()) {
-      const soon = calendar.soon();
-      if (soon) {
-        result.rows.unshift(soon);
-        if (soon.calendar?.url) result.preselect = 0;
-        else if (result.preselect !== null) result.preselect += 1;
-      }
-    }
-    if (looksLikeCommand(lastQuery.value)) {
-      result.rows.push({
-        label: 'Run in shell',
-        hint: '> or !sh',
-        query: '',
-        target: 'shell',
-        kind: 'view',
-        section: 'shell',
-        icon: 'glyph:prompt',
-      });
-    }
-    return result;
-  });
-  // The emoji grid covers the results, including in the moment before it mounts.
-  // Row actions read this list, so they have nothing to run while it is up.
-  const items = computed(() => (emojiOpen.value ? [] : built.value.rows));
-  const sections = computed(() => groups(items.value));
-
-  const selectedItem = computed(() =>
-    selected.value >= 0 ? items.value[selected.value] : undefined
-  );
-
-  // Calendar, timer and focus rows change with the clock and with fetches, after
-  // the search that last set the selection. Follow the row, not the index.
-  let shownKeys: string[] = [];
-  watch(
-    () => `${built.value.preselect ?? ''}|${built.value.rows.map(rowKey).join('\n')}`,
-    () => {
-      const next = built.value;
-      const nextKeys = next.rows.map(rowKey);
-      const reconciled = reconcileSelection(
-        shownKeys,
-        selected.value,
-        userMoved,
-        nextKeys,
-        next.preselect
-      );
-      shownKeys = nextKeys;
-      userMoved = reconciled.userMoved;
-      if (selected.value !== reconciled.index) selected.value = reconciled.index;
-    },
-    { flush: 'sync' }
-  );
 
   // Type-ahead: the rest of what Enter would act on, drawn faintly after the cursor.
   const typeAhead = useTypeAhead({
@@ -543,115 +452,13 @@
   watch(notice, (text) => text && trace('notice', { text }));
 
   // Ctrl+K (⌘K on a Mac) lists what else the selected row, or the typed text, can do.
-  const rowActions = computed<MenuAction[]>(() => {
-    const item = selectedItem.value;
-    const list: MenuAction[] = [];
-    if (item?.portUse) {
-      list.push(...portActions(item.portUse));
-    } else if (item?.kind === 'answer') {
-      list.push({
-        label: 'Copy answer',
-        run: () => {
-          keepAnswer(item);
-          return copyText(item.label);
-        },
-      });
-    } else if (item?.kind === 'netCard') {
-      if (item.target === 'ip') {
-        list.push({ label: `Copy ${item.label}`, keys: 'enter', run: () => copyText(item.label) });
-      }
-      list.push({ label: 'Open Network', run: () => openView('network') });
-      list.push({ label: 'Run speed test', run: () => openView('speedtest') });
-    } else if (item?.kind === 'app' && item.appId && item.windows?.length) {
-      // A running app: switch to any of its windows, start another, or close it.
-      const appId = item.appId;
-      const front = item.windows[0].handle;
-      for (const open of item.windows.slice(0, 5)) {
-        list.push({ label: `Switch to ${open.title}`, run: () => switchTo(open.handle) });
-      }
-      list.push({ label: 'Open a new window', run: () => launch(appId, true) });
-      if (item.privateWindow) {
-        const privateWindow = item.privateWindow;
-        list.push({
-          label: `Open ${privateWindow} window`,
-          keys: 'shift+enter',
-          run: () => launch(appId, false, true),
-        });
-      }
-      list.push({ label: 'Close window', run: () => closeWindow(front) });
-      list.push({ label: `Quit ${item.label}`, run: () => quitApp(appId, item.label) });
-    } else if (item?.kind === 'app' && item.appId) {
-      const appId = item.appId;
-      list.push({ label: `Open ${item.label}`, run: () => launch(appId) });
-      if (item.privateWindow) {
-        list.push({
-          label: `Open ${item.privateWindow} window`,
-          keys: 'shift+enter',
-          run: () => launch(appId, false, true),
-        });
-      }
-      if (item.running) {
-        list.push({ label: `Quit ${item.label}`, run: () => quitApp(appId, item.label) });
-      }
-      list.push({ label: 'Copy name', run: () => copyText(item.label) });
-    } else if (item?.kind === 'window' && item.window) {
-      const handle = item.window;
-      list.push({ label: 'Switch', run: () => switchTo(handle) });
-      list.push({ label: 'Close window', run: () => closeWindow(handle) });
-      if (item.appId) {
-        const appId = item.appId;
-        list.push({ label: `Quit ${item.hint}`, run: () => quitApp(appId, item.hint) });
-      }
-    } else if (item?.kind === 'calendar' || item?.kind === 'calendarSoon') {
-      const cal = item.calendar;
-      if (cal?.url) {
-        const url = cal.url;
-        list.push({
-          label: 'Join',
-          keys: 'enter',
-          run: () => openUrl(url).catch((error) => (notice.value = errorMessage(error))),
-        });
-        list.push({ label: 'Copy link', run: () => copyText(url) });
-      }
-      if (cal?.details) {
-        const details = cal.details;
-        list.push({ label: 'Copy details', run: () => copyText(details) });
-      }
-    } else if (item?.kind === 'file' && item.path) {
-      const path = item.path;
-      list.push({ label: `Open ${item.label}`, run: () => openPath(path) });
-      list.push({
-        label: isMac ? 'Quick Look' : previewOpen.value ? 'Close preview' : 'Preview',
-        run: () => togglePreview(),
-      });
-      list.push({ label: `Show in ${isMac ? 'Finder' : 'Explorer'}`, run: () => reveal(path) });
-      list.push({ label: 'Copy path', run: () => copyText(path) });
-    } else if (item?.kind === 'setting' && item.settingId) {
-      const settingId = item.settingId;
-      list.push({ label: `Open ${item.label}`, run: () => openPage(settingId) });
-    } else {
-      const text = item ? item.query : query.value.trim();
-      if (!text) return list;
-      const link = (item ? item.target : lastResponse.value?.target) === 'url';
-      list.push({ label: link ? 'Open link' : 'Search Google', run: () => run(text, false) });
-      list.push({ label: 'Copy link', run: () => copyText(link ? text : googleUrl(text)) });
-      list.push({ label: 'Copy text', run: () => copyText(text) });
-    }
-    return list;
-  });
-
-  // Anything that can have a hotkey or alias gets one more action, which opens Settings on it.
-  const actions = computed<MenuAction[]>(() => {
-    const item = selectedItem.value;
-    const bindable = item ? bindingTarget(item) : null;
-    if (!bindable) return rowActions.value;
-    const set = snapshot.value?.bindings?.find((binding) => binding.target === bindable.target);
-    const label = set ? 'Change hotkey or alias…' : 'Set hotkey or alias…';
-    return [
-      ...rowActions.value,
-      { label, run: () => editBinding(bindable.target, bindable.label) },
-    ];
-  });
+  const actions = computed<MenuAction[]>(() =>
+    lineup.actions.value.map(({ label, keys, action }) => ({
+      label,
+      keys,
+      run: () => perform(action),
+    }))
+  );
 
   // CPU, GPU, memory and disk as meters in a slim footer, from readings the app sends
   // twice a second while the bar shows (Settings › General can turn it off).
@@ -689,64 +496,15 @@
     enter('resources');
   }
 
-  function portName(use: PortUse): string {
-    return use.name || `PID ${use.pid}`;
-  }
-
-  /** The quit waiting for Enter on this row, if any. */
-  function armedFor(use: PortUse | undefined): 'quit' | 'force' | null {
-    const [kind, what, pid] = confirmArm.value.split(':');
-    if (kind !== 'port' || !use || String(use.pid) !== pid) return null;
-    return what === 'force' ? 'force' : 'quit';
-  }
-
-  function armQuit(use: PortUse, force: boolean) {
-    confirmArm.value = `port:${force ? 'force' : 'quit'}:${use.pid}`;
-    // The card says so itself; a plain row needs the line.
-    notice.value =
-      selectedItem.value?.kind === 'portCard'
-        ? null
-        : `Press Enter to ${force ? 'force quit' : 'quit'} ${portName(use)}, or Esc to back out`;
-  }
-
-  const portConfirmText = computed(() => {
-    const use = selectedItem.value?.portUse;
-    const armed = armedFor(use);
-    if (!use || !armed) return '';
-    return `${armed === 'force' ? 'Force quit' : 'Quit'} ${portName(use)}?`;
-  });
-
-  async function quitPort(use: PortUse, force: boolean) {
-    confirmArm.value = '';
+  async function quitPort(pid: number, name: string, force: boolean) {
+    lineup.disarm();
     try {
-      await resourcesQuit(portName(use), [use.pid], force);
-      notice.value = `${force ? 'Force quit' : 'Quit'} ${portName(use)}.`;
+      await resourcesQuit(name, [pid], force);
+      notice.value = `${force ? 'Force quit' : 'Quit'} ${name}.`;
       later(scheduleSuggest, 400);
     } catch (error) {
       notice.value = errorMessage(error);
     }
-  }
-
-  function portActions(use: PortUse): MenuAction[] {
-    const name = portName(use);
-    const list: MenuAction[] = [
-      { label: 'Show in Resources', keys: 'enter', run: () => showInResources(use.pid) },
-      { label: `Quit ${name}`, run: () => armQuit(use, false) },
-      { label: `Force quit ${name}`, run: () => armQuit(use, true) },
-      { label: 'Copy process ID', run: () => copyText(String(use.pid)) },
-    ];
-    if (use.protocol === 'TCP' && use.state === 'LISTEN') {
-      const url = `http://localhost:${use.port}`;
-      list.push({
-        label: `Open ${url}`,
-        run: () =>
-          openUrl(url)
-            .then(clearAfterOpen)
-            .catch((error) => (notice.value = errorMessage(error))),
-      });
-    }
-    if (use.command) list.push({ label: 'Copy command', run: () => copyText(use.command) });
-    return list;
   }
 
   // What's playing, as a small chip at the end of the search bar.
@@ -944,11 +702,6 @@
 
   watch(selected, () => {
     actionsOpen.value = false;
-    // A quit waiting for Enter belongs to the row it was asked on.
-    if (confirmArm.value.startsWith('port:')) {
-      confirmArm.value = '';
-      notice.value = null;
-    }
   });
 
   /** Views the empty bar can offer, counted each time one opens so the busiest come first. */
@@ -1023,19 +776,6 @@
       void setActiveMode('').catch(() => undefined);
     }
     void hideBar();
-  }
-
-  // A pasted line that reads like a command gets a "Run in shell" row; Enter still goes to
-  // the web unless that row is picked.
-  const COMMAND_START =
-    /^(?:git|gh|ls|ll|cd|cat|echo|grep|rg|find|curl|wget|npm|npx|bun|bunx|pnpm|yarn|node|deno|python3?|py|pip3?|uv|cargo|rustup|go|make|docker|kubectl|ssh|scp|rsync|brew|winget|choco|scoop|sudo|chmod|chown|mkdir|rm|mv|cp|touch|tail|head|ps|kill|df|du|code|wsl|pwsh|powershell|tar|unzip|ping|nslookup|ipconfig|ifconfig|[A-Z][a-z]+-[A-Z]\w+)$/;
-
-  function looksLikeCommand(text: string): boolean {
-    const line = text.trim().replace(/^\$\s+/, '');
-    if (!line || line.startsWith('!')) return false;
-    if (/^(?:\.{1,2}|~)\//.test(line)) return true;
-    const [first, ...rest] = line.split(/\s+/);
-    return rest.length > 0 && (COMMAND_START.test(first) || /\s(?:\||&&)\s/.test(line));
   }
 
   function openView(id: string) {
@@ -1130,9 +870,6 @@
       return;
     }
     actionsOpen.value = false;
-    confirmArm.value = '';
-    // The highlight stays put until this text's results replace it, so it doesn't blink.
-    userMoved = false;
     notice.value = null;
     if (query.value) updateCheck.value = null;
     if (emojiActive()) return;
@@ -1145,8 +882,6 @@
     if (next?.bang === 'f' && snapshot.value && !snapshot.value.protectedFolders) {
       void allowProtectedFolders().catch(() => undefined);
     }
-    selected.value = -1;
-    userMoved = false;
     if (next?.bang === 'emoji') return;
     scheduleSuggest();
   });
@@ -1155,7 +890,7 @@
   function resetForSummon() {
     query.value = '';
     scope.value = null;
-    selected.value = -1;
+    lineup.select(-1);
     notice.value = null;
     updateCheck.value = null;
   }
@@ -1351,23 +1086,16 @@
     });
   }
 
-  /** Shows a suggest reply. The watch on the built rows keeps the selection; an arrow
-   *  pressed before any row existed moves once the rows are here. */
+  /** Shows a suggest reply. */
   async function applySuggestions(
     response: SuggestResponse,
     includeRemote: boolean,
     typed: string
   ) {
-    lastResponse.value = response;
-    lastQuery.value = query.value;
+    lineup.show(response, query.value);
     lastTyped.value = typed;
     mode.value = response.mode;
     notice.value = response.notice;
-    if (pendingMove && items.value.length > 0) {
-      const delta = pendingMove;
-      pendingMove = 0;
-      moveSelection(delta);
-    }
     // The row list is only built when a capture is recording.
     if (capturing.value)
       trace('results', {
@@ -1529,16 +1257,13 @@
 
     // Shift+Space on a file previews it (plain Space still types); Esc closes the preview
     // before anything else.
-    if (
-      event.key === ' ' &&
-      event.shiftKey &&
-      !event.ctrlKey &&
-      !event.altKey &&
-      !event.metaKey &&
-      selectedItem.value?.kind === 'file'
-    ) {
+    const look =
+      event.key === ' ' && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey
+        ? lineup.on('shift+space')
+        : null;
+    if (look) {
       event.preventDefault();
-      if (!event.repeat) togglePreview();
+      if (!event.repeat) void perform(look);
       return;
     }
     if (event.key === 'Escape' && previewShown.value) {
@@ -1548,9 +1273,8 @@
     }
 
     // Esc backs out of a shutdown waiting for its second Enter before it closes anything.
-    if (event.key === 'Escape' && confirmArm.value) {
+    if (event.key === 'Escape' && lineup.disarm()) {
       event.preventDefault();
-      confirmArm.value = '';
       notice.value = null;
       return;
     }
@@ -1588,7 +1312,7 @@
     // Alt+1..9 (⌘1..9 on a Mac) runs the Nth row, as Enter on it would.
     const index = runKey.rowFor(event);
     if (index !== null) {
-      if (index < Math.min(items.value.length, visibleCount.value)) {
+      if (index < lineup.shown.value) {
         event.preventDefault();
         showNumbers.value = false;
         if (!event.repeat) chooseAt(index);
@@ -1602,7 +1326,7 @@
         stepFormat(event.key === 'ArrowDown' ? 1 : -1);
         return;
       }
-      moveSelection(event.key === 'ArrowDown' ? 1 : -1);
+      lineup.move(event.key === 'ArrowDown' ? 1 : -1);
       return;
     }
 
@@ -1647,24 +1371,19 @@
     }
 
     // File actions: Ctrl+Enter shows the file in its folder, Ctrl+Shift+C copies its path.
-    const file = selectedItem.value?.kind === 'file' ? selectedItem.value.path : undefined;
-    if (file && modifier && !event.altKey && event.key === 'Enter') {
+    const show = modifier && !event.altKey && event.key === 'Enter' ? lineup.on('mod+enter') : null;
+    if (show) {
       event.preventDefault();
-      if (event.repeat) return;
-      void reveal(file);
+      if (!event.repeat) void perform(show);
       return;
     }
-    if (file && modifier && event.shiftKey && !event.altKey && event.code === 'KeyC') {
+    const copy =
+      modifier && event.shiftKey && !event.altKey && event.code === 'KeyC'
+        ? lineup.on('mod+shift+c')
+        : null;
+    if (copy) {
       event.preventDefault();
-      void copyPath(file);
-      return;
-    }
-
-    // Shift+Enter on a browser opens it in a private window (Incognito, InPrivate).
-    const browser = selectedItem.value?.privateWindow ? selectedItem.value.appId : undefined;
-    if (browser && event.key === 'Enter' && event.shiftKey && !modifier && !event.altKey) {
-      event.preventDefault();
-      if (!event.repeat) void launch(browser, false, true);
+      void perform(copy);
       return;
     }
 
@@ -1672,7 +1391,9 @@
       event.preventDefault();
       if (event.repeat) return;
       if (event.shiftKey) {
-        if (!modifier && !event.altKey) void googleAiMode();
+        // A browser opens its private window (Incognito, InPrivate); a search opens in
+        // Google's AI Mode.
+        if (!modifier && !event.altKey) void shiftEnter();
         return;
       }
       void accept();
@@ -1729,24 +1450,6 @@
     clearAfterOpen,
   });
 
-  /**
-   * Shift+Enter on a search opens it in Google's AI Mode (udm=50) instead of the usual
-   * results. Anything else ignores it.
-   */
-  async function googleAiMode() {
-    const item = selectedItem.value;
-    const searchRow = item && ['query', 'history', 'remote'].includes(item.kind) ? item : null;
-    const text = (searchRow ? searchRow.query : query.value).trim();
-    const target = searchRow ? searchRow.target : lastResponse.value?.target;
-    if (!text || target !== 'web' || (item && !searchRow)) return;
-    try {
-      await openUrl(`${googleUrl(text)}&udm=50`);
-      clearAfterOpen();
-    } catch (error) {
-      notice.value = errorMessage(error);
-    }
-  }
-
   // ⌘ alone on a Mac (Ctrl elsewhere) means "drag to move": the cursor and the search bar
   // say so while it's held.
   const movable = ref(false);
@@ -1772,8 +1475,7 @@
    */
   function runAlias(): boolean {
     const text = query.value;
-    const ctx = rowCtx.value;
-    const direct = bindingForAlias(ctx, text);
+    const direct = bindingForAlias(snapshot.value, text);
     if (direct?.direct && text.trim() === text) {
       query.value = '';
       void runBinding(direct, '');
@@ -1781,7 +1483,7 @@
     }
     const spaced = /^(\S+) (.*)$/s.exec(text);
     if (!spaced) return false;
-    const binding = bindingForAlias(ctx, spaced[1]);
+    const binding = bindingForAlias(snapshot.value, spaced[1]);
     if (!binding || binding.direct) return false;
     if (!/^(view|scope):/.test(binding.target)) return false;
     void runBinding(binding, spaced[2]);
@@ -1807,10 +1509,10 @@
     }
   }
 
-  async function openNote(item: SuggestionRow) {
+  /** Opens a note by its id, or a new one holding `text`. */
+  async function openNote(id?: string, text?: string) {
     try {
-      if (item.kind === 'note') await openNotes(item.noteId);
-      else await openNotes(undefined, item.query);
+      await openNotes(id, text);
       query.value = '';
     } catch (error) {
       notice.value = errorMessage(error);
@@ -1827,142 +1529,92 @@
     }
   }
 
-  function hover(index: number) {
-    if (selected.value === index) return;
-    userMoved = true;
-    selected.value = index;
-  }
-
-  function moveSelection(delta: number) {
-    if (items.value.length === 0) {
-      pendingMove += delta;
-      return;
+  /** Opens a link, then clears what the row it came from asks to have cleared. */
+  async function openLink(url: string, clears: Clears) {
+    try {
+      await openUrl(url);
+      if (clears === 'all') clearAfterOpen();
+      else if (clears !== 'nothing') query.value = '';
+      if (clears === 'textAndNotice') notice.value = null;
+    } catch (error) {
+      notice.value = errorMessage(error);
     }
-    userMoved = true;
-    // Only rows that fit are shown, so moving never lands on one that isn't.
-    const count = Math.min(items.value.length, visibleCount.value);
-    if (count === 0) return;
-    if (selected.value < 0) {
-      selected.value = delta > 0 ? 0 : count - 1;
-      return;
-    }
-    selected.value = (Math.min(selected.value, count - 1) + delta + count) % count;
   }
 
-  /** A copied calculation or conversion is kept, to show under the next one. */
-  function keepAnswer(item: SuggestionRow) {
-    const kept = ['glyph:calculator', 'glyph:conversion', 'glyph:history'];
-    if (item.subtitle && kept.includes(item.icon ?? '')) rememberAnswer(item.subtitle, item.label);
-  }
-
-  async function accept() {
-    const item = selected.value >= 0 ? items.value[selected.value] : undefined;
-    if (item) {
-      if (item.kind === 'answer') {
-        keepAnswer(item);
-        await copyText(item.label);
+  /** Carries out what the lineup says a key or a menu entry does. */
+  async function perform(action: RowAction | null) {
+    if (!action) return;
+    switch (action.do) {
+      case 'copy':
+        if (action.remember) rememberAnswer(action.remember.question, action.remember.answer);
+        return copyText(action.text);
+      case 'arm':
+        lineup.arm(action.arm);
+        notice.value = action.notice;
         return;
-      }
-      if (item.portUse) {
-        const armed = armedFor(item.portUse);
-        if (armed) await quitPort(item.portUse, armed === 'force');
-        else showInResources(item.portUse.pid);
-        return;
-      }
-      if (item.kind === 'netCard') {
-        if (item.target === 'ip') await copyText(item.label);
-        else openView('network');
-        return;
-      }
-      if (item.kind === 'calendar' || item.kind === 'calendarSoon') {
-        const action = enterAction(item);
-        if (action === 'join' && item.calendar?.url) {
-          try {
-            await openUrl(item.calendar.url);
-            query.value = '';
-          } catch (error) {
-            notice.value = errorMessage(error);
-          }
-        } else if (action === 'copy' && item.calendar?.details) {
-          await copyText(item.calendar.details);
-        } else if (action === 'settings') {
-          try {
-            await openSettings();
-          } catch (error) {
-            notice.value = errorMessage(error);
-          }
-        }
-        return;
-      }
-      if (item.kind === 'timer' && item.timer) {
-        await startTimer(item.timer.seconds, item.timer.label, item.timer.focus);
-        return;
-      }
-      if (item.kind === 'timerPending' && item.timer?.id) {
-        await cancelTimer(item.timer.id, item.timer.focus);
-        return;
-      }
-      if (item.kind === 'powerPending' || (item.kind === 'power' && item.power?.cancel)) {
-        await cancelPower();
-        return;
-      }
-      if (item.kind === 'power' && item.power) {
-        await runPower(item.power);
-        return;
-      }
-      if (item.kind === 'bookmark') {
+      case 'showProcess':
+        return showInResources(action.pid);
+      case 'quitProcess':
+        return quitPort(action.pid, action.name, action.force);
+      case 'view':
+        return openView(action.id);
+      case 'open':
+        return openLink(action.url, action.clears);
+      case 'settings':
         try {
-          await openUrl(item.query);
-          query.value = '';
-          notice.value = null;
+          await openSettings();
         } catch (error) {
           notice.value = errorMessage(error);
         }
         return;
-      }
-      if (item.kind === 'note' || item.kind === 'noteNew') {
-        await openNote(item);
-        return;
-      }
-      if (item.kind === 'view') {
-        openView(item.target);
-        return;
-      }
-      if (item.kind === 'query') {
-        // Below a settings page, the web row is a plain search: picking it also teaches
-        // Enter to search this text from now on.
-        await run(typedText(), items.value[0]?.kind === 'query');
-        return;
-      }
-      if (item.kind === 'app' && item.appId) {
-        await launch(item.appId);
-        return;
-      }
-      if (item.kind === 'window' && item.window) {
-        await switchTo(item.window);
-        return;
-      }
-      if (item.kind === 'setting' && item.settingId) {
-        await openPage(item.settingId);
-        return;
-      }
-      if (item.kind === 'file' && item.path) {
-        await openPath(item.path);
-        return;
-      }
-      await run(item.query, false);
-      return;
+      case 'startTimer':
+        return startTimer(action.seconds, action.label, action.focus);
+      case 'cancelTimer':
+        return cancelTimer(action.id, action.focus);
+      case 'power':
+        lineup.disarm();
+        return runPower(action.preview);
+      case 'cancelPower':
+        return cancelPower();
+      case 'note':
+        return openNote(action.id);
+      case 'newNote':
+        return openNote(undefined, action.text);
+      case 'run':
+        return run(action.text, action.interpret);
+      case 'launch':
+        return launch(action.appId, action.window === 'new', action.window === 'private');
+      case 'switch':
+        return switchTo(action.handle);
+      case 'closeWindow':
+        return closeWindow(action.handle);
+      case 'quitApp':
+        return quitApp(action.appId, action.name);
+      case 'setting':
+        return openPage(action.id);
+      case 'file':
+        return openPath(action.path);
+      case 'reveal':
+        return reveal(action.path);
+      case 'copyPath':
+        return copyPath(action.path);
+      case 'preview':
+        return togglePreview();
+      case 'bind':
+        return editBinding(action.target, action.label);
     }
-
-    await run(typedText(), true);
   }
 
-  // Lists never scroll: only the rows that fit are shown (see v-fit), and arrows stay
-  // among them.
-  const visibleCount = ref(Infinity);
+  async function accept() {
+    await perform(lineup.on('enter'));
+  }
+
+  async function shiftEnter() {
+    await perform(lineup.on('shift+enter'));
+  }
 
   function chooseAt(index: number) {
-    selected.value = index;
+    lineup.select(index);
     void accept();
   }
 
@@ -2013,7 +1665,7 @@
   function clearAfterOpen() {
     query.value = '';
     scope.value = null;
-    selected.value = -1;
+    lineup.select(-1);
     notice.value = null;
   }
 
@@ -2107,12 +1759,9 @@
     scope,
     view,
     notice,
-    selected,
-    lastQuery,
+    lineup,
     lastTyped,
-    lastResponse,
     typedText,
-    items: () => items.value,
     shortcut: () => snapshot.value?.voice?.shortcut ?? 'ctrl+alt+space',
     redact: voiceRedact,
     emojiOpen: () => emojiOpen.value,
@@ -2134,7 +1783,7 @@
       return true;
     },
     accept,
-    googleAiMode,
+    googleAiMode: shiftEnter,
     close: closeFromRoot,
     reset: resetForSummon,
     clear: clearAfterOpen,
@@ -2352,7 +2001,7 @@
             @choose="chooseAt"
             @hover="hover"
             @drag="dragRow"
-            @fit="visibleCount = $event"
+            @fit="lineup.fit"
           >
             <template #card="{ row, selected: chosen }">
               <PortCard
