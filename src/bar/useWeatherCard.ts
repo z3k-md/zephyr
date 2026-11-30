@@ -9,7 +9,9 @@ import { googleUrl } from './google';
 import { placeName, useWeather, weatherCityFor } from './weather';
 
 export function useWeatherCard(ctx: {
-  query: Ref<string>;
+  query: Readonly<Ref<string>>;
+  /** Puts text in the box, as typing it would. */
+  enter: (text: string) => void;
   /** The card shows on the main bar with no scope, and gives way to the ⌘K menu. */
   shown: () => boolean;
   menuOpen: Ref<boolean>;
@@ -69,7 +71,7 @@ export function useWeatherCard(ctx: {
   /** The footer's weather: the weather card. */
   function showWeather() {
     if (!forecast.value) return;
-    query.value = 'weather';
+    ctx.enter('weather');
     // The caret at the end, not the word selected, so typing a city just carries on.
     void nextTick(() => {
       const input = inputEl.value;

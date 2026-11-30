@@ -9,6 +9,7 @@ code:
   - src-tauri/src/commands/voice.rs
   - src-tauri/src/dictate_window.rs
   - src/bar/useVoice.ts
+  - src/bar/useVoice.test.ts
   - src/bar/voice.ts
   - src/bar/voice.test.ts
   - src/bar/voiceHold.ts

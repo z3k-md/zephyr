@@ -1,10 +1,10 @@
 // Hold-to-talk. Rust owns the mic and the model; this shows the words as they arrive
 // and, on release, runs them the way the matching key would.
 
-import { nextTick, ref, watch, type Ref } from 'vue';
-import { errorMessage, openUrl } from '../api';
+import { ref, watch, type Ref } from 'vue';
 import { googleUrl } from './google';
-import type { Lineup } from './lineup';
+import type { Became, Interpreter } from './interpreter';
+import type { Lineup, RowAction } from './lineup';
 import { parseVoice, type VoiceAction } from './voice';
 import { useHold, type HoldFinal } from './voiceHold';
 
@@ -16,6 +16,7 @@ const HINTS: Record<VoiceAction, string> = {
   cancel: 'Cancel',
 };
 
+/** How long a spoken command waits for its rows. A fetch that failed never brings any. */
 const RESULT_WAIT_MS = 1500;
 
 /** Keys a shortcut token can arrive as. */
@@ -36,35 +37,24 @@ const KEY_NAMES: Record<string, string[]> = {
   escape: ['escape'],
 };
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, ms));
-}
-
 export function useVoice(ctx: {
-  query: Ref<string>;
-  scope: { value: unknown };
-  view: { value: string };
-  notice: Ref<string | null>;
-  /** The rows showing, the selected one, and the reply they were built from. */
-  lineup: Pick<Lineup, 'rows' | 'selectedRow' | 'select' | 'reply' | 'asked'>;
-  /** The text the last applied suggest reply was fetched for (`typedText()` at the time). */
-  lastTyped: Ref<string>;
-  typedText: () => string;
+  /** What the spoken words become in the bar, and when their rows are in. */
+  entry: Pick<Interpreter, 'enter' | 'rows' | 'emoji' | 'query'>;
+  /** The rows showing, the selected one, and what Enter would do with it. */
+  lineup: Pick<Lineup, 'rows' | 'selectedRow' | 'select' | 'reply' | 'on'>;
+  /** Carries out what a row's key does. */
+  perform: (action: RowAction | null) => Promise<void> | void;
+  /** Enter in the view that took over the bar, or in the emoji grid, once it has mounted.
+   *  Not pressed when `stale` says the words are no longer wanted. */
+  enterInView: (stale: () => boolean) => Promise<void>;
   /** The saved shortcut, or the default while settings haven't loaded. */
   shortcut: () => string;
-  emojiOpen: () => boolean;
-  /** Enter on the view that's up (shell, clipboard, emoji). False if it isn't mounted yet. */
-  pressEnter: () => boolean;
-  accept: () => Promise<void>;
-  googleAiMode: () => Promise<void>;
-  /** Esc from the root: drop a parked workspace and hide. */
-  close: () => void;
-  /** Clears the main bar's text, scope, selection and notice. */
-  reset: () => void;
-  /** Clears the text once a page has opened, as a successful Enter does. */
-  clear: () => void;
-  /** The bar just started listening; drop a move-cursor left by the held modifier. */
-  onListen: () => void;
+  notice: Ref<string | null>;
+  /** A hold began: back to the main bar, cleared, with no move-cursor left by the held
+   *  modifier. */
+  began: () => void;
+  /** "cancel": clears the bar and closes it. */
+  cancel: () => void;
 }) {
   const action = ref<VoiceAction>('top');
   const hint = ref(HINTS.top);
@@ -72,11 +62,9 @@ export function useVoice(ctx: {
     began() {
       action.value = 'type';
       hint.value = HINTS.type;
-      ctx.view.value = 'root';
-      ctx.reset();
-      ctx.onListen();
+      ctx.began();
     },
-    heard: show,
+    heard: (text) => void show(text),
     final: onFinal,
   });
   const { phase, level, modelReady } = hold;
@@ -119,46 +107,44 @@ export function useVoice(ctx: {
     return false;
   }
 
-  function show(text: string) {
+  /** Puts the words in the bar, and says what they became there. They go in out of any
+   *  scope, so a spoken scope word is read again instead of typed behind the last one. */
+  function show(text: string): Became {
     const parsed = parseVoice(text);
     action.value = parsed.action;
     hint.value = HINTS[parsed.action];
-    // Clear the scope in the same turn as the text, so a bang is parsed again
-    // instead of being typed in front of a chip that's already showing.
-    ctx.scope.value = null;
-    ctx.query.value = parsed.query;
+    return ctx.entry.enter(parsed.query, { unscoped: true });
   }
 
-  async function waitForResults() {
-    const deadline = performance.now() + RESULT_WAIT_MS;
-    while (performance.now() < deadline) {
-      const fetched = ctx.lastTyped.value === ctx.typedText();
-      if (fetched && ctx.lineup.asked.value === ctx.query.value) return;
-      await delay(30);
-    }
+  function rowsOrDeadline(): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, RESULT_WAIT_MS);
+      void ctx.entry.rows().then(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
   }
 
+  function webRow(): number {
+    return ctx.lineup.rows.value.findIndex((row) => row.kind === 'query' && row.target === 'web');
+  }
+
+  /** "search": the web row, or Google itself when the rows have none. */
   async function runSearch() {
-    const rows = ctx.lineup.rows.value;
-    const index = rows.findIndex((row) => row.kind === 'query' && row.target === 'web');
+    const index = webRow();
     if (index >= 0) {
       ctx.lineup.select(index);
-      await ctx.accept();
+      await ctx.perform(ctx.lineup.on('enter'));
       return;
     }
-    const text = ctx.query.value.trim();
-    if (!text) return;
-    try {
-      await openUrl(googleUrl(text));
-      ctx.clear();
-    } catch (error) {
-      ctx.notice.value = errorMessage(error);
-    }
+    const text = ctx.entry.query.value.trim();
+    if (text) await ctx.perform({ do: 'open', url: googleUrl(text), clears: 'all' });
   }
 
+  /** "ask": Google's AI Mode for the words. */
   async function runAsk() {
-    const rows = ctx.lineup.rows.value;
-    const index = rows.findIndex((row) => row.kind === 'query' && row.target === 'web');
+    const index = webRow();
     if (index >= 0) ctx.lineup.select(index);
     else {
       const current = ctx.lineup.selectedRow.value;
@@ -169,27 +155,11 @@ export function useVoice(ctx: {
       if (!searchable) ctx.lineup.select(-1);
     }
     if (index >= 0 || ctx.lineup.reply.value?.target === 'web') {
-      await ctx.googleAiMode();
+      await ctx.perform(ctx.lineup.on('shift+enter'));
       return;
     }
-    const text = ctx.query.value.trim();
-    if (!text) return;
-    try {
-      await openUrl(`${googleUrl(text)}&udm=50`);
-      ctx.clear();
-    } catch (error) {
-      ctx.notice.value = errorMessage(error);
-    }
-  }
-
-  /** Enter on a view the query already opened (the shell, clipboard, emoji). */
-  async function runViewEnter(final: HoldFinal) {
-    const deadline = performance.now() + RESULT_WAIT_MS;
-    while (performance.now() < deadline) {
-      if (final.stale()) return;
-      if (ctx.pressEnter()) return;
-      await delay(40);
-    }
+    const text = ctx.entry.query.value.trim();
+    if (text) await ctx.perform({ do: 'open', url: `${googleUrl(text)}&udm=50`, clears: 'all' });
   }
 
   /** The hold's last words. Without a command word they wait in the box for Enter, like
@@ -199,32 +169,36 @@ export function useVoice(ctx: {
     action.value = parsed.action;
     hint.value = HINTS[parsed.action];
     if (parsed.action === 'cancel') {
-      ctx.reset();
-      ctx.close();
+      ctx.cancel();
       return;
     }
     if (!parsed.query.trim()) return;
-    show(final.text);
+    const became = show(final.text);
     if (parsed.action === 'type') return;
-    return run(parsed.action, final);
+    return run(parsed.action, became, final);
   }
 
-  async function run(spoken: VoiceAction, final: HoldFinal) {
-    // Let the query watch turn a bang into a scope, or open the shell or clipboard.
-    await nextTick();
-    if (final.stale()) return;
-    // An alias (or similar) already took the text and cleared the box.
-    if (!ctx.query.value && ctx.view.value === 'root' && !ctx.emojiOpen()) return;
-    if (spoken === 'top' && (ctx.view.value !== 'root' || ctx.emojiOpen())) {
-      await runViewEnter(final);
+  /** Runs a spoken command on what its words became. */
+  async function run(spoken: VoiceAction, became: Became, final: HoldFinal) {
+    // An alias already took the words.
+    if (became.kind === 'alias') return;
+    // A view the words opened (the shell, clipboard) takes "open" as its Enter, and has
+    // nothing to search.
+    if (became.kind === 'view') {
+      if (spoken === 'top') await ctx.enterInView(final.stale);
       return;
     }
-    if (ctx.view.value !== 'root') return;
-    await waitForResults();
+    const grid = ctx.entry.emoji.value;
+    if (!became.text && !grid) return;
+    if (grid && spoken === 'top') {
+      await ctx.enterInView(final.stale);
+      return;
+    }
+    await rowsOrDeadline();
     if (final.stale()) return;
     if (spoken === 'search') await runSearch();
     else if (spoken === 'ask') await runAsk();
-    else await ctx.accept();
+    else await ctx.perform(ctx.lineup.on('enter'));
   }
 
   return { phase, level, modelReady, hint, onKey, matchesShortcut };

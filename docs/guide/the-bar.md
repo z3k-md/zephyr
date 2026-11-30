@@ -9,6 +9,8 @@ code:
   - src/bar/rows.test.ts
   - src/bar/lineup.ts
   - src/bar/lineup.test.ts
+  - src/bar/interpreter.ts
+  - src/bar/interpreter.test.ts
   - src/bar/scopes.ts
   - src/bar/summon.ts
   - src/bar/summon.test.ts

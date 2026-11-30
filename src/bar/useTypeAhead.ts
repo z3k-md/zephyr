@@ -5,7 +5,9 @@ import { computed, nextTick, ref, type Ref } from 'vue';
 import type { Snapshot, SuggestionRow } from '../types';
 
 export function useTypeAhead(ctx: {
-  query: Ref<string>;
+  query: Readonly<Ref<string>>;
+  /** Puts text in the box, as typing it would. */
+  enter: (text: string) => void;
   inputEl: Ref<HTMLTextAreaElement | null>;
   snapshot: Ref<Snapshot | null>;
   /** No completion in a scoped search. */
@@ -66,7 +68,7 @@ export function useTypeAhead(ctx: {
       return false;
     }
     event.preventDefault();
-    query.value += ghost.value;
+    ctx.enter(query.value + ghost.value);
     void nextTick(() => {
       inputEl.value?.setSelectionRange(query.value.length, query.value.length);
       trackCaret();

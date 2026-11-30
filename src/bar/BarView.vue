@@ -77,11 +77,12 @@
   import { GLYPHS } from './glyphs';
   import { useNowPlaying } from './nowPlaying';
   import { useFooterStats } from './footerStats';
-  import { bindingForAlias, groups } from './rows';
+  import { groups } from './rows';
   import { createLineup, scopedText, type Clears, type RowAction } from './lineup';
+  import { createInterpreter } from './interpreter';
   import { WORKSPACES, whereToOpen } from './summon';
   import { footerFit } from './footerFit';
-  import { colonEmojiQuery, isEmojiColon, takeEmojiScope } from './emoji/query';
+  import { colonEmojiQuery } from './emoji/query';
   import { useDevices } from './useDevices';
   import { usePower } from './usePower';
   import { useTimers } from './useTimers';
@@ -134,32 +135,43 @@
   // measured by collapsing the textarea itself.
   const queryMeasureEl = ref<HTMLElement | null>(null);
   const queryGhostEl = ref<HTMLElement | null>(null);
-  const query = ref('');
-  // A search narrowed to one kind of result (files, bookmarks, settings, apps). It shows as a
-  // label before the text, and is sent to Rust as the bang it stands for, which still works
-  // typed: "!f " becomes the Files label.
-  interface Scope {
-    bang: string;
-    name: string;
-  }
-  const SCOPES: Record<string, Scope> = {
-    f: { bang: 'f', name: 'Files' },
-    file: { bang: 'f', name: 'Files' },
-    files: { bang: 'f', name: 'Files' },
-    bm: { bang: 'bm', name: 'Bookmarks' },
-    bookmark: { bang: 'bm', name: 'Bookmarks' },
-    bookmarks: { bang: 'bm', name: 'Bookmarks' },
-    set: { bang: 'set', name: 'Settings' },
-    settings: { bang: 'set', name: 'Settings' },
-    app: { bang: 'app', name: 'Apps' },
-    apps: { bang: 'app', name: 'Apps' },
-    emoji: { bang: 'emoji', name: 'Emoji' },
-  };
-  const scope = ref<Scope | null>(null);
-  /** `:fire` or the Emoji scope. A colon and digits (`:3000`) stays a port lookup. */
-  function emojiActive(): boolean {
-    return scope.value?.bang === 'emoji' || (!scope.value && isEmojiColon(query.value));
-  }
+  // Whatever enters the box goes through the interpreter, which says what it became: an
+  // alias fired, a scope entered ("!f " becomes the Files label), a view opened, or text to
+  // search. What it leaves is the text in the box and the scope shown before it.
+  const entry = createInterpreter({
+    snapshot: () => snapshot.value,
+    view: () => view.value,
+    open: showView,
+    fire: (binding) => void runBinding(binding),
+    entered: () => (entries.value += 1),
+    fetch: () => scheduleSuggest(),
+    focus: () => void focusInput(),
+  });
+  const { scope } = entry;
+  /** How many times other text has gone into the box. */
+  const entries = ref(0);
+  /** The box's text. Setting it enters the text, so what it holds next may differ. */
+  const query = computed({
+    get: () => entry.query.value,
+    set: (text: string) => {
+      const field = inputEl.value;
+      // Newlines typed into the field become spaces, with the caret kept where it was.
+      const flat = flattenQueryNewlines(text);
+      if (field && flat !== text) {
+        const start = field.selectionStart ?? 0;
+        const end = field.selectionEnd ?? start;
+        const caretStart = flattenQueryNewlines(text.slice(0, start)).length;
+        const caretEnd = flattenQueryNewlines(text.slice(0, end)).length;
+        void nextTick(() => {
+          field.setSelectionRange(caretStart, caretEnd);
+          trackCaret();
+        });
+      }
+      entry.enter(text);
+      // An alias that fired or a view that opened took the text; the field lets go of it too.
+      if (field && field.value !== entry.query.value) field.value = entry.query.value;
+    },
+  });
   const emojiQuery = computed(() => {
     if (scope.value?.bang === 'emoji') return colonEmojiQuery(query.value) ?? query.value.trim();
     return colonEmojiQuery(query.value) ?? '';
@@ -169,9 +181,6 @@
   function typedText(): string {
     return scopedText(scope.value, query.value);
   }
-  /** What was sent for the reply the rows show, scope bang included, so voice can tell
-   *  its results from an earlier search of the same words. */
-  const lastTyped = ref('');
   const mode = ref<'search' | 'recent'>('recent');
   const notice = ref<string | null>(null);
   const loadError = ref<string | null>(null);
@@ -185,7 +194,8 @@
     shell: 'Shell',
   };
   const view = ref<View>('root');
-  const emojiOpen = computed(() => view.value === 'root' && emojiActive());
+  // `:fire` or the Emoji scope. A colon and digits (`:3000`) stays a port lookup.
+  const emojiOpen = computed(() => view.value === 'root' && entry.emoji.value);
   const parked = ref('');
   // A view is mounted on first use and then kept, so its state survives leaving it.
   const visited = reactive<Record<string, boolean>>({});
@@ -195,7 +205,6 @@
   // Shell commands, from > or !sh; a command never runs on unscoped Enter.
   const shellQuery = ref('');
   const shellView = ref<InstanceType<typeof ShellViewComponent> | null>(null);
-  const SHELL_PREFIX = /^\s*(?:>|!(?:sh|shell)(?:\s|$))\s*/i;
   const clipQuery = ref('');
   const resourcesView = ref<InstanceType<typeof ResourcesView> | null>(null);
   const networkView = ref<InstanceType<typeof NetworkView> | null>(null);
@@ -284,8 +293,7 @@
   /** The footer chip. A scope blanks the text the rows are built from, so `agenda`
    *  would never lead and the soon-meeting row would stay in front. */
   function showCalendar() {
-    scope.value = null;
-    query.value = 'agenda';
+    entry.enter('agenda', { unscoped: true });
     void nextTick(() => {
       const input = inputEl.value;
       input?.focus();
@@ -329,9 +337,10 @@
   // Type-ahead: the rest of what Enter would act on, drawn faintly after the cursor.
   const typeAhead = useTypeAhead({
     query,
+    enter: (text) => void entry.enter(text),
     inputEl,
     snapshot,
-    scoped: () => scope.value !== null || isEmojiColon(query.value),
+    scoped: () => scope.value !== null || entry.emoji.value,
     items,
     selectedItem,
   });
@@ -610,17 +619,14 @@
           notice.value = refused;
           return;
         }
-        query.value = text;
+        entry.enter(text);
         void focusInput();
       }),
       useEvent('clipboard-shown', () => openClip('')),
       useEvent('sound-key', showVolume),
       useEvent('sound-open', (key) => void openSound(key)),
       // A hotkey the user gave a mode or scoped search (Settings > Shortcuts).
-      useEvent('bar-open', (opened) => {
-        query.value = '';
-        openView(opened);
-      }),
+      useEvent('bar-open', (opened) => openView(opened, '')),
       useEvent('bar-focus', () => {
         void focusInput();
       }),
@@ -757,17 +763,21 @@
     void hideBar();
   }
 
-  function openView(id: string) {
-    const typed = query.value;
-    query.value = '';
-    const back = id === 'back';
-    if (back) id = parked.value;
+  /** Opens a view, a command or a scope by its id, from a row, a click or a hotkey. The
+   *  shell takes `text`, or what was in the box. */
+  function openView(id: string, text?: string) {
+    entry.open(id, text);
+  }
+
+  /** Shows a view or runs a command by its id, with the text the interpreter hands it. */
+  function showView(id: string, text: string) {
+    if (id === 'back') id = parked.value;
     if (id === 'shell') {
-      enterShell(back ? '' : typed.trim().replace(/^\$\s+/, ''));
+      enterShell(text);
     } else if (id === 'typing') {
       enter(id);
     } else if (id === 'clip') {
-      openClip('');
+      openClip(text);
     } else if (id === 'sound') {
       enter('sound');
     } else if (id === 'network') {
@@ -786,73 +796,19 @@
       // Notes opens its own windows rather than a view, so it's counted here.
       void recordViewOpen('notes').catch(() => undefined);
       void openNotes();
-    } else if (id === 'ip') {
-      query.value = 'ip';
-      void focusInput();
     } else if (id === 'pick-color') {
       void pickColor().catch((error) => (notice.value = errorMessage(error)));
     } else if (id.startsWith('group:')) {
       void launchGroup(id.slice(6)).catch((error) => (notice.value = errorMessage(error)));
-    } else if (id.startsWith('scope:')) {
-      scope.value = SCOPES[id.slice(6)] ?? null;
-      void focusInput();
     }
   }
 
-  watch(query, () => {
-    const flat = flattenQueryNewlines(query.value);
-    if (flat !== query.value) {
-      const field = inputEl.value;
-      const start = field?.selectionStart ?? 0;
-      const end = field?.selectionEnd ?? start;
-      const caretStart = flattenQueryNewlines(query.value.slice(0, start)).length;
-      const caretEnd = flattenQueryNewlines(query.value.slice(0, end)).length;
-      query.value = flat;
-      void nextTick(() => {
-        field?.setSelectionRange(caretStart, caretEnd);
-        trackCaret();
-      });
-      return;
-    }
-    if (!scope.value && view.value === 'root' && runAlias()) return;
-    const scoped = /^!([a-z]+)\s+(.*)$/is.exec(query.value);
-    if (!scope.value && scoped && SCOPES[scoped[1].toLowerCase()]) {
-      scope.value = SCOPES[scoped[1].toLowerCase()];
-      query.value = scoped[2];
-      return;
-    }
-    if (!scope.value) {
-      const emoji = takeEmojiScope(query.value);
-      if (emoji) {
-        scope.value = SCOPES.emoji;
-        query.value = emoji.query;
-        return;
-      }
-    }
-    if (/^!type$/i.test(query.value.trim()) && query.value.endsWith(' ')) {
-      query.value = '';
-      enter('typing');
-      return;
-    }
-    // > opens the shell at once; !sh and !shell wait for a space so !shop still works.
-    const shell = SHELL_PREFIX.exec(query.value);
-    if (shell && (query.value.trimStart().startsWith('>') || /\s$/.test(shell[0]))) {
-      const text = query.value.slice(shell[0].length);
-      query.value = '';
-      enterShell(text);
-      return;
-    }
-    const clip = /^!clip(?:\s+(.*))?$/i.exec(query.value);
-    if (clip) {
-      query.value = '';
-      openClip(clip[1] ?? '');
-      return;
-    }
+  // New text closes the menu and takes the notice down, a moment later, so a notice set in
+  // the same turn as the text goes with it. Typing again ends the update check's line.
+  watch(entries, () => {
     actionsOpen.value = false;
     notice.value = null;
     if (query.value) updateCheck.value = null;
-    if (emojiActive()) return;
-    scheduleSuggest();
   });
 
   watch(scope, (next) => {
@@ -861,14 +817,11 @@
     if (next?.bang === 'f' && snapshot.value && !snapshot.value.protectedFolders) {
       void allowProtectedFolders().catch(() => undefined);
     }
-    if (next?.bang === 'emoji') return;
-    scheduleSuggest();
   });
 
   /** Clears the main bar's text and selection; views and the parked workspace are untouched. */
   function resetForSummon() {
-    query.value = '';
-    scope.value = null;
+    entry.enter('', { unscoped: true });
     lineup.select(-1);
     notice.value = null;
     updateCheck.value = null;
@@ -1072,7 +1025,7 @@
     typed: string
   ) {
     lineup.show(response, query.value);
-    lastTyped.value = typed;
+    entry.shown(typed);
     mode.value = response.mode;
     notice.value = response.notice;
     // The row list is only built when a capture is recording.
@@ -1199,17 +1152,9 @@
       actionsOpen.value = false;
       if (emojiGrid.value?.onKey(event)) return;
     }
-    if (event.key === 'Enter' && /^!(?:sh|shell)$/i.test(query.value.trim())) {
+    // !sh or !type and then Enter opens the view too.
+    if (event.key === 'Enter' && entry.submit()) {
       event.preventDefault();
-      query.value = '';
-      enterShell('');
-      return;
-    }
-    // !type then Enter opens the typing test too.
-    if (event.key === 'Enter' && /^!type$/i.test(query.value.trim())) {
-      event.preventDefault();
-      query.value = '';
-      enter('typing');
       return;
     }
 
@@ -1264,7 +1209,7 @@
       (event.key === 'Escape' || (event.key === 'Backspace' && !event.repeat && !query.value))
     ) {
       event.preventDefault();
-      scope.value = null;
+      entry.enter(query.value, { unscoped: true });
       return;
     }
 
@@ -1398,6 +1343,7 @@
   const { forecast, cardForecast, cardHour, stepHour, pickHour, openForecast, showWeather } =
     useWeatherCard({
       query,
+      enter: (text) => void entry.enter(text),
       shown: () => !scope.value && view.value === 'root',
       menuOpen: actionsOpen,
       inputEl,
@@ -1447,37 +1393,12 @@
     runKey.track(event);
   }
 
-  /**
-   * Aliases the user set (Settings > Shortcuts). A direct one fires as soon as it's typed;
-   * a command's, typed and then a space, goes into that command with whatever follows. An app's or bookmark's alias waits for Enter (its row tops the list instead).
-   * Returns whether it took the text.
-   */
-  function runAlias(): boolean {
-    const text = query.value;
-    const direct = bindingForAlias(snapshot.value, text);
-    if (direct?.direct && text.trim() === text) {
-      query.value = '';
-      void runBinding(direct, '');
-      return true;
-    }
-    const spaced = /^(\S+) (.*)$/s.exec(text);
-    if (!spaced) return false;
-    const binding = bindingForAlias(snapshot.value, spaced[1]);
-    if (!binding || binding.direct) return false;
-    if (!/^(view|scope):/.test(binding.target)) return false;
-    void runBinding(binding, spaced[2]);
-    return true;
-  }
-
-  async function runBinding(binding: Binding, rest: string) {
+  /** Runs what an alias the user set (Settings > Shortcuts) names: an app, a bookmark, a
+   *  settings page or a launch group. */
+  async function runBinding(binding: Binding) {
     const [kind, ...parts] = binding.target.split(':');
     const value = parts.join(':');
-    if (kind === 'view' || kind === 'scope') {
-      const id = kind === 'scope' ? binding.target : value;
-      query.value = rest;
-      openView(id);
-      if (kind === 'scope') query.value = rest;
-    } else if (kind === 'app') {
+    if (kind === 'app') {
       await launch(value);
     } else if (kind === 'bookmark') {
       await openUrl(value).catch((error) => (notice.value = errorMessage(error)));
@@ -1642,8 +1563,7 @@
 
   /** Clears the text, scope, selection and message once something has opened. */
   function clearAfterOpen() {
-    query.value = '';
-    scope.value = null;
+    entry.enter('', { unscoped: true });
     lineup.select(-1);
     notice.value = null;
   }
@@ -1734,41 +1654,50 @@
     onKey: voiceKey,
     matchesShortcut: voiceShortcutKey,
   } = useVoice({
-    query,
-    scope,
-    view,
-    notice,
+    entry,
     lineup,
-    lastTyped,
-    typedText,
+    perform,
+    enterInView,
     shortcut: () => snapshot.value?.voice?.shortcut ?? 'ctrl+alt+space',
-    emojiOpen: () => emojiOpen.value,
-    pressEnter: () => {
-      const event = new KeyboardEvent('keydown', {
-        key: 'Enter',
-        bubbles: true,
-        cancelable: true,
-      });
-      if (emojiOpen.value) {
-        if (!emojiGrid.value) return false;
-        emojiGrid.value.onKey(event);
-        return true;
-      }
-      if (view.value === 'root') return false;
-      const current = viewShowing();
-      if (!current) return false;
-      current.onKey(event);
-      return true;
-    },
-    accept,
-    googleAiMode: shiftEnter,
-    close: closeFromRoot,
-    reset: resetForSummon,
-    clear: clearAfterOpen,
-    onListen: () => {
+    notice,
+    began: () => {
+      view.value = 'root';
+      resetForSummon();
       movable.value = false;
     },
+    cancel: () => {
+      resetForSummon();
+      closeFromRoot();
+    },
   });
+
+  /** What takes Enter in place of the rows: the view that's up, or the emoji grid. Null on
+   *  the main bar, and until a view opened a moment ago has mounted. */
+  function enterTarget(): { onKey: (event: KeyboardEvent) => unknown } | null {
+    if (emojiOpen.value) return emojiGrid.value;
+    return view.value === 'root' ? null : viewShowing();
+  }
+
+  /** Voice's "open" on a view the words opened (the shell, clipboard, emoji): Enter there,
+   *  as soon as it has mounted. Given up after a moment, or once the words are stale. */
+  async function enterInView(stale: () => boolean) {
+    const target =
+      enterTarget() ??
+      (await new Promise<ReturnType<typeof enterTarget>>((resolve) => {
+        const stop = watch(enterTarget, (found) => {
+          if (!found) return;
+          window.clearTimeout(timer);
+          stop();
+          resolve(found);
+        });
+        const timer = window.setTimeout(() => {
+          stop();
+          resolve(null);
+        }, 1500);
+      }));
+    if (!target || stale()) return;
+    target.onKey(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  }
 
   const queryPlaceholder = computed(() => {
     if (voicePhase.value !== 'idle' && !query.value) return 'Listening…';
