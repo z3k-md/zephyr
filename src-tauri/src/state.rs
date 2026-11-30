@@ -390,26 +390,6 @@ impl Persisted {
             .inspect_err(|_| self.voice = previous)
     }
 
-    /// Passed to shortcut registration: the voice hotkey only when it is on and the model is
-    /// on disk.
-    pub fn voice_hotkey(&self, model_installed: bool) -> Option<&str> {
-        if self.voice.enabled && model_installed && !self.voice.shortcut.is_empty() {
-            Some(self.voice.shortcut.as_str())
-        } else {
-            None
-        }
-    }
-
-    /// The dictation hotkey, registered alongside voice: voice on, a shortcut set, and the
-    /// model on disk.
-    pub fn dictate_hotkey(&self, model_installed: bool) -> Option<&str> {
-        if self.voice.enabled && model_installed && !self.voice.dictate_shortcut.is_empty() {
-            Some(self.voice.dictate_shortcut.as_str())
-        } else {
-            None
-        }
-    }
-
     /// The skin tone and the emoji pasted lately. Skin is 0–5; at most 24 recents, each a
     /// short character.
     pub fn set_emoji(&mut self, skin: u8, recents: Vec<String>) -> Result<(), String> {
@@ -428,20 +408,6 @@ impl Persisted {
         self.emoji_skin = skin;
         self.emoji_recents = recents;
         Ok(())
-    }
-
-    /// The optional shortcuts to register alongside the summon one.
-    pub fn extra_shortcuts(&self) -> crate::shortcut::Extras<'_> {
-        crate::shortcut::Extras {
-            clipboard: self
-                .clipboard
-                .enabled
-                .then_some(self.clipboard.shortcut.as_str()),
-            notes: Some(self.notes_shortcut.as_str()),
-            voice: self.voice_hotkey(crate::voice::model_installed()),
-            dictate: self.dictate_hotkey(crate::voice::model_installed()),
-            bindings: &self.bindings,
-        }
     }
 
     /// Keeps `result` if it beats the best for its mode; says whether it did.
@@ -910,7 +876,6 @@ mod tests {
         let fresh = Persisted::parse(br#"{"version": 4}"#).unwrap();
         assert!(!fresh.voice.enabled);
         assert_eq!(fresh.voice.shortcut, default_voice_shortcut());
-        assert!(fresh.voice_hotkey(true).is_none());
 
         let mut state = Persisted::fresh();
         let dictate = default_dictate_shortcut();
@@ -928,15 +893,9 @@ mod tests {
         assert!(state.voice.enabled);
         assert_eq!(state.voice.shortcut, "ctrl+alt+space");
         assert_eq!(state.voice.dictate_shortcut, dictate);
-        assert!(state.voice_hotkey(false).is_none());
-        assert_eq!(state.voice_hotkey(true), Some("ctrl+alt+space"));
-        assert_eq!(state.dictate_hotkey(true), Some(dictate.as_str()));
-        assert!(state.dictate_hotkey(false).is_none());
 
         // Off, an empty shortcut keeps the saved one, and dictation's can be cleared.
         assert!(state.set_voice(false, String::new(), String::new()).is_ok());
-        assert!(state.voice_hotkey(true).is_none());
-        assert!(state.dictate_hotkey(true).is_none());
         assert_eq!(
             serde_json::to_value(&state).unwrap()["voice"],
             serde_json::json!({ "enabled": false, "shortcut": "ctrl+alt+space", "dictateShortcut": "" })

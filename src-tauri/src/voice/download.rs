@@ -12,7 +12,7 @@ use tauri::{AppHandle, Emitter};
 
 use super::engine::{self, LoadReport};
 use super::model;
-use super::{model_installed, model_path, reregister};
+use super::{model_installed, model_path};
 
 const TICK: Duration = Duration::from_millis(100);
 
@@ -198,7 +198,7 @@ fn run(app: AppHandle, cancel: std::sync::Arc<AtomicBool>) {
     }
     finish(&app, result, cancelled);
     if model_installed() {
-        reregister(&app);
+        crate::shortcut::refresh(&app);
     }
 }
 

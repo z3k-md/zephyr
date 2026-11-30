@@ -60,7 +60,6 @@ mod window;
 
 use tauri::{Emitter, Manager, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
-use tauri_plugin_global_shortcut::ShortcutState;
 
 use crate::state::{AppState, Persisted};
 
@@ -96,52 +95,7 @@ pub fn run() {
         }))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, pressed, event| {
-                    // Release is delivered on both platforms (global-hotkey 0.8): Windows polls
-                    // the main key with GetAsyncKeyState after WM_HOTKEY, and macOS registers
-                    // kEventHotKeyReleased. Voice is handled before the press-only return so a
-                    // release still reaches the session.
-                    if shortcut::is_voice(pressed) {
-                        if !shortcut::recording() {
-                            match event.state {
-                                ShortcutState::Pressed => voice::session::press(app),
-                                ShortcutState::Released => voice::session::release(),
-                            }
-                        }
-                        return;
-                    }
-                    if shortcut::is_dictate(pressed) {
-                        if !shortcut::recording() {
-                            match event.state {
-                                ShortcutState::Pressed => voice::session::dictate_press(app),
-                                ShortcutState::Released => voice::session::dictate_release(),
-                            }
-                        }
-                        return;
-                    }
-                    if event.state != ShortcutState::Pressed {
-                        return;
-                    }
-                    if shortcut::is_clipboard(pressed) {
-                        window::show_clipboard(app);
-                    } else if shortcut::is_notes(pressed) {
-                        let app = app.clone();
-                        tauri::async_runtime::spawn(async move {
-                            if let Err(err) = note_windows::show(&app, None) {
-                                log::error!("couldn't open notes: {err}");
-                            }
-                        });
-                    } else if let Some(target) = shortcut::binding_for(pressed) {
-                        // Off the main thread, on one that may block: a note or a launch may
-                        // build a window, and a bookmark waits on the browser extension.
-                        let app = app.clone();
-                        tauri::async_runtime::spawn_blocking(move || {
-                            commands::shortcuts::run_binding(&app, &target);
-                        });
-                    } else {
-                        window::toggle_bar(app);
-                    }
-                })
+                .with_handler(|app, pressed, event| shortcut::handle(app, pressed, event.state))
                 .build(),
         )
         .plugin(tauri_plugin_autostart::init(
@@ -371,7 +325,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         voice::init(&dir);
     }
 
-    register_shortcuts(app.handle(), &snapshot);
+    shortcut::refresh(app.handle());
+    startup::mark("summon shortcut registered");
     apply_autostart_later(app.handle(), &snapshot);
     start_monitors(app.handle(), &snapshot);
     open_stores(app, &config_dir, &snapshot)?;
@@ -413,14 +368,6 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     updater::set_channel(&snapshot.update_channel);
     updater::spawn_background_checks(app.handle().clone());
     Ok(())
-}
-
-fn register_shortcuts(app: &tauri::AppHandle, snapshot: &Persisted) {
-    if let Err(err) = shortcut::register(app, &snapshot.summon_shortcut, snapshot.extra_shortcuts())
-    {
-        log::error!("{err}");
-    }
-    startup::mark("summon shortcut registered");
 }
 
 /// Off the startup path: on Windows it runs schtasks, which takes a moment.

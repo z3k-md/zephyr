@@ -23,8 +23,6 @@ pub use engine::Engine;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use tauri::Manager;
-
 static MODELS_ROOT: OnceLock<PathBuf> = OnceLock::new();
 
 /// Remembers where the speech model lives and shares an already-installed CPU runtime.
@@ -50,16 +48,4 @@ pub(crate) fn model_path() -> Result<PathBuf, String> {
 /// Whether the weights and a CPU runtime are on disk. False until [`init`] has run.
 pub fn model_installed() -> bool {
     model_path().is_ok_and(|dir| model::installed(&dir))
-}
-
-/// Registers shortcuts again so the voice hotkey follows the model and the setting.
-pub(crate) fn reregister(app: &tauri::AppHandle) {
-    let Ok(snapshot) = app.state::<crate::state::AppState>().snapshot() else {
-        return;
-    };
-    if let Err(err) =
-        crate::shortcut::register(app, &snapshot.summon_shortcut, snapshot.extra_shortcuts())
-    {
-        log::error!("{err}");
-    }
 }

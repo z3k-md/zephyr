@@ -1,4 +1,4 @@
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager};
 
 use super::{blocking, publish};
 use crate::shortcut;
@@ -8,21 +8,12 @@ use crate::window;
 /// While a shortcut is being recorded, Zephyr's own shortcuts are off, so pressing one of
 /// them records it instead of opening the bar.
 #[tauri::command]
-pub fn pause_shortcuts(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    paused: bool,
-) -> Result<(), String> {
-    if paused {
-        shortcut::pause(&app);
-        return Ok(());
-    }
-    let snapshot = state.snapshot()?;
-    shortcut::register(&app, &snapshot.summon_shortcut, snapshot.extra_shortcuts())
+pub fn pause_shortcuts(app: AppHandle, paused: bool) {
+    shortcut::set_recording(&app, paused);
 }
 
 /// Saves a hotkey and alias for one command, app, bookmark, launch group or settings page
-/// (both empty removes it), then registers the hotkeys again.
+/// (both empty removes it), with the hotkeys registered to match.
 #[tauri::command]
 pub async fn save_binding(
     app: AppHandle,
@@ -32,19 +23,12 @@ pub async fn save_binding(
 }
 
 fn save_binding_now(app: &AppHandle, binding: crate::state::Binding) -> Result<Persisted, String> {
-    let state = app.state::<AppState>();
-    let current = state.snapshot()?;
-    let updated = crate::bindings::upsert(&current.bindings, binding, &shortcut::taken(&current))?;
-    let snapshot = state.update(|persisted| {
+    let snapshot = shortcut::apply(app, |persisted| {
+        let taken = shortcut::taken(persisted);
+        let updated = crate::bindings::upsert(&persisted.bindings, binding.clone(), &taken)?;
         persisted.bindings = updated;
         Ok(())
     })?;
-    // The binding is saved either way. A summon shortcut another app holds is logged, as it
-    // is at startup.
-    if let Err(err) = shortcut::register(app, &snapshot.summon_shortcut, snapshot.extra_shortcuts())
-    {
-        log::error!("{err}");
-    }
     publish(app, snapshot)
 }
 

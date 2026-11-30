@@ -1,9 +1,9 @@
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 use super::{blocking, publish};
 use crate::clipboard;
 use crate::shortcut;
-use crate::state::{AppState, Persisted};
+use crate::state::Persisted;
 use crate::window;
 
 #[tauri::command]
@@ -78,14 +78,8 @@ pub async fn save_clipboard_settings(
     settings: clipboard::ClipboardSettings,
 ) -> Result<Persisted, String> {
     blocking(move || {
-        let snapshot = app
-            .state::<AppState>()
-            .update(|persisted| persisted.set_clipboard(settings))?;
-        if let Err(err) =
-            shortcut::register(&app, &snapshot.summon_shortcut, snapshot.extra_shortcuts())
-        {
-            log::error!("{err}");
-        }
+        let snapshot =
+            shortcut::apply(&app, |persisted| persisted.set_clipboard(settings.clone()))?;
         clipboard::apply_settings(snapshot.clipboard.clone());
         crate::clip_cycle::set_enabled(
             &app,

@@ -1,10 +1,10 @@
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 
 use super::{blocking, publish};
 use crate::notes;
 use crate::shortcut;
-use crate::state::{AppState, Persisted};
+use crate::state::Persisted;
 use crate::window;
 
 #[tauri::command]
@@ -95,14 +95,9 @@ pub async fn close_note_window(app: AppHandle, window: tauri::WebviewWindow) {
 #[tauri::command]
 pub async fn save_notes_shortcut(app: AppHandle, shortcut: String) -> Result<Persisted, String> {
     blocking(move || {
-        let snapshot = app
-            .state::<AppState>()
-            .update(|persisted| persisted.set_notes_shortcut(shortcut))?;
-        if let Err(err) =
-            shortcut::register(&app, &snapshot.summon_shortcut, snapshot.extra_shortcuts())
-        {
-            log::error!("{err}");
-        }
+        let snapshot = shortcut::apply(&app, |persisted| {
+            persisted.set_notes_shortcut(shortcut.clone())
+        })?;
         publish(&app, snapshot)
     })
     .await

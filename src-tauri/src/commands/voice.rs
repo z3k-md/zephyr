@@ -1,10 +1,10 @@
 //! Hold-to-talk commands. Nothing here opens the microphone; that happens only while the
 //! voice shortcut is held.
 
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 use super::{blocking, publish};
-use crate::state::{AppState, Persisted};
+use crate::state::Persisted;
 use crate::voice::download::Status;
 use crate::voice::{self, download, session};
 
@@ -35,7 +35,7 @@ pub async fn voice_delete_model(app: AppHandle) -> Result<(), String> {
         session::unload();
         let dir = voice::model_path()?;
         voice::model::delete(&dir)?;
-        voice::reregister(&app);
+        crate::shortcut::refresh(&app);
         download::emit(&app);
         Ok(())
     })
@@ -51,10 +51,9 @@ pub async fn save_voice_settings(
     dictate_shortcut: String,
 ) -> Result<Persisted, String> {
     blocking(move || {
-        let snapshot = app
-            .state::<AppState>()
-            .update(|persisted| persisted.set_voice(enabled, shortcut, dictate_shortcut))?;
-        voice::reregister(&app);
+        let snapshot = crate::shortcut::apply(&app, |persisted| {
+            persisted.set_voice(enabled, shortcut.clone(), dictate_shortcut.clone())
+        })?;
         download::emit(&app);
         publish(&app, snapshot)
     })

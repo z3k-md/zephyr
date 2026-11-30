@@ -134,7 +134,7 @@ pub async fn save_launch_groups(
 ) -> Result<Persisted, String> {
     crate::launch_groups::validate(&groups)?;
     blocking(move || {
-        let snapshot = app.state::<AppState>().update(|persisted| {
+        let snapshot = shortcut::apply(&app, |persisted| {
             // A deleted group's hotkey and alias go with it.
             persisted
                 .bindings
@@ -142,16 +142,9 @@ pub async fn save_launch_groups(
                     Some(id) => groups.iter().any(|group| group.id == id),
                     None => true,
                 });
-            persisted.launch_groups = groups;
+            persisted.launch_groups = groups.clone();
             Ok(())
         })?;
-        // The groups are saved either way. A summon shortcut another app holds is logged, as
-        // it is at startup.
-        if let Err(err) =
-            shortcut::register(&app, &snapshot.summon_shortcut, snapshot.extra_shortcuts())
-        {
-            log::error!("{err}");
-        }
         publish(&app, snapshot)
     })
     .await

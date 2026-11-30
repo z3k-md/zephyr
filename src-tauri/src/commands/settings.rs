@@ -122,42 +122,19 @@ pub async fn save_settings(
     launch_at_startup: bool,
 ) -> Result<Persisted, String> {
     blocking(move || {
-        let state = app.state::<AppState>();
-        let previous = state.snapshot()?;
-        // Checked on a copy first, so a refused shortcut registers nothing.
-        let mut wanted = Persisted::clone(&previous);
-        wanted.set_general(summon_shortcut, launch_at_startup)?;
-        let shortcut = wanted.summon_shortcut;
-        let shortcut_changed = shortcut != previous.summon_shortcut;
-        let clip = previous.extra_shortcuts();
-
-        // Registering unregisters the old shortcut first, so every failure path has to put it back.
-        let restore_shortcut = || {
-            if shortcut_changed
-                && let Err(err) = shortcut::register(&app, &previous.summon_shortcut, clip)
-            {
-                log::error!("couldn't restore the summon shortcut: {err}");
-            }
-        };
-
-        if shortcut_changed && let Err(err) = shortcut::register(&app, &shortcut, clip) {
-            restore_shortcut();
-            return Err(err);
-        }
+        let previous = app.state::<AppState>().snapshot()?;
+        let snapshot = shortcut::apply(&app, |persisted| {
+            persisted.set_general(summon_shortcut.clone(), launch_at_startup)
+        })?;
         if let Err(err) = apply_autostart(&app, launch_at_startup, previous.instant_startup) {
-            restore_shortcut();
+            // Launch at startup didn't take, so the setting and the shortcut go back too.
+            shortcut::apply(&app, |persisted| {
+                persisted.set_general(previous.summon_shortcut.clone(), previous.launch_at_startup)
+            })
+            .log_err("couldn't put the general settings back");
             return Err(err);
         }
-
-        match state.update(|persisted| persisted.set_general(shortcut.clone(), launch_at_startup)) {
-            Ok(snapshot) => publish(&app, snapshot),
-            Err(err) => {
-                restore_shortcut();
-                apply_autostart(&app, previous.launch_at_startup, previous.instant_startup)
-                    .log_err("couldn't put launch at startup back");
-                Err(err)
-            }
-        }
+        publish(&app, snapshot)
     })
     .await
 }
