@@ -13,7 +13,7 @@ gaps:
   - Installed macOS settings extensions in !set
 ---
 
-A `!word` before or after the text narrows the search. Unknown `!words` stay as search text. Without a scope, a clear match for a setting, file or bookmark shows as at most two rows under the other results, and Enter never picks one unless you arrow to it. Only files you've opened from Zephyr before appear unscoped.
+A `!word` before or after the text narrows the search. Unknown `!words` stay as search text. Without a scope, a clear match for a setting, file or bookmark shows as at most two rows under the other results, and Enter never picks one unless you arrow to it. The one exception is a bookmark whose title is exactly what you typed, which takes Enter. Only files you've opened from Zephyr before appear unscoped.
 
 ## Scopes
 

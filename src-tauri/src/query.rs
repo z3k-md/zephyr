@@ -33,6 +33,10 @@ pub enum Decision {
     OpenFile {
         path: String,
     },
+    /// A bookmark's page, opened the way its row opens it.
+    OpenBookmark {
+        url: String,
+    },
     Empty,
     Rejected {
         message: String,
@@ -308,9 +312,12 @@ impl Reading<'_> {
             Kind::Free(free) => match &free.lead {
                 Lead::Pages(pages) => open(pages[0].setting),
                 Lead::App(app) => launch(app),
-                // A bookmark's and an answer's rows take Enter in the bar; plain Enter
-                // still searches the text.
-                Lead::Bookmark(_) | Lead::Answer(_) | Lead::Search => web(&self.text),
+                Lead::Bookmark(bookmark) => Decision::OpenBookmark {
+                    url: bookmark.url.clone(),
+                },
+                // An answer's row takes Enter in the bar; plain Enter still searches the
+                // text.
+                Lead::Answer(_) | Lead::Search => web(&self.text),
             },
         }
     }
@@ -548,6 +555,7 @@ mod tests {
             Decision::Launch { app_id } => Enter::Launch(app_id),
             Decision::OpenSetting { setting_id } => Enter::Setting(setting_id),
             Decision::OpenFile { path } => Enter::File(path),
+            Decision::OpenBookmark { url } => Enter::Bookmark(url),
             Decision::Empty | Decision::Rejected { .. } => Enter::Nothing,
         }
     }
@@ -726,6 +734,7 @@ mod tests {
                 bookmarked(World::default(), &["Music", "Mail"]),
                 vec![
                     // Only an exact title leads; other matches never take Enter.
+                    ("music", Enter::Bookmark(MUSIC.into())),
                     ("mus", search("mus")),
                     ("!bm", Enter::Nothing),
                     ("!bm zzz", Enter::Nothing),
@@ -761,13 +770,7 @@ mod tests {
     fn plain_enter_leaves_these_rows_to_the_bar() {
         let saved = bookmarked(World::default(), &["Music", "Mail"]);
         let apart = [
-            // A bookmark's and an answer's rows take Enter; plain Enter searches the text.
-            (
-                &saved,
-                "music",
-                Enter::Bookmark(MUSIC.into()),
-                search("music"),
-            ),
+            // An answer's row takes Enter; plain Enter searches the text.
             (
                 &World::default(),
                 "12 * 7",

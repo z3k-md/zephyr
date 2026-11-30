@@ -158,6 +158,10 @@ pub async fn dispatch(
         Decision::Launch { app_id } => return super::apps::launch(&app, &state, &app_id),
         Decision::OpenSetting { setting_id } => return open_setting_page(&app, &setting_id),
         Decision::OpenFile { path } => return super::files::open_file_path(&app, &state, &path),
+        Decision::OpenBookmark { url } => {
+            open_url(app, url).await?;
+            return Ok(DispatchOutcome::Opened);
+        }
         Decision::Empty => return Ok(DispatchOutcome::Empty),
         Decision::Rejected { message } => return Err(message),
     };
