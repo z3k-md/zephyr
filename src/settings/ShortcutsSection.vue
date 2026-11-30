@@ -13,6 +13,7 @@
   // Settings › Shortcuts: a global hotkey and/or a typed alias for any command, app, bookmark
   // or settings page. Apps, bookmarks and pages are added from the bar (Ctrl+K, Set hotkey or
   // alias…); commands can be added here too.
+
   // The page takes edits while one saves, and a refusal shows at the shortcut it was for.
   const { error: refusal, save: send } = saves();
 
