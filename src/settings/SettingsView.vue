@@ -67,7 +67,7 @@
   import { vTip } from '../tip';
   import ShortcutsSection from './ShortcutsSection.vue';
   import BootChoice from './BootChoice.vue';
-  import { saved } from './saves';
+  import { saved, saves } from './saves';
   import WeatherSection from './WeatherSection.vue';
   import FocusSection from './FocusSection.vue';
   import CalendarSection from './CalendarSection.vue';
@@ -90,11 +90,16 @@
     .then((version) => (appVersion.value = version))
     .catch(() => undefined);
   const status = ref<string | null>(null);
-  const formError = ref<string | null>(null);
   const updateMessage = ref<string | null>(null);
-  const busy = ref(false);
-  // A save going through from anywhere in the window clears the notice above the page.
+  // The pages written in this file save as one place: a refusal shows in the notice above
+  // the page, which a save going through from anywhere in the window clears.
+  const { busy: pageBusy, error: formError, save } = saves();
   watch(saved, () => (formError.value = null), { flush: 'sync' });
+  /** The new key caps say it took; only a failure (taken, or not a shortcut) says more, at
+   *  the recorder itself. */
+  const { busy: summonBusy, error: summonError, save: saveSummon } = saves();
+  /** A save from either holds every control on these pages. */
+  const busy = computed(() => pageBusy.value || summonBusy.value);
 
   const fileStatus = ref<FileIndexStatus | null>(null);
   const newRoot = ref('');
@@ -116,7 +121,10 @@
   let statusTimer = 0;
 
   // Saved roots, or the default (home) the index reports when none are saved.
-  const fileRoots = computed(() => snapshot.value?.fileRoots ?? fileStatus.value?.roots ?? []);
+  function rootsOf(settings: Snapshot | null): string[] {
+    return settings?.fileRoots ?? fileStatus.value?.roots ?? [];
+  }
+  const fileRoots = computed(() => rootsOf(snapshot.value));
 
   const indexSummary = computed(() => {
     const current = fileStatus.value;
@@ -408,20 +416,6 @@
     formError.value = null;
   }
 
-  /** Saves a change while the controls wait; true once the new state is in. */
-  async function save(request: Promise<Snapshot>): Promise<boolean> {
-    busy.value = true;
-    try {
-      apply(await request);
-      return true;
-    } catch (error) {
-      formError.value = errorMessage(error);
-      return false;
-    } finally {
-      busy.value = false;
-    }
-  }
-
   // Esc closes Settings, unless something open took it first: a dropdown, a shortcut
   // being recorded, or search text (which Esc clears).
   function onEscape(event: KeyboardEvent) {
@@ -444,22 +438,10 @@
     }
   }
 
-  /** The new key caps say it took; only a failure (taken, or not a shortcut) says more, at
-   *  the recorder itself. */
-  const summonError = ref<string | null>(null);
-
-  async function commitShortcut(shortcut: string) {
-    const current = snapshot.value;
-    if (!current) return;
-    busy.value = true;
-    try {
-      apply(await saveSettings(shortcut, current.launchAtStartup));
-      summonError.value = null;
-    } catch (error) {
-      summonError.value = errorMessage(error);
-    } finally {
-      busy.value = false;
-    }
+  /** One command saves the shortcut and Run at boot together, so each goes with the other as
+   *  it is when the save's turn comes. */
+  function commitShortcut(shortcut: string) {
+    void saveSummon((settings) => saveSettings(shortcut, settings.launchAtStartup));
   }
 
   async function updates() {
@@ -496,51 +478,49 @@
     }
   }
 
-  async function saveFolders(roots: string[] | null, excludes: string[]) {
-    const saved = await save(saveFileFolders(roots, excludes));
+  // The folders to search and to skip are saved together, so a change to one goes with the
+  // other as it is when the save's turn comes.
+  async function saveFolders(send: (settings: Snapshot) => Promise<Snapshot>) {
+    const went = await save(send);
     // The new walk starts on a worker thread; give it a moment to report.
-    if (saved) window.setTimeout(() => void pollFileStatus(), 300);
-    return saved;
+    if (went) window.setTimeout(() => void pollFileStatus(), 300);
+    return went;
+  }
+
+  function saveRoots(change: (roots: string[]) => string[] | null) {
+    return saveFolders((settings) =>
+      saveFileFolders(change(rootsOf(settings)), settings.fileExcludes)
+    );
+  }
+
+  function saveExcludes(change: (excludes: string[]) => string[]) {
+    return saveFolders((settings) =>
+      saveFileFolders(settings.fileRoots, change(settings.fileExcludes))
+    );
   }
 
   async function addRoot() {
-    if (!snapshot.value || !newRoot.value.trim()) return;
-    if (await saveFolders([...fileRoots.value, newRoot.value], snapshot.value.fileExcludes)) {
-      newRoot.value = '';
-    }
+    const root = newRoot.value;
+    if (!root.trim()) return;
+    if (await saveRoots((roots) => [...roots, root])) newRoot.value = '';
   }
 
   function removeRoot(root: string) {
-    if (!snapshot.value) return;
-    void saveFolders(
-      fileRoots.value.filter((item) => item !== root),
-      snapshot.value.fileExcludes
-    );
+    void saveRoots((roots) => roots.filter((item) => item !== root));
   }
 
   function useHomeFolder() {
-    if (!snapshot.value) return;
-    void saveFolders(null, snapshot.value.fileExcludes);
+    void saveRoots(() => null);
   }
 
   async function addExclude() {
-    if (!snapshot.value || !newExclude.value.trim()) return;
-    if (
-      await saveFolders(snapshot.value.fileRoots, [
-        ...snapshot.value.fileExcludes,
-        newExclude.value,
-      ])
-    ) {
-      newExclude.value = '';
-    }
+    const exclude = newExclude.value;
+    if (!exclude.trim()) return;
+    if (await saveExcludes((excludes) => [...excludes, exclude])) newExclude.value = '';
   }
 
   function removeExclude(exclude: string) {
-    if (!snapshot.value) return;
-    void saveFolders(
-      snapshot.value.fileRoots,
-      snapshot.value.fileExcludes.filter((item) => item !== exclude)
-    );
+    void saveExcludes((excludes) => excludes.filter((item) => item !== exclude));
   }
 
   async function rebuild() {
@@ -558,15 +538,15 @@
   ];
 
   async function chooseTheme(id: string) {
-    await save(saveTheme(id));
+    await save(() => saveTheme(id));
   }
 
   async function chooseStyle(id: string) {
-    await save(saveStyle(id));
+    await save(() => saveStyle(id));
   }
 
   async function chooseMode(id: string) {
-    await save(saveMode(id));
+    await save(() => saveMode(id));
   }
 
   // The palette swatches show the light tints while the windows are light.
@@ -577,17 +557,13 @@
     () => resolveMode(snapshot.value?.mode, osLight.value) === 'light'
   );
 
+  // A switch saves the opposite of what is saved when its turn comes.
   async function toggleOnboardingEveryLaunch() {
-    if (!snapshot.value) return;
-    try {
-      apply(await saveOnboardingEveryLaunch(!snapshot.value.onboardingEveryLaunch));
-    } catch (error) {
-      formError.value = errorMessage(error);
-    }
+    await save((settings) => saveOnboardingEveryLaunch(!settings.onboardingEveryLaunch));
   }
 
   async function toggleVolumeKeys() {
-    if (snapshot.value) await save(saveVolumeKeys(!snapshot.value.volumeKeys));
+    await save((settings) => saveVolumeKeys(!settings.volumeKeys));
   }
 
   const OVERLAY_PLACES = [
@@ -596,21 +572,32 @@
     { id: 'bottom-right', label: 'Bottom right' },
   ];
   async function changeUpdateChannel(event: Event) {
-    await save(saveUpdateChannel((event.target as HTMLSelectElement).value));
+    const channel = (event.target as HTMLSelectElement).value;
+    await save(() => saveUpdateChannel(channel));
   }
 
   async function changeOverlayPlace(event: Event) {
-    await save(saveVolumeOverlay((event.target as HTMLSelectElement).value));
+    const place = (event.target as HTMLSelectElement).value;
+    await save(() => saveVolumeOverlay(place));
+  }
+
+  async function changeOpenBehavior(event: Event) {
+    const returns = (event.target as HTMLSelectElement).value === 'return';
+    await save(() => saveOpenBehavior(returns));
   }
 
   async function toggleStats() {
-    if (snapshot.value) await save(saveShowStats(!snapshot.value.showStats));
+    await save((settings) => saveShowStats(!settings.showStats));
   }
 
-  // Windows CPU temperature: turning it on or off waits on Windows' permission prompt; while
-  // Resources is open, the line under it says what the helper last read.
-  const cpuTempBusy = ref(false);
-  const cpuTempError = ref('');
+  // Windows CPU temperature: turning it on or off waits on Windows' permission prompt, so it
+  // saves apart from the window's other saves and has its own line for what went wrong. While
+  // Resources is open, that line says what the helper last read.
+  const {
+    busy: cpuTempBusy,
+    error: cpuTempError,
+    save: saveCpuTempChoice,
+  } = saves({ apart: true });
   const cpuTempNow = ref<number | null>(null);
   // The helper's copy is missing or from an older Zephyr; setting it up again refreshes it.
   const cpuTempStale = ref(false);
@@ -618,16 +605,7 @@
     if (snapshot.value) await setCpuTemp(!snapshot.value.cpuTemp);
   }
   async function setCpuTemp(next: boolean) {
-    cpuTempBusy.value = true;
-    cpuTempError.value = '';
-    try {
-      apply(await saveCpuTemp(next));
-      cpuTempStale.value = false;
-    } catch (error) {
-      cpuTempError.value = errorMessage(error);
-    } finally {
-      cpuTempBusy.value = false;
-    }
+    if (await saveCpuTempChoice(() => saveCpuTemp(next))) cpuTempStale.value = false;
   }
   // The reading every 2 seconds while its page shows; a closed Settings is only hidden.
   usePoll(
@@ -656,7 +634,7 @@
   });
 
   async function toggleWatch() {
-    if (snapshot.value) await save(saveWatchConnection(!snapshot.value.watchConnection));
+    await save((settings) => saveWatchConnection(!settings.watchConnection));
   }
 
   // The speed test from Settings, shown as it runs like in the Network view. The result also
@@ -670,7 +648,7 @@
   }
 
   async function toggleBugCapture() {
-    if (snapshot.value) await save(saveBugCapture(!snapshot.value.bugCapture));
+    await save((settings) => saveBugCapture(!settings.bugCapture));
   }
 
   async function showCaptures() {
@@ -692,7 +670,8 @@
   }
 
   async function changeResume(event: Event) {
-    await save(saveResumeSeconds(Number((event.target as HTMLSelectElement).value)));
+    const seconds = Number((event.target as HTMLSelectElement).value);
+    await save(() => saveResumeSeconds(seconds));
   }
 
   const shell = ref<ShellInfo | null>(null);
@@ -711,25 +690,22 @@
   }
 
   async function changeShell(event: Event) {
-    busy.value = true;
-    try {
-      apply(await saveShellProgram((event.target as HTMLSelectElement).value as ShellProgram));
+    const program = (event.target as HTMLSelectElement).value as ShellProgram;
+    // The controls wait until the page has the new shell to show, too.
+    await save(async () => {
+      const reply = await saveShellProgram(program);
       await loadShell();
-    } catch (error) {
-      formError.value = errorMessage(error);
-    } finally {
-      busy.value = false;
-    }
+      return reply;
+    });
   }
 
   async function chooseRoot() {
     const folder = await pickFolder().catch(() => null);
-    if (!folder || !snapshot.value) return;
-    await saveFolders([...fileRoots.value, folder], snapshot.value.fileExcludes);
+    if (folder) await saveRoots((roots) => [...roots, folder]);
   }
 
   async function saveNotesKey(shortcut: string) {
-    await save(saveNotesShortcut(shortcut));
+    await save(() => saveNotesShortcut(shortcut));
   }
 
   const DEFAULT_VOICE: VoiceSettings = {
@@ -775,9 +751,11 @@
   }
 
   async function setVoice(partial: Partial<VoiceSettings>) {
-    const next = { ...voiceSettings.value, ...partial };
-    const saved = await save(saveVoiceSettings(next.enabled, next.shortcut, next.dictateShortcut));
-    if (!saved || !partial.enabled) return;
+    const went = await save((settings) => {
+      const next = { ...DEFAULT_VOICE, ...settings.voice, ...partial };
+      return saveVoiceSettings(next.enabled, next.shortcut, next.dictateShortcut);
+    });
+    if (!went || !partial.enabled) return;
     await loadVoice();
     const model = voiceModel.value?.model;
     if (model?.installed || model?.downloading) return;
@@ -826,25 +804,31 @@
     }
   }
 
-  async function saveClip(partial: Partial<ClipboardSettings>) {
-    if (!snapshot.value) return;
-    if (await save(saveClipboardSettings({ ...snapshot.value.clipboard, ...partial }))) {
-      void loadClip();
-    }
+  /** Saves the clipboard's settings with a change worked out from the saved ones when the
+   *  save's turn comes. */
+  async function saveClip(change: (clipboard: ClipboardSettings) => Partial<ClipboardSettings>) {
+    const went = await save((settings) =>
+      saveClipboardSettings({ ...settings.clipboard, ...change(settings.clipboard) })
+    );
+    if (went) void loadClip();
+  }
+
+  function changeRetention(event: Event) {
+    const retentionDays = Number((event.target as HTMLSelectElement).value);
+    void saveClip(() => ({ retentionDays }));
   }
 
   function addIgnoredApp() {
     const app = clipNewApp.value.trim();
-    if (!snapshot.value || !app) return;
-    void saveClip({ ignoredApps: [...snapshot.value.clipboard.ignoredApps, app] });
+    if (!app) return;
+    void saveClip((clipboard) => ({ ignoredApps: [...clipboard.ignoredApps, app] }));
     clipNewApp.value = '';
   }
 
   function removeIgnoredApp(app: string) {
-    if (!snapshot.value) return;
-    void saveClip({
-      ignoredApps: snapshot.value.clipboard.ignoredApps.filter((item) => item !== app),
-    });
+    void saveClip((clipboard) => ({
+      ignoredApps: clipboard.ignoredApps.filter((item) => item !== app),
+    }));
   }
 
   async function clearClipboard() {
@@ -1006,9 +990,7 @@
           <select
             :value="snapshot.returnToMode ? 'return' : 'search'"
             :disabled="busy"
-            @change="
-              save(saveOpenBehavior(($event.target as HTMLSelectElement).value === 'return'))
-            "
+            @change="changeOpenBehavior"
           >
             <option value="return">Return to what I was doing, for 5 minutes</option>
             <option value="search">Always start at the search bar</option>
@@ -1166,7 +1148,7 @@
             type="checkbox"
             :checked="snapshot.clipboard.enabled"
             :disabled="busy"
-            @change="saveClip({ enabled: !snapshot.clipboard.enabled })"
+            @change="saveClip((clipboard) => ({ enabled: !clipboard.enabled }))"
           />
           Keep clipboard history
         </label>
@@ -1175,7 +1157,7 @@
             type="checkbox"
             :checked="snapshot.clipboard.cycleKeys"
             :disabled="busy || !snapshot.clipboard.enabled"
-            @change="saveClip({ cycleKeys: !snapshot.clipboard.cycleKeys })"
+            @change="saveClip((clipboard) => ({ cycleKeys: !clipboard.cycleKeys }))"
           />
           Ctrl+C, then ↑ steps through history
           <InfoTip
@@ -1186,7 +1168,7 @@
           <span>Shortcut</span>
           <ShortcutRecorder
             :keys="snapshot.clipboard.shortcut"
-            @record="saveClip({ shortcut: $event })"
+            @record="saveClip(() => ({ shortcut: $event }))"
             @invalid="formError = $event"
           />
         </div>
@@ -1195,9 +1177,7 @@
           <select
             :value="snapshot.clipboard.retentionDays"
             :disabled="busy"
-            @change="
-              saveClip({ retentionDays: Number(($event.target as HTMLSelectElement).value) })
-            "
+            @change="changeRetention"
           >
             <option v-for="option in RETENTION" :key="option.days" :value="option.days">
               {{ option.label }}
@@ -1209,7 +1189,7 @@
             type="checkbox"
             :checked="snapshot.clipboard.recognizeText"
             :disabled="busy"
-            @change="saveClip({ recognizeText: !snapshot.clipboard.recognizeText })"
+            @change="saveClip((clipboard) => ({ recognizeText: !clipboard.recognizeText }))"
           />
           Search text inside copied images
         </label>
