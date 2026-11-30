@@ -1,7 +1,7 @@
 <script setup lang="ts">
   import './grid.css';
-  import { computed, onMounted, onUnmounted, ref } from 'vue';
-  import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+  import { computed, onMounted, ref } from 'vue';
+  import { useEvent } from '../events';
   import { useWindowListener } from '../windowEvents';
 
   // The snap grid over the screen while the bar is Ctrl+dragged: the guides the bar's center
@@ -18,7 +18,6 @@
   const width = ref(window.innerWidth);
   const height = ref(window.innerHeight);
   const preview = ref<Preview | null>(null);
-  let unlisten: UnlistenFn | null = null;
 
   function resize() {
     width.value = window.innerWidth;
@@ -27,23 +26,21 @@
 
   useWindowListener('resize', resize);
 
-  onMounted(async () => {
+  onMounted(() => {
     document.documentElement.classList.add('grid-page');
-    unlisten = await listen<Preview | null>('grid-preview', (event) => {
+    void useEvent('grid-preview', (box) => {
       // Rust sends physical pixels; the page works in CSS pixels.
       const scale = window.devicePixelRatio || 1;
-      preview.value = event.payload
+      preview.value = box
         ? {
-            x: event.payload.x / scale,
-            y: event.payload.y / scale,
-            width: event.payload.width / scale,
-            height: event.payload.height / scale,
+            x: box.x / scale,
+            y: box.y / scale,
+            width: box.width / scale,
+            height: box.height / scale,
           }
         : null;
     });
   });
-
-  onUnmounted(() => unlisten?.());
 
   const across = computed(() => [1 / 3, 1 / 2, 2 / 3].map((part) => width.value * part));
   const down = computed(() => [1 / 3, 1 / 2, 2 / 3].map((part) => height.value * part));

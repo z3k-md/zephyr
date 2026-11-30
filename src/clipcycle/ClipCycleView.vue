@@ -1,8 +1,8 @@
 <script setup lang="ts">
   import './clipcycle.css';
-  import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-  import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+  import { computed, onMounted, ref, watch } from 'vue';
   import { clipDetail } from '../api';
+  import { useEvent } from '../events';
   import { GLYPHS } from '../bar/glyphs';
   import { elapsed } from '../format';
   import type { ClipCycleDone, ClipCycleShown, ClipDetail, ClipKind, ClipSummary } from '../types';
@@ -29,31 +29,25 @@
   /** Full text or thumbnail for the selected id. The window stays alive while hidden. */
   const detail = ref<ClipDetail | null>(null);
   const cache = new Map<number, ClipDetail>();
-  let unlisten: UnlistenFn | null = null;
 
   document.documentElement.classList.add('clipcycle-page');
 
-  onMounted(async () => {
-    const stops = await Promise.all([
-      listen<ClipCycleShown>('clipcycle-show', (event) => {
-        done.value = null;
-        shown.value = event.payload;
-      }),
-      listen<ClipCycleDone>('clipcycle-done', (event) => {
-        shown.value = null;
-        detail.value = null;
-        done.value = event.payload;
-      }),
-      listen('clipcycle-cancel', () => {
-        shown.value = null;
-        done.value = null;
-        detail.value = null;
-      }),
-    ]);
-    unlisten = () => stops.forEach((stop) => stop());
+  onMounted(() => {
+    void useEvent('clipcycle-show', (next) => {
+      done.value = null;
+      shown.value = next;
+    });
+    void useEvent('clipcycle-done', (result) => {
+      shown.value = null;
+      detail.value = null;
+      done.value = result;
+    });
+    void useEvent('clipcycle-cancel', () => {
+      shown.value = null;
+      done.value = null;
+      detail.value = null;
+    });
   });
-
-  onUnmounted(() => unlisten?.());
 
   /** `at` is only meaningful inside the list; a stale index still highlights a row. */
   function clampedAt(state: ClipCycleShown): number {

@@ -1,7 +1,6 @@
 <script setup lang="ts">
   import './notes.css';
   import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-  import { listen, type UnlistenFn } from '@tauri-apps/api/event';
   import { EditorContent, useEditor } from '@tiptap/vue-3';
   import StarterKit from '@tiptap/starter-kit';
   import { FontFamily, FontSize, TextStyle } from '@tiptap/extension-text-style';
@@ -23,6 +22,7 @@
     pageReady,
     revealNotes,
   } from '../api';
+  import { useEvent } from '../events';
   import type { NoteSummary } from '../types';
   import { renderMarkdown } from './markdown';
   import { ago } from '../format';
@@ -64,7 +64,6 @@
   let saveTimer = 0;
   let savedBody = '';
   let loading = false;
-  let unlisten: UnlistenFn | null = null;
 
   const editor = useEditor({
     extensions: [
@@ -109,7 +108,7 @@
   onMounted(async () => {
     pageReady();
     // The window's close button: save (or drop an empty note) first, then close.
-    unlisten = await listen('note-close', () => void closeWindow());
+    await useEvent('note-close', () => void closeWindow());
     // Each window holds the one note it was opened on.
     const requested = new URLSearchParams(window.location.search).get('id');
     if (requested) await openNote(requested);
@@ -135,9 +134,8 @@
 
   // Bug captures (Ctrl+Shift+S and Ctrl+R): when one starts, the log
   // gets what this window is showing, so a snapshot of Notes explains itself.
-  let unlistenCapture: UnlistenFn | null = null;
-  void listen<boolean>('capture-state', (event) => {
-    if (!event.payload) return;
+  void useEvent('capture-state', (capturing) => {
+    if (!capturing) return;
     const selection = editor.value?.state.selection;
     void captureEvent('notes', {
       noteId: noteId.value,
@@ -152,11 +150,9 @@
       size: size.value,
       selection: selection ? { from: selection.from, to: selection.to } : null,
     }).catch(() => undefined);
-  }).then((stop) => (unlistenCapture = stop));
+  });
 
   onBeforeUnmount(() => {
-    unlisten?.();
-    unlistenCapture?.();
     void flush();
     editor.value?.destroy();
   });

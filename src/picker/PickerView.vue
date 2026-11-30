@@ -1,8 +1,8 @@
 <script setup lang="ts">
   import './picker.css';
   import { onMounted, onUnmounted, ref } from 'vue';
-  import { listen, type UnlistenFn } from '@tauri-apps/api/event';
   import { pickerCancel, pickerChoose } from '../api';
+  import { useEvent } from '../events';
   import { isMac } from '../keys';
 
   // The screen color picker: the frozen screenshot, and a loupe of the pixel under the
@@ -27,7 +27,6 @@
   let y = 0;
   /** Arrow keys own the pixel until the pointer moves again. */
   let nudged = false;
-  let unlisten: UnlistenFn | null = null;
   /** The frame is served once per capture, so a second fetch while this one runs gets nothing. */
   let loading = false;
 
@@ -211,7 +210,7 @@
     window.addEventListener('mousemove', onPointerMove);
     window.addEventListener('mousedown', onPointerDown);
     window.addEventListener('contextmenu', onContext);
-    unlisten = await listen('picker-shown', () => void load());
+    await useEvent('picker-shown', () => void load());
     void load();
   });
 
@@ -221,7 +220,6 @@
     window.removeEventListener('mousemove', onPointerMove);
     window.removeEventListener('mousedown', onPointerDown);
     window.removeEventListener('contextmenu', onContext);
-    unlisten?.();
   });
 </script>
 

@@ -1,15 +1,10 @@
 <script setup lang="ts">
   import './dictate.css';
-  import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-  import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+  import { computed, nextTick, onMounted, ref, watch } from 'vue';
   import { GLYPHS } from '../bar/glyphs';
+  import { useEvent } from '../events';
   import { isMac } from '../keys';
-  import type {
-    DictateDonePayload,
-    DictateLevelPayload,
-    DictatePartialPayload,
-    DictateStatePayload,
-  } from '../types';
+  import type { DictateStatePayload } from '../types';
   import {
     dictateHint,
     listeningCopy,
@@ -34,51 +29,44 @@
   const lines = ref<HTMLElement | null>(null);
   /** Older words have scrolled up out of the pill. */
   const scrolled = ref(false);
-  let unlisten: UnlistenFn | null = null;
 
-  onMounted(async () => {
-    const stops = await Promise.all([
-      listen<DictateStatePayload>('dictate-state', (event) => {
-        const next = event.payload;
-        // A repeat of `listening` is the model becoming ready mid-hold, not a new one.
-        if (next.state === 'listening') {
-          outcome.value = null;
-          if (phase.value !== 'listening') {
-            text.value = '';
-            level.value = 0;
-          }
-        }
-        if (next.state !== 'idle') session.value = true;
-        phase.value = next.state;
-        latched.value = next.latched;
-        modelReady.value = next.modelReady;
-        if (next.state !== 'listening') level.value = 0;
-      }),
-      listen<DictateLevelPayload>('dictate-level', (event) => {
-        if (phase.value !== 'listening') return;
-        level.value = smoothLevel(level.value, event.payload.level);
-      }),
-      listen<DictatePartialPayload>('dictate-partial', (event) => {
-        if (phase.value === 'idle') return;
-        text.value = event.payload.text ?? '';
-      }),
-      listen<DictateDonePayload>('dictate-done', (event) => {
-        const message = outcomeMessage(event.payload.outcome, event.payload.message);
-        if (message != null) outcome.value = message;
-      }),
-      // Cleared while hidden, so the next show doesn't flash the last result.
-      listen('dictate-hidden', () => {
-        session.value = false;
+  onMounted(() => {
+    void useEvent('dictate-state', (next) => {
+      // A repeat of `listening` is the model becoming ready mid-hold, not a new one.
+      if (next.state === 'listening') {
         outcome.value = null;
-        text.value = '';
-        level.value = 0;
-        phase.value = 'idle';
-      }),
-    ]);
-    unlisten = () => stops.forEach((stop) => stop());
+        if (phase.value !== 'listening') {
+          text.value = '';
+          level.value = 0;
+        }
+      }
+      if (next.state !== 'idle') session.value = true;
+      phase.value = next.state;
+      latched.value = next.latched;
+      modelReady.value = next.modelReady;
+      if (next.state !== 'listening') level.value = 0;
+    });
+    void useEvent('dictate-level', (heard) => {
+      if (phase.value !== 'listening') return;
+      level.value = smoothLevel(level.value, heard.level);
+    });
+    void useEvent('dictate-partial', (partial) => {
+      if (phase.value === 'idle') return;
+      text.value = partial.text ?? '';
+    });
+    void useEvent('dictate-done', (done) => {
+      const message = outcomeMessage(done.outcome, done.message);
+      if (message != null) outcome.value = message;
+    });
+    // Cleared while hidden, so the next show doesn't flash the last result.
+    void useEvent('dictate-hidden', () => {
+      session.value = false;
+      outcome.value = null;
+      text.value = '';
+      level.value = 0;
+      phase.value = 'idle';
+    });
   });
-
-  onUnmounted(() => unlisten?.());
 
   const shown = computed(() => transcriptText(text.value));
   const hint = computed(() => dictateHint(phase.value, latched.value, isMac));

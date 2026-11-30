@@ -1,16 +1,10 @@
 // Hold-to-talk. Rust owns the mic and the model; this shows the words as they arrive
 // and, on release, runs them the way the matching key would.
 
-import { nextTick, onMounted, onUnmounted, ref, type Ref } from 'vue';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { nextTick, onMounted, ref, type Ref } from 'vue';
 import { errorMessage, openUrl, voiceCancel } from '../api';
-import type {
-  VoiceErrorPayload,
-  VoiceFinalPayload,
-  VoiceLevelPayload,
-  VoiceStatePayload,
-  VoiceTextPayload,
-} from '../types';
+import { useEvent } from '../events';
+import type { VoiceFinalPayload } from '../types';
 import { googleUrl } from './google';
 import type { Lineup } from './lineup';
 import { parseVoice, type VoiceAction } from './voice';
@@ -263,39 +257,32 @@ export function useVoice(ctx: {
     }
   }
 
-  let unlistens: UnlistenFn[] = [];
-  onMounted(async () => {
-    unlistens = await Promise.all([
-      listen<VoiceStatePayload>('voice-state', (event) => {
-        const { state, modelReady: ready } = event.payload;
-        modelReady.value = ready;
-        // Rust repeats `listening` mid-hold once the model has loaded.
-        if (state === 'listening' && phase.value !== 'listening') begin(ready);
-        else if (state === 'finishing') {
-          if (phase.value !== 'idle') setPhase('finishing');
-        } else if (!settling && phase.value !== 'finishing') {
-          setPhase('idle');
-        }
-      }),
-      listen<VoiceLevelPayload>('voice-level', (event) => {
-        if (phase.value !== 'listening') return;
-        const value = event.payload.level;
-        level.value = Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
-      }),
-      listen<VoiceTextPayload>('voice-partial', (event) => {
-        if (phase.value === 'idle' || settling) return;
-        show(event.payload.text);
-      }),
-      listen<VoiceFinalPayload>('voice-final', (event) => {
-        void onFinal(event.payload);
-      }),
-      listen<VoiceErrorPayload>('voice-error', (event) => {
-        ctx.notice.value = event.payload.message;
-      }),
-    ]);
-  });
-  onUnmounted(() => {
-    for (const unlisten of unlistens) unlisten();
+  onMounted(() => {
+    void useEvent('voice-state', ({ state, modelReady: ready }) => {
+      modelReady.value = ready;
+      // Rust repeats `listening` mid-hold once the model has loaded.
+      if (state === 'listening' && phase.value !== 'listening') begin(ready);
+      else if (state === 'finishing') {
+        if (phase.value !== 'idle') setPhase('finishing');
+      } else if (!settling && phase.value !== 'finishing') {
+        setPhase('idle');
+      }
+    });
+    void useEvent('voice-level', (heard) => {
+      if (phase.value !== 'listening') return;
+      const value = heard.level;
+      level.value = Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
+    });
+    void useEvent('voice-partial', (partial) => {
+      if (phase.value === 'idle' || settling) return;
+      show(partial.text);
+    });
+    void useEvent('voice-final', (final) => {
+      void onFinal(final);
+    });
+    void useEvent('voice-error', (error) => {
+      ctx.notice.value = error.message;
+    });
   });
 
   return { phase, level, modelReady, hint, onKey, matchesShortcut };

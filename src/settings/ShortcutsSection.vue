@@ -1,8 +1,8 @@
 <script setup lang="ts">
-  import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
-  import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+  import { computed, nextTick, onMounted, ref } from 'vue';
   import { bindingFailures, errorMessage, saveBinding, takePendingBinding } from '../api';
   import { commandTargets, targetKind } from '../bar/rows';
+  import { useEvent } from '../events';
   import { formatShortcut } from '../keys';
   import ShortcutRecorder from '../components/ShortcutRecorder.vue';
   import type { Binding, Snapshot } from '../types';
@@ -27,7 +27,6 @@
   const error = ref<{ target: string; message: string } | null>(null);
   const failures = ref<string[]>([]);
   const adding = ref('');
-  const unlistens: UnlistenFn[] = [];
 
   const rows = computed<Binding[]>(() => {
     const saved = props.snapshot.bindings ?? [];
@@ -86,13 +85,9 @@
   }
 
   onMounted(async () => {
-    unlistens.push(await listen('binding-pending', () => void takePending()));
+    await useEvent('binding-pending', () => void takePending());
     await takePending();
     await refreshFailures();
-  });
-
-  onUnmounted(() => {
-    for (const unlisten of unlistens) unlisten();
   });
 </script>
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
   import './osd.css';
-  import { computed, onMounted, onUnmounted, ref } from 'vue';
-  import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+  import { computed, onMounted, ref } from 'vue';
+  import { useEvent } from '../events';
   import RowIcon from '../bar/RowIcon.vue';
   import SpeakerIcon from '../bar/SpeakerIcon.vue';
   import masterSpeaker from './master-speaker.png';
@@ -21,19 +21,16 @@
   /** Rust hides the window this long after the last press (volume_keys.rs SHOWN_FOR). */
   const SHOWN_FOR_MS = 1600;
   let lastShown = 0;
-  let unlisten: UnlistenFn | null = null;
 
-  onMounted(async () => {
+  onMounted(() => {
     document.documentElement.classList.add('osd-page');
-    unlisten = await listen<VolumeShown>('osd-show', (event) => {
+    void useEvent('osd-show', (next) => {
       const now = performance.now();
       if (now - lastShown > SHOWN_FOR_MS) pulse.value += 1;
       lastShown = now;
-      shown.value = event.payload;
+      shown.value = next;
     });
   });
-
-  onUnmounted(() => unlisten?.());
 
   const target = computed(
     () => shown.value?.levels.find((level) => level.key === shown.value?.key) ?? null
