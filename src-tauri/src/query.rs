@@ -676,8 +676,6 @@ mod tests {
                 Enter::Copy("84".into()),
                 Enter::Search("12 * 7".into()),
             ),
-            // Under the emoji grid the words still get a web row; plain Enter is the grid's.
-            ("wave !emoji", Enter::Search("wave".into()), Enter::Nothing),
         ];
 
         for (catalog, texts) in fixtures {

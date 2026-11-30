@@ -166,6 +166,12 @@ fn scoped(scope: &str, text: &str, catalog: &Catalog<'_>) -> Option<SuggestRespo
             notice: Some("Press Enter to start a typing test".into()),
             ..Default::default()
         }
+    } else if scope == "emoji" {
+        // The emoji grid covers the rows, so there are none to list.
+        SuggestResponse {
+            mode: "search".into(),
+            ..Default::default()
+        }
     } else if files::is_scope(scope) {
         let items: Vec<Suggestion> = if text.is_empty() {
             files::recent(catalog.file_opens, catalog.now, 8)
