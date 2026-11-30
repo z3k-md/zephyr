@@ -1475,12 +1475,7 @@
         v-show="!search && active === 'weather'"
         :snapshot="snapshot"
       />
-      <FocusSection
-        v-if="snapshot"
-        v-show="!search && active === 'focus'"
-        :snapshot="snapshot"
-        @apply="apply"
-      />
+      <FocusSection v-if="snapshot" v-show="!search && active === 'focus'" :snapshot="snapshot" />
       <CalendarSection
         v-if="snapshot"
         v-show="!search && active === 'calendar'"

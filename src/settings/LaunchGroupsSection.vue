@@ -9,6 +9,7 @@ group: LaunchGroup, index: number) { if (event.key === 'Delete' || event.key ===
   import AppPicker from './AppPicker.vue';
   import type { Binding, GroupItem, LaunchGroup, Snapshot } from '../types';
   import InfoTip from '../components/InfoTip.vue';
+  import { saves } from './saves';
 
   // Settings › Launch groups: named sets of apps (and links and folders) the bar opens in
   // one go. Each group has a name, which the bar finds it by, an optional hotkey, and its
@@ -18,50 +19,35 @@ group: LaunchGroup, index: number) { if (event.key === 'Delete' || event.key ===
   const props = defineProps<{ snapshot: Snapshot; shown: boolean }>();
   const emit = defineEmits<{ apply: [snapshot: Snapshot] }>();
 
-  const error = ref<string | null>(null);
-  const busy = ref(false);
+  const { busy, error, draft } = saves();
   const groups = computed(() => props.snapshot.launchGroups ?? []);
 
   // Edits build on the last one sent, not the last one saved, and save in order, so a rename
-  // followed at once by an added app keeps both.
-  let draft: LaunchGroup[] | null = null;
-  let saving: Promise<void> = Promise.resolve();
+  // followed at once by an added app keeps both. The page shows the saved ones.
+  const sent = draft((saved) => saved?.launchGroups ?? [], saveLaunchGroups);
 
   function save(next: LaunchGroup[]) {
-    draft = next;
-    busy.value = true;
-    error.value = null;
-    saving = saving
-      .then(async () => emit('apply', await saveLaunchGroups(next)))
-      .catch((err) => {
-        error.value = errorMessage(err);
-      })
-      .finally(() => {
-        if (draft === next) {
-          draft = null;
-          busy.value = false;
-        }
-      });
+    void sent.save(next);
   }
 
   function update(id: string, change: (group: LaunchGroup) => LaunchGroup) {
-    save((draft ?? groups.value).map((group) => (group.id === id ? change(group) : group)));
+    save(sent.value.value.map((group) => (group.id === id ? change(group) : group)));
   }
 
   function addGroup() {
     const id = `group-${Date.now().toString(36)}`;
-    const current = draft ?? groups.value;
+    const current = sent.value.value;
     save([...current, { id, name: `Group ${current.length + 1}`, icon: '', items: [] }]);
   }
 
   function remove(id: string) {
-    save((draft ?? groups.value).filter((group) => group.id !== id));
+    save(sent.value.value.filter((group) => group.id !== id));
   }
 
   // A group nothing was added to (New group, then left alone) isn't kept: it goes when the
   // page is left, or when Settings is closed or hidden.
   function dropEmpty() {
-    const current = draft ?? groups.value;
+    const current = sent.value.value;
     const kept = current.filter((group) => group.items.length > 0);
     if (kept.length !== current.length) save(kept);
   }

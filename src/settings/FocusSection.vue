@@ -1,16 +1,16 @@
 <script setup lang="ts">
-  import { computed, ref, shallowRef } from 'vue';
-  import { errorMessage, saveFocus } from '../api';
+  import { computed, ref } from 'vue';
+  import { saveFocus } from '../api';
   import RowIcon from '../bar/RowIcon.vue';
   import InfoTip from '../components/InfoTip.vue';
   import type { FocusApp, FocusSettings, Snapshot } from '../types';
   import AppPicker from './AppPicker.vue';
+  import { saves } from './saves';
 
   // Settings › Focus: how long "focus deep work" runs, the break that starts when a session
   // ends, apps whose windows are minimized or hidden, and sites the browser extension blocks.
   // A break of 0 starts none. Without the extension, a session still runs.
-  const props = defineProps<{ snapshot: Snapshot }>();
-  const emit = defineEmits<{ apply: [snapshot: Snapshot] }>();
+  defineProps<{ snapshot: Snapshot }>();
 
   const WEEK_MINUTES = 7 * 24 * 60;
   const FALLBACK: FocusSettings = {
@@ -20,39 +20,23 @@
     sites: [],
   };
 
-  const error = ref<string | null>(null);
-  const busy = ref(false);
+  const { busy, error, draft } = saves();
   const siteText = ref('');
-  const draft = shallowRef<FocusSettings | null>(null);
-  let saving: Promise<void> = Promise.resolve();
+  // The page shows the last edit sent while it saves, and the next edit builds on it, so an
+  // app picked while another is saving keeps both.
+  const focus = draft((saved) => saved?.focus ?? FALLBACK, saveFocus);
 
-  const settings = computed(() => props.snapshot.focus ?? FALLBACK);
-  const lengthMinutes = computed(() => Math.round((draft.value ?? settings.value).seconds / 60));
-  const breakMinutes = computed(() =>
-    Math.round((draft.value ?? settings.value).breakSeconds / 60)
-  );
-  const apps = computed(() => (draft.value ?? settings.value).apps);
-  const sites = computed(() => (draft.value ?? settings.value).sites);
+  const lengthMinutes = computed(() => Math.round(current().seconds / 60));
+  const breakMinutes = computed(() => Math.round(current().breakSeconds / 60));
+  const apps = computed(() => current().apps);
+  const sites = computed(() => current().sites);
 
   function current(): FocusSettings {
-    return draft.value ?? settings.value;
+    return focus.value.value;
   }
 
   function save(next: FocusSettings) {
-    draft.value = next;
-    busy.value = true;
-    error.value = null;
-    saving = saving
-      .then(async () => emit('apply', await saveFocus(next)))
-      .catch((err) => {
-        error.value = errorMessage(err);
-      })
-      .finally(() => {
-        if (draft.value === next) {
-          draft.value = null;
-          busy.value = false;
-        }
-      });
+    void focus.save(next);
   }
 
   function minutesOf(input: HTMLInputElement, allowZero: boolean): number | null {
