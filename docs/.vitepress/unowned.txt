@@ -20,6 +20,8 @@ src-tauri/src/commands/settings.rs
 src/main.ts
 src/App.vue
 src/api.ts
+src/events*.ts
+src/ipcNames.test.js
 src/types.ts
 src/log*.ts
 src/format*.ts

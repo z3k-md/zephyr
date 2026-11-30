@@ -1,6 +1,6 @@
-import { onMounted, onUnmounted, ref } from 'vue';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { ref } from 'vue';
 import { errorMessage, speedTest, speedTestCancel } from './api';
+import { useEvent } from './events';
 import type { SpeedProgress, SpeedResult } from './types';
 
 /**
@@ -12,18 +12,8 @@ export function useSpeedTest() {
   const testing = ref<SpeedProgress | null>(null);
   const result = ref<SpeedResult | null>(null);
 
-  let unlisten: UnlistenFn | null = null;
-  let unmounted = false;
-  onMounted(async () => {
-    const off = await listen<SpeedProgress>('speed-test', (event) => {
-      if (running.value) testing.value = event.payload;
-    });
-    if (unmounted) off();
-    else unlisten = off;
-  });
-  onUnmounted(() => {
-    unmounted = true;
-    unlisten?.();
+  void useEvent('speed-test', (progress) => {
+    if (running.value) testing.value = progress;
   });
 
   /** Runs a test. Resolves to its error, or '' when it finished or was cancelled. */
