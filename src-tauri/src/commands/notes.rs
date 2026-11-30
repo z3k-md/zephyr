@@ -2,10 +2,10 @@ use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 
 use super::{blocking, publish};
+use crate::bar;
 use crate::notes;
 use crate::shortcut;
 use crate::state::Persisted;
-use crate::window;
 
 #[tauri::command]
 pub async fn notes_list(query: String) -> Vec<notes::NoteSummary> {
@@ -57,7 +57,7 @@ pub async fn open_notes(
         (None, Some(body)) => Some(blocking(move || notes::create(&body)).await?),
         (None, None) => None,
     };
-    window::hide_bar(&app);
+    bar::hide(&app);
     crate::note_windows::show(&app, id.as_deref())
 }
 

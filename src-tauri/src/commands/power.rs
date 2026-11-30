@@ -1,7 +1,7 @@
 use tauri::AppHandle;
 
 use super::blocking;
-use crate::window;
+use crate::bar;
 
 /// What typed text like "shutdown in 30m" would do, for the bar's Power row.
 #[tauri::command]
@@ -18,7 +18,7 @@ pub async fn power_run(
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         if at.is_none() {
-            window::hide_bar(&app);
+            bar::hide(&app);
         }
         crate::power::run(&app, action, at)
     })

@@ -6,6 +6,7 @@ src-tauri/src/main.rs
 src-tauri/src/util.rs
 src-tauri/src/overlay/**
 src-tauri/src/app_window/**
+src-tauri/src/window.rs
 src-tauri/src/logger.rs
 src-tauri/src/state.rs
 src-tauri/src/saved.rs

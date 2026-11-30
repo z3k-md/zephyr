@@ -2,10 +2,10 @@ use tauri::AppHandle;
 
 use super::{blocking, publish};
 use crate::apps;
+use crate::bar;
 use crate::query::DispatchOutcome;
 use crate::shortcut;
 use crate::state::Persisted;
-use crate::window;
 
 #[tauri::command]
 pub async fn launch_app(
@@ -39,7 +39,7 @@ pub fn window_focus(app: AppHandle, handle: i64) -> Result<(), String> {
     if !crate::running::focus(handle) {
         return Err("That window is gone.".into());
     }
-    window::hide_bar(&app);
+    bar::hide(&app);
     Ok(())
 }
 

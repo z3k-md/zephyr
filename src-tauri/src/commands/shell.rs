@@ -2,9 +2,9 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 
 use super::{blocking, publish, save};
+use crate::bar;
 use crate::shell::{self, ShellEvent, ShellInfo};
 use crate::state::{AppState, Persisted};
-use crate::window;
 
 /// Runs a command typed in the bar after `>`; output streams through `on_event`.
 #[tauri::command]
@@ -51,7 +51,7 @@ pub async fn shell_open_terminal(
             })?;
             publish(&app)?;
         }
-        window::hide_bar(&app);
+        bar::hide(&app);
         Ok(())
     })
     .await

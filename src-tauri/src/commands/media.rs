@@ -43,7 +43,7 @@ pub async fn now_playing_focus(app: AppHandle) -> Result<bool, String> {
     .await
     .map_err(|err| err.to_string())?;
     if focused {
-        crate::window::hide_bar(&app);
+        crate::bar::hide(&app);
     }
     Ok(focused)
 }

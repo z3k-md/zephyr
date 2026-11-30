@@ -50,7 +50,7 @@ pub fn launch(app: &AppHandle, id: &str) -> Result<(), String> {
         .find(|group| group.id == id)
         .cloned()
         .ok_or("That group no longer exists")?;
-    crate::window::hide_bar(app);
+    crate::bar::hide(app);
     let app = app.clone();
     std::thread::spawn(move || {
         let total = group.items.len();

@@ -4,10 +4,10 @@
 use tauri::AppHandle;
 
 use super::{blocking, on_main, publish};
+use crate::bar;
 use crate::clipboard;
 use crate::shortcut;
 use crate::state::Persisted;
-use crate::window;
 
 #[tauri::command]
 pub async fn clip_list(query: String, filter: String) -> clipboard::ClipList {
@@ -30,7 +30,7 @@ pub async fn clip_paste(app: AppHandle, id: u64, plain: bool) -> Result<String, 
     blocking(move || {
         // The bar is hidden before the paste starts counting, so the app behind it gets the
         // whole wait to take focus back.
-        match clipboard::paste(id, plain, || on_main(&app, window::hide_bar))? {
+        match clipboard::paste(id, plain, || on_main(&app, bar::hide))? {
             clipboard::PasteOutcome::Pasted => Ok("pasted".into()),
             clipboard::PasteOutcome::NeedsPermission => Ok("needsPermission".into()),
         }
@@ -42,7 +42,7 @@ pub async fn clip_paste(app: AppHandle, id: u64, plain: bool) -> Result<String, 
 pub async fn clip_copy(app: AppHandle, id: u64) -> Result<(), String> {
     blocking(move || {
         clipboard::copy(id, false)?;
-        on_main(&app, window::dismiss_bar);
+        on_main(&app, bar::dismiss);
         Ok(())
     })
     .await

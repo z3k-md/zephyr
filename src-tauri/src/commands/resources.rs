@@ -2,8 +2,8 @@ use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 
 use super::{blocking, save, save_now};
+use crate::bar;
 use crate::state::Persisted;
-use crate::window;
 
 /// CPU, memory, disk and network for the bar's footer; the bar asks about once a second
 /// while it is showing.
@@ -56,7 +56,7 @@ pub async fn resources_relaunch(name: String, pids: Vec<u32>) -> Result<(), Stri
 pub fn resources_switch(app: AppHandle, pids: Vec<u32>) -> bool {
     let switched = crate::resources::switch_to(&pids);
     if switched {
-        window::hide_bar(&app);
+        bar::hide(&app);
     }
     switched
 }
@@ -70,7 +70,7 @@ pub async fn resources_reveal(app: AppHandle, path: String) -> Result<(), String
         app.opener()
             .reveal_item_in_dir(&path)
             .map_err(|err| format!("Couldn't show it: {err}"))?;
-        window::hide_bar(&app);
+        bar::hide(&app);
         Ok(())
     })
     .await

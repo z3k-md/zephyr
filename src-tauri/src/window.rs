@@ -4,11 +4,6 @@ use crate::app_window::{AppWindow, Build};
 
 use tauri::{AppHandle, Emitter, Manager};
 
-/// The bar's own, for the callers that reach it as one of the app's windows.
-pub use crate::bar::{
-    begin_drag_out, dismiss as dismiss_bar, end_drag_out, hide as hide_bar, summon as show_bar,
-};
-
 /// Settings and notes are see-through over a blurred, darkened copy of what is behind them;
 /// the page adds the purple tint. Until the page paints the window stays hidden.
 pub(crate) const WINDOW_BACKGROUND: tauri::window::Color = tauri::window::Color(0, 0, 0, 0);

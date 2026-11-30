@@ -3,6 +3,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use super::blocking;
 use crate::apps::{self, Catalog};
+use crate::bar;
 use crate::bookmarks::{self, Bookmark};
 use crate::files;
 use crate::query::{self, Decision, DispatchOutcome};
@@ -99,7 +100,7 @@ pub(super) fn open_setting_page(
         })
         .map_err(|err| format!("Couldn't open {}: {err}", setting.title))?,
     }
-    window::hide_bar(app);
+    bar::hide(app);
     record(app, "the setting", |persisted| {
         persisted.record_setting_open(setting.id, now_secs())
     });
@@ -166,7 +167,7 @@ pub async fn dispatch(
         }
         Decision::Copy { text } => {
             crate::clipboard::copy_text(&text)?;
-            window::dismiss_bar(&app);
+            bar::dismiss(&app);
             return Ok(DispatchOutcome::Opened);
         }
         Decision::Empty => return Ok(DispatchOutcome::Empty),
@@ -175,7 +176,7 @@ pub async fn dispatch(
     app.opener()
         .open_url(&url, None::<&str>)
         .map_err(|err| format!("Couldn't open it: {err}"))?;
-    window::hide_bar(&app);
+    bar::hide(&app);
     record(&app, "history", |persisted| {
         persisted.record(&text, link, now_secs());
         if meant_for_web {
@@ -203,7 +204,7 @@ pub(super) fn open_url_now(app: &AppHandle, url: String) -> Result<(), String> {
     // extension can still catch (or which simply redirects without it).
     let found = crate::browser::focus(&url);
     if found == Some(true) {
-        window::hide_bar(app);
+        bar::hide(app);
         return Ok(());
     }
     let port = crate::handoff::port();
@@ -218,7 +219,7 @@ pub(super) fn open_url_now(app: &AppHandle, url: String) -> Result<(), String> {
     app.opener()
         .open_url(&target, None::<&str>)
         .map_err(|err| err.to_string())?;
-    window::hide_bar(app);
+    bar::hide(app);
     Ok(())
 }
 

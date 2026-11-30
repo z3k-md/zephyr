@@ -4,13 +4,13 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 use super::{blocking, save};
+use crate::bar;
 use crate::clipboard;
 use crate::files;
 use crate::query::DispatchOutcome;
 use crate::saved::record;
 use crate::state::{AppState, Persisted};
 use crate::util::now_secs;
-use crate::window;
 
 #[tauri::command]
 pub async fn open_file(app: AppHandle, path: String) -> Result<DispatchOutcome, String> {
@@ -47,7 +47,7 @@ pub(super) fn open_file_path(
     app.opener()
         .open_path(path, None::<&str>)
         .map_err(|err| format!("Couldn't open it: {err}"))?;
-    window::hide_bar(app);
+    bar::hide(app);
     record(app, "the open", |persisted| {
         persisted.record_file_open(path, now_secs())
     });
@@ -63,7 +63,7 @@ pub async fn reveal_file(app: AppHandle, path: String) -> Result<(), String> {
         app.opener()
             .reveal_item_in_dir(&path)
             .map_err(|err| format!("Couldn't show it: {err}"))?;
-        window::hide_bar(&app);
+        bar::hide(&app);
         Ok(())
     })
     .await
@@ -163,7 +163,7 @@ pub async fn drag_prepare(
         std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
         let icon = dir.join("pointer.png");
         std::fs::write(&icon, png).map_err(|err| err.to_string())?;
-        window::begin_drag_out();
+        bar::begin_drag_out();
         Ok(DragOut {
             files,
             icon: icon.to_string_lossy().into_owned(),
@@ -175,7 +175,7 @@ pub async fn drag_prepare(
 /// The drag ended: dropped somewhere hides the bar, cancelled keeps it.
 #[tauri::command]
 pub fn drag_finished(app: AppHandle, dropped: bool) {
-    window::end_drag_out(&app, dropped);
+    bar::end_drag_out(&app, dropped);
 }
 
 /// What the bar's preview pane shows for a file result.

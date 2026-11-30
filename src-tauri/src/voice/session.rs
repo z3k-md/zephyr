@@ -31,7 +31,7 @@ use super::model_installed;
 use super::ports::Reply;
 use super::target::Target;
 use crate::state::AppState;
-use crate::{shortcut, window};
+use crate::{bar, shortcut};
 
 static SESSION: OnceLock<Session> = OnceLock::new();
 
@@ -236,7 +236,7 @@ impl Voice {
         match effect {
             Effect::Begin(policy) => return Some(Event::Began(self.scene(policy))),
             // The bar's own show event goes first, then whatever the hold tells its page.
-            Effect::ShowBar => window::show_bar(&self.app),
+            Effect::ShowBar => bar::summon(&self.app),
             Effect::ShowPill(target) => crate::dictate_window::show(&self.app, target),
             Effect::HidePill(Hide::Now) => crate::dictate_window::hide_now(&self.app),
             Effect::HidePill(Hide::Later) => crate::dictate_window::hide_later(&self.app),
