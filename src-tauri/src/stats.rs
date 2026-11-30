@@ -185,7 +185,6 @@ const GPU_HIDDEN_EVERY: Duration = Duration::from_secs(5);
 /// The shortest gap between reads: CPU use over less means little.
 const AT_LEAST: Duration = Duration::from_millis(250);
 
-static BAR_VISIBLE: AtomicBool = AtomicBool::new(false);
 /// Whether System Resources is open, which reads the full set even with the bar hidden.
 static RESOURCES_OPEN: AtomicBool = AtomicBool::new(false);
 
@@ -195,20 +194,9 @@ pub fn set_resources_open(open: bool) {
 
 static THREAD: OnceLock<std::thread::Thread> = OnceLock::new();
 
-/// Whether the bar is showing, for work that only matters while it does (macOS now playing).
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn bar_visible() -> bool {
-    BAR_VISIBLE.load(Ordering::SeqCst)
-}
-
-/// Called as the bar shows and hides. Showing wakes the thread, so the footer gets a fresh
-/// reading right away.
-pub fn set_bar_visible(visible: bool) {
-    let was = BAR_VISIBLE.swap(visible, Ordering::SeqCst);
-    if visible
-        && !was
-        && let Some(thread) = THREAD.get()
-    {
+/// Called as the bar shows: wakes the thread, so the footer gets a fresh reading right away.
+pub fn wake() {
+    if let Some(thread) = THREAD.get() {
         thread.unpark();
     }
 }
@@ -223,12 +211,12 @@ pub fn start(app: AppHandle) {
                 std::thread::sleep(wait);
             }
             last = Instant::now();
-            let visible = BAR_VISIBLE.load(Ordering::SeqCst);
+            let visible = crate::bar::is_open();
             let reading = tick(visible || RESOURCES_OPEN.load(Ordering::SeqCst));
             if visible && let Some(stats) = reading {
                 let _ = app.emit_to("main", "stats", stats);
             }
-            std::thread::park_timeout(if BAR_VISIBLE.load(Ordering::SeqCst) {
+            std::thread::park_timeout(if crate::bar::is_open() {
                 EVERY_SHOWN
             } else {
                 EVERY

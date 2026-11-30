@@ -573,7 +573,7 @@ mod win {
         {
             send(Command::Cancel);
         }
-        let active = !crate::stats::bar_visible();
+        let active = !crate::bar::is_open();
         let (swallow, command) = machine.handle(
             gesture::Event {
                 vk,
@@ -603,7 +603,7 @@ mod win {
         for command in commands {
             log::debug!(
                 "clipboard cycle {command:?}, bar open: {}",
-                crate::stats::bar_visible()
+                crate::bar::is_open()
             );
             match command {
                 Command::Step(direction) => {

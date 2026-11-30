@@ -43,7 +43,7 @@ impl Mac {
                 loop {
                     std::thread::sleep(Duration::from_secs(3));
                     // Each read runs AppleScript per player, so only while the bar shows.
-                    if !crate::stats::bar_visible() {
+                    if !crate::bar::is_open() {
                         continue;
                     }
                     if wake.send(Wake::Changed).is_err() {
@@ -279,7 +279,7 @@ fn listen(app: &tauri::AppHandle, wake: Sender<Wake>) {
         use objc2_foundation::{NSDistributedNotificationCenter, NSNotification, NSString};
         let quit = wake.clone();
         let block = RcBlock::new(move |_: std::ptr::NonNull<NSNotification>| {
-            if crate::stats::bar_visible() {
+            if crate::bar::is_open() {
                 let _ = quit.send(Wake::Changed);
             }
         });
@@ -299,7 +299,7 @@ fn listen(app: &tauri::AppHandle, wake: Sender<Wake>) {
         for (_, name) in PLAYERS {
             let wake = wake.clone();
             let block = RcBlock::new(move |_: std::ptr::NonNull<NSNotification>| {
-                if crate::stats::bar_visible() {
+                if crate::bar::is_open() {
                     let _ = wake.send(Wake::Changed);
                 }
             });

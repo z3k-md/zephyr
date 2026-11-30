@@ -22,6 +22,7 @@ code:
   - src/bar/footerFit.test.ts
   - src/grid/**
   - src-tauri/src/window.rs
+  - src-tauri/src/bar/**
   - src-tauri/src/suggest.rs
   - src-tauri/src/history.rs
   - src-tauri/src/commands/bar.rs

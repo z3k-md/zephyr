@@ -2,6 +2,7 @@ mod answer;
 mod app_window;
 mod apps;
 mod audio;
+mod bar;
 mod bindings;
 mod bookmarks;
 mod browser;
@@ -467,7 +468,7 @@ fn set_up_bar(app: &tauri::AppHandle) {
         WindowEvent::Focused(false) if !window::suppressing_blur() => {
             log::debug!("the bar lost focus, hiding it");
             let _ = watched.hide();
-            stats::set_bar_visible(false);
+            bar::set_open(false);
             let _ = watched.emit("bar-hidden", ());
         }
         WindowEvent::Moved(position) => {

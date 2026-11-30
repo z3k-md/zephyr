@@ -334,10 +334,7 @@ mod win {
     fn work(app: AppHandle, presses: mpsc::Receiver<Press>) {
         let mut picked: Option<Picked> = None;
         for press in presses {
-            log::debug!(
-                "volume key {press:?}, bar open: {}",
-                crate::stats::bar_visible()
-            );
+            log::debug!("volume key {press:?}, bar open: {}", crate::bar::is_open());
             if let Press::Reset = press {
                 picked = None;
                 continue;
@@ -409,7 +406,7 @@ mod win {
     /// The bar's drawer when the bar is open, the overlay otherwise: on the screen the
     /// pointer is on, without taking focus from the app in front.
     fn show(app: &AppHandle, shown: &Shown) {
-        if crate::stats::bar_visible() {
+        if crate::bar::is_open() {
             let _ = app.emit_to("main", "sound-key", shown);
             return;
         }

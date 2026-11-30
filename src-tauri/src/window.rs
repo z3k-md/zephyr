@@ -485,7 +485,9 @@ pub fn show_bar(app: &AppHandle) {
     } else {
         "bar-shown"
     };
-    crate::stats::set_bar_visible(true);
+    if !crate::bar::set_open(true) {
+        crate::stats::wake();
+    }
     // What's playing may have changed while the bar was hidden (macOS doesn't poll then).
     crate::nowplaying::refresh();
     // A calendar older than five minutes is fetched again. A fresh one is left alone.
@@ -529,7 +531,7 @@ pub fn show_clipboard(app: &AppHandle) {
 pub fn hide_bar(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
-        crate::stats::set_bar_visible(false);
+        crate::bar::set_open(false);
         // The bar remembers when it closed so reopening soon can return to the same view.
         let _ = window.emit("bar-hidden", ());
     }
