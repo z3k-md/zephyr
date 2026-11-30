@@ -8,6 +8,7 @@ src-tauri/src/overlay/**
 src-tauri/src/app_window/**
 src-tauri/src/logger.rs
 src-tauri/src/state.rs
+src-tauri/src/saved.rs
 src-tauri/src/startup.rs
 src-tauri/src/login_task.rs
 src/settings/BootChoice.vue

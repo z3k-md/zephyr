@@ -1,7 +1,7 @@
 //! Everything the pages can invoke, grouped by what it's for. Command names are the API
 //! `src/api.ts` calls, so they stay put when code moves between these files.
 
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::state::{AppState, Persisted};
 
@@ -42,9 +42,11 @@ async fn blocking<T: Send + 'static>(
         .map_err(|err| err.to_string())?
 }
 
-fn publish(app: &AppHandle, snapshot: Persisted) -> Result<Persisted, String> {
-    let _ = app.emit("state-changed", &snapshot);
-    Ok(snapshot)
+/// Sends every window the saved settings, after a write, and answers with them for the
+/// command to answer its page with. Windows hear of writes in the order they were made
+/// (see `crate::saved`).
+fn publish(app: &AppHandle) -> Result<Persisted, String> {
+    crate::saved::announce(app)
 }
 
 /// Saves a note of something that already happened (a launch, an open, a search). A failed
@@ -54,8 +56,8 @@ fn record(app: &AppHandle, state: &AppState, what: &str, change: impl FnOnce(&mu
         change(persisted);
         Ok(())
     }) {
-        Ok(recorded) => {
-            let _ = publish(app, recorded);
+        Ok(_) => {
+            let _ = publish(app);
         }
         Err(err) => log::error!("couldn't record {what}: {err}"),
     }
@@ -80,6 +82,6 @@ fn save_now(
     app: &AppHandle,
     change: impl FnOnce(&mut Persisted) -> Result<(), String>,
 ) -> Result<Persisted, String> {
-    let snapshot = app.state::<AppState>().update(change)?;
-    publish(app, snapshot)
+    app.state::<AppState>().update(change)?;
+    publish(app)
 }

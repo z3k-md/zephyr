@@ -56,12 +56,12 @@ pub async fn save_typing_result(
 ) -> Result<bool, String> {
     blocking(move || {
         let mut best = false;
-        let snapshot = app.state::<AppState>().update(|persisted| {
+        app.state::<AppState>().update(|persisted| {
             best = persisted.record_typing(result.clone())?;
             Ok(())
         })?;
         if best {
-            let _ = publish(&app, snapshot);
+            let _ = publish(&app);
         }
         Ok(best)
     })

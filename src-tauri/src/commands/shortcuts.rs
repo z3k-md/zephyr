@@ -24,13 +24,13 @@ pub async fn save_binding(
 }
 
 fn save_binding_now(app: &AppHandle, binding: crate::state::Binding) -> Result<Persisted, String> {
-    let snapshot = shortcut::apply(app, |persisted| {
+    shortcut::apply(app, |persisted| {
         let taken = shortcut::taken(persisted);
         let updated = crate::bindings::upsert(&persisted.bindings, binding.clone(), &taken)?;
         persisted.bindings = updated;
         Ok(())
     })?;
-    publish(app, snapshot)
+    publish(app)
 }
 
 /// The targets whose hotkey couldn't be registered because another app holds it.

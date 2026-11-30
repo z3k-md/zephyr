@@ -38,6 +38,7 @@ mod power;
 mod query;
 mod resources;
 mod running;
+mod saved;
 mod secrets;
 mod settings;
 mod shell;

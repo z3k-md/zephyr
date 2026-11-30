@@ -119,7 +119,7 @@ pub async fn save_settings(
 ) -> Result<Persisted, String> {
     blocking(move || {
         let previous = app.state::<AppState>().snapshot()?;
-        let snapshot = shortcut::apply(&app, |persisted| {
+        shortcut::apply(&app, |persisted| {
             persisted.set_general(summon_shortcut.clone(), launch_at_startup)
         })?;
         if let Err(err) = apply_autostart(&app, launch_at_startup, previous.instant_startup) {
@@ -130,7 +130,7 @@ pub async fn save_settings(
             .log_err("couldn't put the general settings back");
             return Err(err);
         }
-        publish(&app, snapshot)
+        publish(&app)
     })
     .await
 }

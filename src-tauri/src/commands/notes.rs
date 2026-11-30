@@ -93,10 +93,10 @@ pub async fn close_note_window(app: AppHandle, window: tauri::WebviewWindow) {
 #[tauri::command]
 pub async fn save_notes_shortcut(app: AppHandle, shortcut: String) -> Result<Persisted, String> {
     blocking(move || {
-        let snapshot = shortcut::apply(&app, |persisted| {
+        shortcut::apply(&app, |persisted| {
             persisted.set_notes_shortcut(shortcut.clone())
         })?;
-        publish(&app, snapshot)
+        publish(&app)
     })
     .await
 }

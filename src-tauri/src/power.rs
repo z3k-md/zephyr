@@ -532,9 +532,8 @@ fn save(app: &AppHandle, schedule: Option<Schedule>) {
         Ok(())
     });
     match saved {
-        Ok(snapshot) => {
-            use tauri::Emitter;
-            let _ = app.emit("state-changed", &snapshot);
+        Ok(_) => {
+            let _ = crate::saved::announce(app);
         }
         Err(err) => log::error!("couldn't save the power schedule: {err}"),
     }

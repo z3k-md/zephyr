@@ -134,7 +134,7 @@ pub async fn save_launch_groups(
 ) -> Result<Persisted, String> {
     crate::launch_groups::validate(&groups)?;
     blocking(move || {
-        let snapshot = shortcut::apply(&app, |persisted| {
+        shortcut::apply(&app, |persisted| {
             // A deleted group's hotkey and alias go with it.
             persisted
                 .bindings
@@ -145,7 +145,7 @@ pub async fn save_launch_groups(
             persisted.launch_groups = groups.clone();
             Ok(())
         })?;
-        publish(&app, snapshot)
+        publish(&app)
     })
     .await
 }

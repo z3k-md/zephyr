@@ -108,7 +108,7 @@ pub async fn save_clipboard_settings(
             &app,
             snapshot.clipboard.enabled && snapshot.clipboard.cycle_keys,
         );
-        publish(&app, snapshot)
+        publish(&app)
     })
     .await
 }

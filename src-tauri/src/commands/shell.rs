@@ -20,11 +20,11 @@ pub async fn shell_run(
         shell::run(&settings, &command, dir.as_deref(), move |event| {
             let _ = on_event.send(event);
         })?;
-        let snapshot = state.update(|persisted| {
+        state.update(|persisted| {
             persisted.shell.record(&command);
             Ok(())
         })?;
-        publish(&app, snapshot).map(|_| ())
+        publish(&app).map(|_| ())
     })
     .await
 }
@@ -45,11 +45,11 @@ pub async fn shell_open_terminal(
         let settings = state.snapshot()?.shell.clone();
         shell::open_in_terminal(&settings, &command, dir.as_deref())?;
         if !command.trim().is_empty() {
-            let snapshot = state.update(|persisted| {
+            state.update(|persisted| {
                 persisted.shell.record(&command);
                 Ok(())
             })?;
-            publish(&app, snapshot)?;
+            publish(&app)?;
         }
         window::hide_bar(&app);
         Ok(())

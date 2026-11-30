@@ -51,11 +51,11 @@ pub async fn save_voice_settings(
     dictate_shortcut: String,
 ) -> Result<Persisted, String> {
     blocking(move || {
-        let snapshot = crate::shortcut::apply(&app, |persisted| {
+        crate::shortcut::apply(&app, |persisted| {
             persisted.set_voice(enabled, shortcut.clone(), dictate_shortcut.clone())
         })?;
         download::emit(&app);
-        publish(&app, snapshot)
+        publish(&app)
     })
     .await
 }

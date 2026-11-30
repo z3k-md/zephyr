@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use chrono::Local;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 /// The longest timer: a week, in seconds.
 pub const MAX_SECONDS: i64 = 7 * 24 * 3600;
@@ -86,8 +86,8 @@ fn save(app: &AppHandle, change: impl FnOnce(&mut Vec<Countdown>)) -> bool {
         Ok(())
     });
     match saved {
-        Ok(snapshot) => {
-            let _ = app.emit("state-changed", &snapshot);
+        Ok(_) => {
+            let _ = crate::saved::announce(app);
             true
         }
         Err(err) => {
