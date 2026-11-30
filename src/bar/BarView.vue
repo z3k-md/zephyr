@@ -79,6 +79,7 @@
   import { useFooterStats } from './footerStats';
   import { bindingForAlias, groups } from './rows';
   import { createLineup, scopedText, type Clears, type RowAction } from './lineup';
+  import { WORKSPACES, whereToOpen } from './summon';
   import { footerFit } from './footerFit';
   import { colonEmojiQuery, isEmojiColon, takeEmojiScope } from './emoji/query';
   import { useDevices } from './useDevices';
@@ -190,7 +191,6 @@
   // in them until Esc leaves. Esc to the main bar only parks a workspace; a second Esc there
   // clears it. Clipboard is a picker: it sticks until something is picked.
   type View = 'root' | 'clip' | 'typing' | 'shell' | 'resources' | 'network' | 'sound';
-  const WORKSPACES = ['typing', 'shell'];
   const MODE_NAMES: Record<string, string> = {
     typing: 'typing test',
     shell: 'Shell',
@@ -269,8 +269,6 @@
     if (!hiddenAt) return 0;
     return Math.max(performance.now() - hiddenAt, Date.now() - hiddenAtWall);
   }
-  // After this long hidden, the bar opens fresh on the main bar instead of where it was.
-  const FRESH_AFTER_MS = 5 * 60 * 1000;
 
   // Ctrl+K's menu, over the results.
   const menu = useActionMenu(() => actions.value);
@@ -556,11 +554,17 @@
     // Opens the connection to the suggestion service before the first keystroke.
     void warmSuggestions().catch(() => undefined);
     void devices.loadDevices();
-    // Hidden over five minutes: start over on the main bar, as with returning to modes
-    // turned off.
-    const stale = hiddenFor() > FRESH_AFTER_MS;
-    if (stale && parked.value) void setActiveMode('').catch(() => undefined);
-    if (stale || (snapshot.value && !snapshot.value.returnToMode)) {
+    // Back where it was, into the parked workspace, or fresh on the main bar.
+    const place = whereToOpen({
+      hiddenMs: hiddenAt ? hiddenFor() : null,
+      settings: snapshot.value,
+      view: view.value,
+      parked: parked.value,
+      scoped: scope.value !== null,
+      query: query.value,
+    });
+    if (place.open === 'fresh') {
+      if (place.forget) void setActiveMode('').catch(() => undefined);
       parked.value = '';
       view.value = 'root';
       resetForSummon();
@@ -568,26 +572,21 @@
       void focusInput();
       return;
     }
-    // Still inside a view (a workspace, or a picker mid-search): reopen right there.
-    if (view.value === 'resources') resourcesView.value?.start();
-    if (view.value === 'network') networkView.value?.start();
-    if (view.value === 'sound') soundView.value?.start();
-    // Copies made while the bar was hidden.
-    if (view.value === 'clip') void clipView.value?.refresh();
-    if (view.value !== 'root') return;
-    if (WORKSPACES.includes(parked.value)) {
-      enter(parked.value as View);
+    if (place.open === 'view') {
+      // Readings and lists that stopped while the bar was hidden.
+      if (view.value === 'resources') resourcesView.value?.start();
+      if (view.value === 'network') networkView.value?.start();
+      if (view.value === 'sound') soundView.value?.start();
+      // Copies made while the bar was hidden.
+      if (view.value === 'clip') void clipView.value?.refresh();
       return;
     }
-    // The main bar keeps its text only briefly.
-    const limit = (snapshot.value?.resumeSeconds ?? 120) * 1000;
-    const recent = hiddenAt > 0 && limit > 0 && hiddenFor() < limit;
-    // A scoped search (files, apps, settings, notes) sticks until something is picked.
-    const picker = scope.value !== null || /^!(note|notes)\b/i.test(query.value);
-    if (!recent && !picker) resetForSummon();
-    // The empty bar's list changes while hidden (apps found after startup, a launch, a
-    // search), and the text is unchanged, so nothing else would refresh it.
-    if (!query.value) scheduleSuggest();
+    if (place.open === 'workspace') {
+      enter(place.id as View);
+      return;
+    }
+    if (!place.keep) resetForSummon();
+    if (place.refresh) scheduleSuggest();
     void focusInput();
   }
 

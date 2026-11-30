@@ -9,6 +9,8 @@ code:
   - src/bar/rows.test.ts
   - src/bar/lineup.ts
   - src/bar/lineup.test.ts
+  - src/bar/summon.ts
+  - src/bar/summon.test.ts
   - src/bar/useRunKey.ts
   - src/bar/useTypeAhead.ts
   - src/bar/queryField.ts
