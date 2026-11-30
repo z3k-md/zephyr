@@ -162,6 +162,11 @@ pub async fn dispatch(
             open_url(app, url).await?;
             return Ok(DispatchOutcome::Opened);
         }
+        Decision::Copy { text } => {
+            crate::clipboard::copy_text(&text)?;
+            window::dismiss_bar(&app);
+            return Ok(DispatchOutcome::Opened);
+        }
         Decision::Empty => return Ok(DispatchOutcome::Empty),
         Decision::Rejected { message } => return Err(message),
     };

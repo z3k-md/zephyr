@@ -37,6 +37,10 @@ pub enum Decision {
     OpenBookmark {
         url: String,
     },
+    /// An answer, copied the way its row copies it.
+    Copy {
+        text: String,
+    },
     Empty,
     Rejected {
         message: String,
@@ -315,9 +319,10 @@ impl Reading<'_> {
                 Lead::Bookmark(bookmark) => Decision::OpenBookmark {
                     url: bookmark.url.clone(),
                 },
-                // An answer's row takes Enter in the bar; plain Enter still searches the
-                // text.
-                Lead::Answer(_) | Lead::Search => web(&self.text),
+                Lead::Answer(answer) => Decision::Copy {
+                    text: answer.value.clone(),
+                },
+                Lead::Search => web(&self.text),
             },
         }
     }
@@ -556,6 +561,7 @@ mod tests {
             Decision::OpenSetting { setting_id } => Enter::Setting(setting_id),
             Decision::OpenFile { path } => Enter::File(path),
             Decision::OpenBookmark { url } => Enter::Bookmark(url),
+            Decision::Copy { text } => Enter::Copy(text),
             Decision::Empty | Decision::Rejected { .. } => Enter::Nothing,
         }
     }
@@ -625,6 +631,10 @@ mod tests {
                     ("C++ templates", search("C++ templates")),
                     ("hello!world", search("hello!world")),
                     ("budget", search("budget")),
+                    // An answer is copied, not searched.
+                    ("12 * 7", Enter::Copy("84".into())),
+                    ("5 km to miles", Enter::Copy("3.1069 miles".into())),
+                    ("unix", Enter::Copy("0".into())),
                     // Only scope words are bangs; the rest stay in the text.
                     ("crispr !pm", search("crispr !pm")),
                     ("cats !w", search("cats !w")),
@@ -770,13 +780,6 @@ mod tests {
     fn plain_enter_leaves_these_rows_to_the_bar() {
         let saved = bookmarked(World::default(), &["Music", "Mail"]);
         let apart = [
-            // An answer's row takes Enter; plain Enter searches the text.
-            (
-                &World::default(),
-                "12 * 7",
-                Enter::Copy("84".into()),
-                search("12 * 7"),
-            ),
             // The bookmark and note scopes open from their rows only.
             (
                 &saved,
