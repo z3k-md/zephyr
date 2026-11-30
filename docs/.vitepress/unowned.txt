@@ -4,7 +4,7 @@
 src-tauri/src/lib.rs
 src-tauri/src/main.rs
 src-tauri/src/util.rs
-src-tauri/src/overlay.rs
+src-tauri/src/overlay/**
 src-tauri/src/logger.rs
 src-tauri/src/state.rs
 src-tauri/src/startup.rs

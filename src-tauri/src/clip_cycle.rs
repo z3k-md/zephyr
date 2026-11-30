@@ -464,26 +464,18 @@ mod win {
     use std::sync::{Mutex, OnceLock};
     use std::time::Duration;
 
-    use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
-    use windows::Win32::Foundation::{HWND, POINT};
-    use windows::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
-        MonitorFromWindow,
-    };
+    use tauri::{AppHandle, Emitter};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
         VK_CONTROL, VK_V,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GWL_STYLE, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, HWND_TOPMOST,
-        KBDLLHOOKSTRUCT, LLKHF_INJECTED, SW_HIDE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-        SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-        WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WS_CAPTION, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+        KBDLLHOOKSTRUCT, LLKHF_INJECTED, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
     };
 
     use super::gesture::{self, Command, Machine};
     use crate::clipboard::{self, ClipSummary, Kind};
+    use crate::overlay::{Overlay, Screen, Spot};
 
     /// How long the confirmation pill stays after a copy or paste.
     const PILL_FOR: Duration = Duration::from_millis(1200);
@@ -497,7 +489,9 @@ mod win {
     static ENABLED: AtomicBool = AtomicBool::new(false);
     static COMMANDS: OnceLock<Sender<Command>> = OnceLock::new();
     static MACHINE: Mutex<Machine> = Mutex::new(Machine::new());
-    static HIDE: crate::timer::Debounce = crate::timer::Debounce::new();
+    /// Nothing clicks the cycler, so it goes without the hook that turns a click away.
+    static CYCLER: Overlay =
+        Overlay::new("clipcycle", "Zephyr clipboard", WIDTH, HEIGHT).without_click_hook();
 
     struct Cycle {
         items: Vec<ClipSummary>,
@@ -540,12 +534,7 @@ mod win {
             return;
         }
         crate::keyhook::install();
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            if let Err(err) = prepare_overlay(&app) {
-                log::error!("couldn't make the clipboard cycler: {err}");
-            }
-        });
+        CYCLER.prepare(app);
     }
 
     fn ensure_worker(app: &AppHandle) {
@@ -661,13 +650,13 @@ mod win {
         }
     }
 
+    /// At the bottom center of the work area of the monitor the foreground window
+    /// is on, above the taskbar. The cursor's monitor stands in when that window
+    /// can't be placed, then the primary. Shown without activating, so the app
+    /// in front keeps the keys.
     fn show(app: &AppHandle, items: &[ClipSummary], at: usize) {
-        HIDE.cancel();
         let _ = app.emit_to("clipcycle", "clipcycle-show", Shown { items, at });
-        let Some(overlay) = app.get_webview_window("clipcycle") else {
-            return;
-        };
-        place(app, &overlay);
+        CYCLER.show(app, Screen::Foreground, Spot::Bottom(BOTTOM_MARGIN));
     }
 
     fn finish(app: &AppHandle, cycle: &Cycle, pasted: bool) {
@@ -692,18 +681,11 @@ mod win {
                 pasted,
             },
         );
-        let Some(overlay) = app.get_webview_window("clipcycle") else {
-            return;
-        };
-        let hidden = overlay.clone();
-        HIDE.schedule(PILL_FOR, move || hide(&hidden));
+        CYCLER.hide_after(app, PILL_FOR);
     }
 
     fn dismiss(app: &AppHandle) {
-        HIDE.cancel();
-        if let Some(overlay) = app.get_webview_window("clipcycle") {
-            hide(&overlay);
-        }
+        CYCLER.hide(app);
         let _ = app.emit_to("clipcycle", "clipcycle-cancel", ());
     }
 
@@ -724,177 +706,6 @@ mod win {
         // SAFETY: two keyboard inputs, sized as SendInput expects.
         unsafe {
             SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
-        }
-    }
-
-    /// At the bottom center of the work area of the monitor the foreground window
-    /// is on, above the taskbar. The cursor's monitor stands in when that window
-    /// can't be placed, then the primary. Shown without activating, so the app
-    /// in front keeps the keys.
-    fn place(app: &AppHandle, overlay: &tauri::WebviewWindow) {
-        let Some((left, top, across, down)) = foreground_work_area()
-            .or_else(cursor_work_area)
-            .or_else(|| {
-                let monitor = app.primary_monitor().ok().flatten()?;
-                let area = monitor.work_area();
-                Some((
-                    area.position.x,
-                    area.position.y,
-                    area.size.width as i32,
-                    area.size.height as i32,
-                ))
-            })
-        else {
-            return;
-        };
-        let scale = app
-            .monitor_from_point(
-                f64::from(left) + f64::from(across) / 2.0,
-                f64::from(top) + f64::from(down) / 2.0,
-            )
-            .ok()
-            .flatten()
-            .or_else(|| app.primary_monitor().ok().flatten())
-            .map(|monitor| monitor.scale_factor())
-            .unwrap_or(1.0);
-        let (width, height) = ((WIDTH * scale) as i32, (HEIGHT * scale) as i32);
-        let x = left + (across - width) / 2;
-        let y = top + down - height - (BOTTOM_MARGIN * scale) as i32;
-        let Ok(hwnd) = overlay.hwnd() else {
-            return;
-        };
-        // SAFETY: the overlay's own window handle; a stale one only makes the calls fail.
-        // Moved and sized first, then shown, so a resize never shows half drawn.
-        unsafe {
-            let _ = SetWindowPos(
-                HWND(hwnd.0),
-                Some(HWND_TOPMOST),
-                x,
-                y,
-                width,
-                height,
-                SWP_NOACTIVATE,
-            );
-            let _ = SetWindowPos(
-                HWND(hwnd.0),
-                Some(HWND_TOPMOST),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
-        }
-    }
-
-    fn foreground_work_area() -> Option<(i32, i32, i32, i32)> {
-        // SAFETY: a snapshot of the foreground window. An empty handle fails the next call.
-        let hwnd = unsafe { GetForegroundWindow() };
-        if hwnd.is_invalid() {
-            return None;
-        }
-        // SAFETY: `hwnd` was just returned; a stale one makes MonitorFromWindow fail.
-        let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
-        work_area(monitor)
-    }
-
-    fn cursor_work_area() -> Option<(i32, i32, i32, i32)> {
-        let mut point = POINT::default();
-        // SAFETY: `point` is a POINT to fill.
-        unsafe { GetCursorPos(&mut point) }.ok()?;
-        // SAFETY: `point` was just filled in.
-        let monitor = unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST) };
-        work_area(monitor)
-    }
-
-    fn work_area(monitor: HMONITOR) -> Option<(i32, i32, i32, i32)> {
-        if monitor.is_invalid() {
-            return None;
-        }
-        let mut info = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: `info` is a MONITORINFO with cbSize set, as the call requires.
-        unsafe { GetMonitorInfoW(monitor, &mut info) }
-            .as_bool()
-            .then(|| {
-                let work = info.rcWork;
-                (
-                    work.left,
-                    work.top,
-                    work.right - work.left,
-                    work.bottom - work.top,
-                )
-            })
-    }
-
-    /// Makes the overlay ahead of the first press: hidden, transparent, on top,
-    /// and never taking focus.
-    fn prepare_overlay(app: &AppHandle) -> Result<(), String> {
-        if app.get_webview_window("clipcycle").is_some() {
-            return Ok(());
-        }
-        let overlay = WebviewWindowBuilder::new(
-            app,
-            "clipcycle",
-            WebviewUrl::App("index.html?view=clipcycle".into()),
-        )
-        .title("Zephyr clipboard")
-        .background_color(crate::window::WINDOW_BACKGROUND)
-        .transparent(true)
-        .decorations(false)
-        .shadow(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .resizable(false)
-        .focusable(false)
-        .focused(false)
-        .visible(false)
-        .inner_size(WIDTH, HEIGHT)
-        .build()
-        .map_err(|err| err.to_string())?;
-        if let Ok(hwnd) = overlay.hwnd() {
-            popup(HWND(hwnd.0));
-            // Dropping the frame grows the client area, but the page keeps the old size (a
-            // title bar short) until Tauri sees a resize; so resize through Tauri, there and back.
-            let _ = overlay.set_size(tauri::LogicalSize::new(WIDTH, HEIGHT + 1.0));
-            let _ = overlay.set_size(tauri::LogicalSize::new(WIDTH, HEIGHT));
-        }
-        Ok(())
-    }
-
-    /// A bare popup: no title bar or frame (which showed despite `decorations(false)`), out
-    /// of the taskbar and Alt+Tab, and never activated by a click.
-    fn popup(hwnd: HWND) {
-        let frame = (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX).0;
-        // SAFETY: the overlay's own window handle, its styles read and written back.
-        unsafe {
-            let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
-            SetWindowLongPtrW(hwnd, GWL_STYLE, ((style & !frame) | WS_POPUP.0) as isize);
-            let extended = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-            let extended = extended | WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0;
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, extended as isize);
-            let _ = SetWindowPos(
-                hwnd,
-                None,
-                0,
-                0,
-                0,
-                0,
-                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-            );
-        }
-    }
-
-    /// Hides it straight through Windows. It's shown that way, so Tauri still thinks it's
-    /// hidden and its own hide does nothing.
-    fn hide(overlay: &tauri::WebviewWindow) {
-        if let Ok(hwnd) = overlay.hwnd() {
-            // SAFETY: the overlay's own window handle; a stale one only makes the call fail.
-            unsafe {
-                let _ = ShowWindow(HWND(hwnd.0), SW_HIDE);
-            }
         }
     }
 }

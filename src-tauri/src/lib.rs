@@ -29,7 +29,6 @@ mod net;
 mod note_windows;
 mod notes;
 mod nowplaying;
-#[cfg(windows)]
 mod overlay;
 mod permissions;
 mod picker;

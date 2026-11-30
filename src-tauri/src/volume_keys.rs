@@ -46,7 +46,7 @@ mod win {
     use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
-    use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+    use tauri::{AppHandle, Emitter, Manager};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
@@ -54,12 +54,12 @@ mod win {
         VK_VOLUME_MUTE, VK_VOLUME_UP,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        HWND_TOPMOST, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE,
-        SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, ShowWindow, WM_KEYDOWN, WM_SYSKEYDOWN,
+        KBDLLHOOKSTRUCT, LLKHF_ALTDOWN, WM_KEYDOWN, WM_SYSKEYDOWN,
     };
 
     use super::Shown;
     use crate::audio::{self, MASTER_KEY, Target};
+    use crate::overlay::{Overlay, Screen, Spot};
 
     /// A notch of the volume keys, as Windows steps them.
     const STEP: f32 = 0.02;
@@ -81,7 +81,7 @@ mod win {
 
     static ENABLED: AtomicBool = AtomicBool::new(false);
     static PRESSES: OnceLock<Sender<Press>> = OnceLock::new();
-    static HIDE: crate::timer::Debounce = crate::timer::Debounce::new();
+    static OSD: Overlay = Overlay::new("osd", "Zephyr volume", WIDTH, HEIGHT).on_hide(hidden);
     /// The pointer is over the overlay: it stays up, and the app picked stays the target.
     static HOVERED: AtomicBool = AtomicBool::new(false);
     /// The overlay is up, so Tab steps through the sources instead of reaching the app in
@@ -133,12 +133,7 @@ mod win {
             }
         }
         crate::keyhook::install();
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            if let Err(err) = prepare_overlay(&app) {
-                log::error!("couldn't make the volume overlay: {err}");
-            }
-        });
+        OSD.prepare(app);
     }
 
     pub fn set_position(position: &str) {
@@ -152,11 +147,7 @@ mod win {
     /// The pointer over the overlay keeps it up; leaving starts the fade's wait again.
     pub fn hold(app: &AppHandle, on: bool) {
         HOVERED.store(on, Ordering::SeqCst);
-        if let Some(overlay) = app.get_webview_window("osd") {
-            HIDE.schedule(if on { HELD_FOR } else { SHOWN_FOR }, move || {
-                hide(&overlay)
-            });
-        }
+        OSD.hide_after(app, if on { HELD_FOR } else { SHOWN_FOR });
         send(Press::Hold(on));
     }
 
@@ -275,11 +266,8 @@ mod win {
     /// A click on the overlay or Alt+Mute: the Sound view, in the bar, with `key` (master or
     /// an app) picked.
     pub fn open_sound(app: &AppHandle, key: Option<String>) {
-        HIDE.cancel();
         HOVERED.store(false, Ordering::SeqCst);
-        if let Some(overlay) = app.get_webview_window("osd") {
-            hide(&overlay);
-        }
+        OSD.hide(app);
         send(Press::Reset);
         crate::window::show_bar(app);
         let _ = app.emit_to("main", "sound-open", key);
@@ -418,84 +406,42 @@ mod win {
         }
     }
 
-    /// The bar's drawer when the bar is open, the overlay otherwise.
+    /// The bar's drawer when the bar is open, the overlay otherwise: on the screen the
+    /// pointer is on, without taking focus from the app in front.
     fn show(app: &AppHandle, shown: &Shown) {
         if crate::stats::bar_visible() {
             let _ = app.emit_to("main", "sound-key", shown);
             return;
         }
-        let Some(overlay) = app.get_webview_window("osd") else {
-            return;
-        };
         let _ = app.emit_to("osd", "osd-show", shown);
-        place(app, &overlay);
+        if !OSD.show(app, Screen::Cursor, spot()) {
+            return;
+        }
         SHOWING.store(true, Ordering::SeqCst);
         let wait = if HOVERED.load(Ordering::SeqCst) {
             HELD_FOR
         } else {
             SHOWN_FOR
         };
-        let hidden = overlay.clone();
-        HIDE.schedule(wait, move || {
-            hide(&hidden);
-        });
+        OSD.hide_after(app, wait);
     }
 
-    /// On the screen the pointer is on, where Settings › Sound puts it, without taking focus
-    /// from the app in front.
-    fn place(app: &AppHandle, overlay: &tauri::WebviewWindow) {
-        let monitor = app
-            .cursor_position()
-            .ok()
-            .and_then(|point| app.monitor_from_point(point.x, point.y).ok().flatten())
-            .or_else(|| app.primary_monitor().ok().flatten());
-        let Some(monitor) = monitor else {
-            return;
-        };
-        let scale = monitor.scale_factor();
-        let area = monitor.work_area();
-        let (width, height) = ((WIDTH * scale) as i32, (HEIGHT * scale) as i32);
-        let margin = (MARGIN * scale) as i32;
-        let (left, top) = (area.position.x, area.position.y);
-        let (across, down) = (area.size.width as i32, area.size.height as i32);
-        let centered = left + (across - width) / 2;
+    /// Where Settings › Sound puts the overlay.
+    fn spot() -> Spot {
         let position = POSITION
             .lock()
             .map(|position| position.clone())
             .unwrap_or_default();
-        let (x, y) = match position.as_str() {
-            "top" => (centered, top + margin),
-            "bottom-right" => (left + across - width - margin, top + down - height - margin),
-            _ => (
-                centered,
-                top + down - height - (BOTTOM_MARGIN * scale) as i32,
-            ),
-        };
-        let Ok(hwnd) = overlay.hwnd() else {
-            return;
-        };
-        // SAFETY: the overlay's own window handle; a stale one only makes the calls fail.
-        // Moved and sized first, then shown, so a resize never shows half drawn.
-        unsafe {
-            let _ = SetWindowPos(
-                HWND(hwnd.0),
-                Some(HWND_TOPMOST),
-                x,
-                y,
-                width,
-                height,
-                SWP_NOACTIVATE,
-            );
-            let _ = SetWindowPos(
-                HWND(hwnd.0),
-                Some(HWND_TOPMOST),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
+        match position.as_str() {
+            "top" => Spot::Top(MARGIN),
+            "bottom-right" => Spot::BottomRight(MARGIN),
+            _ => Spot::Bottom(BOTTOM_MARGIN),
         }
+    }
+
+    /// The overlay is gone, so Tab reaches the app in front again.
+    fn hidden(_app: &AppHandle) {
+        SHOWING.store(false, Ordering::SeqCst);
     }
 
     /// Presses and releases an unassigned key, so a held Alt isn't read as a lone tap.
@@ -514,52 +460,6 @@ mod win {
         // SAFETY: two keyboard inputs, sized as SendInput expects.
         unsafe {
             SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
-        }
-    }
-
-    /// Makes the overlay's window ahead of the first press: hidden, transparent, on top,
-    /// and never taking focus.
-    fn prepare_overlay(app: &AppHandle) -> Result<(), String> {
-        if app.get_webview_window("osd").is_some() {
-            return Ok(());
-        }
-        let overlay =
-            WebviewWindowBuilder::new(app, "osd", WebviewUrl::App("index.html?view=osd".into()))
-                .title("Zephyr volume")
-                .background_color(crate::window::WINDOW_BACKGROUND)
-                .transparent(true)
-                .decorations(false)
-                .shadow(false)
-                .always_on_top(true)
-                .skip_taskbar(true)
-                .resizable(false)
-                .focusable(false)
-                .focused(false)
-                .visible(false)
-                .inner_size(WIDTH, HEIGHT)
-                .build()
-                .map_err(|err| err.to_string())?;
-        if let Ok(hwnd) = overlay.hwnd() {
-            crate::overlay::popup(HWND(hwnd.0));
-            crate::overlay::stay_inactive(&overlay);
-            // Dropping the frame grows the client area, but the page keeps the old size (a
-            // title bar short, which cut off the strip) until Tauri sees a resize; so resize
-            // through Tauri, there and back.
-            let _ = overlay.set_size(tauri::LogicalSize::new(WIDTH, HEIGHT + 1.0));
-            let _ = overlay.set_size(tauri::LogicalSize::new(WIDTH, HEIGHT));
-        }
-        Ok(())
-    }
-
-    /// Hides it straight through Windows. It's shown that way, so Tauri still thinks it's
-    /// hidden and its own hide does nothing.
-    fn hide(overlay: &tauri::WebviewWindow) {
-        SHOWING.store(false, Ordering::SeqCst);
-        if let Ok(hwnd) = overlay.hwnd() {
-            // SAFETY: the overlay's own window handle; a stale one only makes the call fail.
-            unsafe {
-                let _ = ShowWindow(HWND(hwnd.0), SW_HIDE);
-            }
         }
     }
 }
