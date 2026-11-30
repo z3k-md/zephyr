@@ -86,13 +86,12 @@ pub async fn save_clipboard_settings(
     settings: clipboard::ClipboardSettings,
 ) -> Result<Persisted, String> {
     blocking(move || {
+        // Its shortcut can only be checked by registering it, so `shortcut::apply` does that
+        // before it saves. History and the cycler then follow what was saved.
         let snapshot =
             shortcut::apply(&app, |persisted| persisted.set_clipboard(settings.clone()))?;
         clipboard::apply_settings(snapshot.clipboard.clone());
-        crate::clip_cycle::set_enabled(
-            &app,
-            snapshot.clipboard.enabled && snapshot.clipboard.cycle_keys,
-        );
+        crate::clip_cycle::apply(&app, &snapshot);
         publish(&app)
     })
     .await

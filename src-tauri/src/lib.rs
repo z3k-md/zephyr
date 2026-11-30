@@ -341,10 +341,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     browser::start();
     nowplaying::start(app.handle());
     volume_keys::apply(app.handle(), &snapshot);
-    clip_cycle::set_enabled(
-        app.handle(),
-        snapshot.clipboard.enabled && snapshot.clipboard.cycle_keys,
-    );
+    clip_cycle::apply(app.handle(), &snapshot);
 
     if let Err(err) = tray::init(app) {
         log::error!("tray setup failed: {err}");

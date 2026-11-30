@@ -513,7 +513,7 @@ mod win {
     /// Turns the cycler on or off. The worker starts the first time it's on and
     /// then stays; while it's off every key passes through. The keyboard hook is
     /// the shared one, and starts when this or the volume keys are on.
-    pub fn set_enabled(app: &AppHandle, on: bool) {
+    pub(super) fn set_enabled(app: &AppHandle, on: bool) {
         if on {
             ensure_worker(app);
         }
@@ -693,8 +693,39 @@ mod win {
 
 #[cfg(windows)]
 pub(crate) use win::on_key;
-#[cfg(windows)]
-pub use win::set_enabled;
 
-#[cfg(not(windows))]
-pub fn set_enabled(_app: &tauri::AppHandle, _on: bool) {}
+/// Whether the cycler runs: clipboard history is on, and so are its keys.
+#[cfg(any(windows, test))]
+fn wanted(settings: &crate::clipboard::ClipboardSettings) -> bool {
+    settings.enabled && settings.cycle_keys
+}
+
+/// Makes the cycler match the saved clipboard settings. Startup calls it, and so does
+/// Settings after saving them.
+pub fn apply(app: &tauri::AppHandle, settings: &crate::state::Persisted) {
+    #[cfg(windows)]
+    win::set_enabled(app, wanted(&settings.clipboard));
+    #[cfg(not(windows))]
+    let _ = (app, settings);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wanted;
+    use crate::clipboard::ClipboardSettings;
+
+    #[test]
+    fn it_runs_only_while_history_and_its_keys_are_both_on() {
+        let settings = |enabled, cycle_keys| ClipboardSettings {
+            enabled,
+            cycle_keys,
+            ..ClipboardSettings::default()
+        };
+        assert!(wanted(&settings(true, true)));
+        assert!(!wanted(&settings(true, false)));
+        assert!(!wanted(&settings(false, true)));
+        assert!(!wanted(&settings(false, false)));
+        // Both ship on.
+        assert!(wanted(&ClipboardSettings::default()));
+    }
+}
