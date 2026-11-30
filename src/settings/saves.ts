@@ -1,6 +1,6 @@
 import { computed, ref, shallowRef, watch, type ComputedRef, type Ref, type ShallowRef } from 'vue';
 import { errorMessage } from '../api';
-import { loadSnapshot, snapshot } from '../snapshot';
+import { loadSnapshot, snapshot, takeReply } from '../snapshot';
 import type { Snapshot } from '../types';
 
 // How a settings window saves a change. Every save goes through here: it is sent in its turn,
@@ -11,7 +11,8 @@ import type { Snapshot } from '../types';
 // the ones before it, so two edits made close together never overwrite each other.
 //
 // A save's result arrives twice, in either order: as the command's reply, and as the event
-// the app sends every window. The reply is taken unless the event got here first.
+// the app sends every window. Whichever gets here first is taken, and the other changes
+// nothing.
 
 /** Asks the app to save a change, given the settings to build it on, and answers with the
  *  app's reply. It may answer with the settings it was given when there is nothing to change. */
@@ -82,10 +83,14 @@ watch(
   { flush: 'sync' }
 );
 
+function same(one: Snapshot, other: Snapshot): boolean {
+  return JSON.stringify(one) === JSON.stringify(other);
+}
+
 /**
- * Sends one change and takes the reply as the window's settings. If the same settings already
- * arrived as the event, they are in, or something newer that followed them is, and the reply
- * is older than what the window has.
+ * Sends one change and takes the reply as the window's settings, unless the same settings
+ * arrived as the event while it was out. Then they are in already, or something newer that
+ * followed them is, and the reply is older than what the window has.
  */
 async function sendOne(send: Send): Promise<void> {
   const settings = snapshot.value ?? (await loadSnapshot());
@@ -94,8 +99,7 @@ async function sendOne(send: Send): Promise<void> {
   try {
     const reply = await send(settings);
     if (reply === settings) return;
-    const text = JSON.stringify(reply);
-    if (!arrived.some((seen) => JSON.stringify(seen) === text)) snapshot.value = reply;
+    if (!arrived.some((seen) => same(seen, reply))) takeReply(reply);
   } finally {
     out.delete(arrived);
   }

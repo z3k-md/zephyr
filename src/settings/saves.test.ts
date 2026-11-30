@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { watch } from 'vue';
 import { emit } from '@tauri-apps/api/event';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { saveFocus, saveMode, saveSettings, saveTheme, saveVolumeKeys } from '../api';
@@ -108,10 +109,10 @@ async function settingsWindow() {
       },
       /** Sends the window these settings as the event that follows a change. */
       tell: (told: Snapshot = settings) => emit('state-changed', structuredClone(told)),
-      /** Another window saves a change, and this one hears of it. */
-      elsewhere(change: Partial<Snapshot>) {
+      /** Another window saves a change. Its event is the test's to send too, with `tell`. */
+      elsewhere(change: Partial<Snapshot>): Snapshot {
         settings = { ...settings, ...change };
-        return emit('state-changed', structuredClone(settings));
+        return settings;
       },
     },
   };
@@ -243,11 +244,60 @@ test('a reply that arrives after a newer change does not undo it', async () => {
   await settled();
   // The save's own event gets here first, then another window's change, then the reply.
   await app.tell();
-  await app.elsewhere({ mode: 'light' });
+  app.elsewhere({ mode: 'light' });
+  await app.tell();
   await app.answer();
 
   expect(await saving).toBe(true);
   expect(snapshot.value).toMatchObject({ theme: 'ocean', mode: 'light' });
+});
+
+test('a reply is still taken when only an older change arrived while its save was out', async () => {
+  const { app, saves, snapshot } = await settingsWindow();
+  const page = saves();
+  // Another window's change is saved, and its event is still on its way here.
+  const older = app.elsewhere({ mode: 'light' });
+  app.hold();
+
+  const saving = page.save(() => saveTheme('ocean'));
+  await settled();
+  await app.tell(older);
+  expect(snapshot.value).toMatchObject({ theme: 'violet', mode: 'light' });
+  await app.answer();
+
+  expect(await saving).toBe(true);
+  expect(snapshot.value).toMatchObject({ theme: 'ocean', mode: 'light' });
+});
+
+test("a save's reply and its event change the settings once, whichever arrives first", async () => {
+  const { app, saves, snapshot } = await settingsWindow();
+  const page = saves();
+  let changes = 0;
+  watch(snapshot, () => (changes += 1), { flush: 'sync' });
+
+  // The reply, then the event.
+  expect(await page.save(() => saveTheme('ocean'))).toBe(true);
+  await app.tell();
+  expect(changes).toBe(1);
+
+  // The event, then the reply.
+  app.hold();
+  const second = page.save(() => saveMode('light'));
+  await settled();
+  await app.tell();
+  await app.answer();
+  expect(await second).toBe(true);
+  expect(changes).toBe(2);
+  expect(snapshot.value).toMatchObject({ theme: 'ocean', mode: 'light' });
+
+  // An event with something new still lands after a reply was taken.
+  const third = page.save(() => saveTheme('violet'));
+  await app.answer();
+  expect(await third).toBe(true);
+  app.elsewhere({ volumeKeys: true });
+  await app.tell();
+  expect(changes).toBe(4);
+  expect(snapshot.value).toMatchObject({ theme: 'violet', volumeKeys: true });
 });
 
 test('a reply that arrives before its event is taken, and that event does not cost the next reply', async () => {

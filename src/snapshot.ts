@@ -5,7 +5,19 @@ import type { Snapshot } from './types';
 // This window's copy of the settings: one fetch and one subscription for the whole window,
 // started by main.ts before any view loads. Everything in the window reads it here.
 
-const settings = live('state-changed', getSnapshot);
+// The reply to a save that the window took before the event carrying the same settings.
+let ahead: Snapshot | null = null;
+
+const settings = live('state-changed', getSnapshot, {
+  // That event, when it is the next to arrive, changes nothing: the window has what it carries.
+  merge(next, before) {
+    const taken = ahead;
+    ahead = null;
+    const repeat =
+      taken !== null && before === taken && JSON.stringify(next) === JSON.stringify(taken);
+    return repeat ? taken : next;
+  },
+});
 
 /** The settings as the app last saved them; null until they load. Replaced whole on every
  *  change, never edited in place. */
@@ -17,4 +29,13 @@ export const snapshot = settings.current;
  */
 export function loadSnapshot(): Promise<Snapshot> {
   return settings.load();
+}
+
+/**
+ * Takes the reply to a save as the settings, ahead of the event the app sends with the same
+ * ones. For settings/saves.ts, which decides whether a reply is still news.
+ */
+export function takeReply(reply: Snapshot): void {
+  ahead = reply;
+  settings.current.value = reply;
 }
