@@ -83,6 +83,10 @@ if $web; then
   fi
   step "Frontend tests"
   bun run test:web
+elif $rust; then
+  # A Rust change can rename a command or an event the page uses, and only this test sees it.
+  step "Command and event names"
+  bunx vitest run src/ipcNames.test.js
 fi
 
 if $node_ok && { $all || ! git diff --quiet "${base:-HEAD}" -- scripts; }; then

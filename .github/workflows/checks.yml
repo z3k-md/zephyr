@@ -99,6 +99,11 @@ jobs:
         if: runner.os == 'macOS' && steps.changes.outputs.web == 'true'
         run: bun run test:web
 
+      # A Rust change can rename a command or an event the page uses, and only this test sees it.
+      - name: Command and event names
+        if: runner.os == 'macOS' && steps.changes.outputs.rust == 'true' && steps.changes.outputs.web != 'true'
+        run: bunx vitest run src/ipcNames.test.js
+
       # tauri::generate_context! embeds dist/, so the Rust steps need it built first.
       - name: Build frontend
         if: steps.changes.outputs.web == 'true' || steps.changes.outputs.rust == 'true'
