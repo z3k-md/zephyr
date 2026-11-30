@@ -17,9 +17,11 @@ pub(crate) mod download;
 mod engine;
 mod ports;
 pub(crate) mod session;
+mod target;
 pub mod vad;
 
 pub use engine::Engine;
+pub(crate) use target::Target;
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;

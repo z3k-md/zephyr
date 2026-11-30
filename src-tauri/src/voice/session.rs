@@ -23,6 +23,7 @@ use super::capture::Microphone;
 use super::engine::SpeechThread;
 use super::model_installed;
 use super::ports::{Mic, NOT_INSTALLED, Reply, Speech};
+use super::target::Target;
 use super::vad::{self, SpeechCursor, SpeechGate};
 use crate::state::AppState;
 use crate::{shortcut, window};
@@ -452,8 +453,8 @@ struct Worker {
     /// `window_start` of the partial most recently handed to the model.
     submitted_window: usize,
     last_speech: Instant,
-    target: crate::dictate_window::Anchor,
-    last_paste: Option<(crate::dictate_window::Anchor, Instant)>,
+    target: Target,
+    last_paste: Option<(Target, Instant)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -517,7 +518,7 @@ fn handle(app: &AppHandle) -> &'static Handle {
                     commit_pass: false,
                     submitted_window: usize::MAX,
                     last_speech: Instant::now(),
-                    target: crate::dictate_window::Anchor::none(),
+                    target: Target::none(),
                     last_paste: None,
                 }
                 .run();
@@ -1205,7 +1206,7 @@ impl Worker {
         self.commit_end = None;
         self.commit_pass = false;
         self.submitted_window = usize::MAX;
-        self.target = crate::dictate_window::Anchor::current();
+        self.target = Target::current();
     }
 
     /// The partial bookkeeping `on_press` resets. Dictation starts from the same place.
@@ -1622,10 +1623,7 @@ impl Worker {
             crate::dictate_window::hide_now(&self.app);
             return;
         }
-        if self
-            .target
-            .same_as(&crate::dictate_window::Anchor::current())
-        {
+        if self.target.same_as(&Target::current()) {
             match crate::clipboard::paste_dictation(&text) {
                 Ok(crate::clipboard::PasteOutcome::Pasted) => {
                     self.last_paste = Some((self.target, Instant::now()));

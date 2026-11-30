@@ -6,6 +6,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
 use crate::overlay::{Overlay, Screen, Spot};
+use crate::voice::Target;
 
 const WIDTH: f64 = 560.0;
 /// Room for the pill to grow upward with the words. The page is transparent above it,
@@ -20,76 +21,11 @@ static PILL: Overlay = Overlay::new("dictate", "Zephyr dictation", WIDTH, HEIGHT
     .click_through()
     .on_hide(clear_page);
 
-/// The app the dictation was aimed at. A missing id matches nothing, so the text is copied
-/// instead of pasted into whatever happens to be in front.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Anchor {
-    #[cfg(windows)]
-    hwnd: isize,
-    #[cfg(target_os = "macos")]
-    pid: i32,
-}
-
-impl Anchor {
-    pub fn none() -> Self {
-        #[cfg(windows)]
-        {
-            Self { hwnd: 0 }
-        }
-        #[cfg(target_os = "macos")]
-        {
-            Self { pid: 0 }
-        }
-        #[cfg(not(any(windows, target_os = "macos")))]
-        {
-            Self
-        }
-    }
-
-    pub fn current() -> Self {
-        #[cfg(windows)]
-        {
-            use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
-            // SAFETY: a snapshot of the foreground window. An empty handle is "no target".
-            let hwnd = unsafe { GetForegroundWindow() };
-            Self {
-                hwnd: if hwnd.0.is_null() { 0 } else { hwnd.0 as isize },
-            }
-        }
-        #[cfg(target_os = "macos")]
-        {
-            Self {
-                pid: crate::clipboard::frontmost_pid().unwrap_or(0),
-            }
-        }
-        #[cfg(not(any(windows, target_os = "macos")))]
-        {
-            Self
-        }
-    }
-
-    pub fn same_as(&self, other: &Self) -> bool {
-        #[cfg(windows)]
-        {
-            self.hwnd != 0 && self.hwnd == other.hwnd
-        }
-        #[cfg(target_os = "macos")]
-        {
-            self.pid != 0 && self.pid == other.pid
-        }
-        #[cfg(not(any(windows, target_os = "macos")))]
-        {
-            let _ = other;
-            false
-        }
-    }
-}
-
-/// Shows the pill at the bottom center of the monitor that holds `anchor`, without
+/// Shows the pill at the bottom center of the monitor that holds `target`, without
 /// activating it. The cursor's monitor, then the primary, stand in when that window can't
 /// be placed.
-pub fn show(app: &AppHandle, anchor: Anchor) {
-    PILL.show(app, screen_of(anchor), Spot::Bottom(BOTTOM_MARGIN));
+pub fn show(app: &AppHandle, target: Target) {
+    PILL.show(app, screen_of(target), Spot::Bottom(BOTTOM_MARGIN));
 }
 
 /// Hides the pill after the outcome has been up long enough to read.
@@ -113,15 +49,15 @@ fn clear_page(app: &AppHandle) {
     let _ = app.emit_to("dictate", "dictate-hidden", ());
 }
 
-/// The screen the target app is on. Only Windows can tell from what an [`Anchor`] holds.
-fn screen_of(anchor: Anchor) -> Screen {
+/// The screen the target app is on. Only Windows can tell from what a [`Target`] holds.
+fn screen_of(target: Target) -> Screen {
     #[cfg(windows)]
     {
-        Screen::Window(anchor.hwnd)
+        Screen::Window(target.window())
     }
     #[cfg(not(windows))]
     {
-        let _ = anchor;
+        let _ = target;
         Screen::Cursor
     }
 }
