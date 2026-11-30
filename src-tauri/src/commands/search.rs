@@ -67,6 +67,7 @@ fn catalog<'a>(installed: &'a [apps::App], snapshot: &'a Persisted) -> Catalog<'
         settings: settings::catalog(),
         files: files::index(),
         bookmarks: &BrowserBookmarks,
+        addresses: crate::net::ip::local,
         launches: &snapshot.launches,
         file_opens: &snapshot.file_opens,
         overrides: &snapshot.app_overrides,

@@ -130,7 +130,7 @@ pub async fn gather(
             ..Default::default()
         },
         Kind::Ports(port) => port_answers_off_thread(text.to_string(), *port).await,
-        Kind::Addresses => ip_answers(text, include_remote).await,
+        Kind::Addresses(local) => ip_answers(&reading, local, include_remote).await,
         Kind::SettingsWord { app, pages } => SuggestResponse {
             mode: "search".into(),
             preselect: reading.first_row_takes_enter().then_some(0),
@@ -403,7 +403,11 @@ fn port_answers(text: &str, port: Option<u16>) -> SuggestResponse {
 /// "ip", "my ip": the network card with the local address the internet is reached through,
 /// preselected so Enter copies it, then the public address (asked only on the pass that may
 /// use the network), then the computer's other addresses.
-async fn ip_answers(text: &str, include_remote: bool) -> SuggestResponse {
+async fn ip_answers(
+    reading: &Reading<'_>,
+    local: &[crate::net::ip::Address],
+    include_remote: bool,
+) -> SuggestResponse {
     // A globe for the public address; the local ones show their link (Wi-Fi, Ethernet).
     let row = |value: String, detail: String, icon: &str| Suggestion {
         label: value.clone(),
@@ -415,9 +419,8 @@ async fn ip_answers(text: &str, include_remote: bool) -> SuggestResponse {
         icon: icon.into(),
         ..Default::default()
     };
-    let local = crate::net::ip::local();
     let mut items: Vec<Suggestion> = Vec::new();
-    let mut rest = local.into_iter();
+    let mut rest = local.iter().cloned();
     if let Some(primary) = rest.next() {
         items.push(Suggestion {
             kind: "netCard".into(),
@@ -440,11 +443,11 @@ async fn ip_answers(text: &str, include_remote: bool) -> SuggestResponse {
     }));
     SuggestResponse {
         mode: "search".into(),
-        preselect: (!items.is_empty()).then_some(0),
+        preselect: reading.first_row_takes_enter().then_some(0),
         items,
         notice: None,
         target: Some("web".into()),
-        text: text.to_string(),
+        text: reading.text.clone(),
         // The public address comes on the network pass.
         remote: true,
     }
@@ -796,6 +799,7 @@ mod tests {
             settings: SETTINGS,
             files: &NO_FILES,
             bookmarks: &apps::NO_BOOKMARKS,
+            addresses: Vec::new,
             launches: &[],
             file_opens: &[],
             overrides: &[],

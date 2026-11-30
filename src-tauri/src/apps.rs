@@ -63,13 +63,15 @@ impl Bookmarks for Vec<Bookmark> {
 pub static NO_BOOKMARKS: Vec<Bookmark> = Vec::new();
 
 /// What local matching needs to know, borrowed from the app index, the settings catalog, the
-/// file index, the browsers' bookmarks and saved state.
+/// file index, the browsers' bookmarks, the network and saved state.
 #[derive(Clone, Copy)]
 pub struct Catalog<'a> {
     pub apps: &'a [App],
     pub settings: &'a [crate::settings::Setting],
     pub files: &'a crate::files::FileIndex,
     pub bookmarks: &'a dyn Bookmarks,
+    /// Reads this computer's addresses, the one it reaches the internet through first.
+    pub addresses: fn() -> Vec<crate::net::ip::Address>,
     pub launches: &'a [LaunchEntry],
     /// Files opened from the bar, keyed by full path.
     pub file_opens: &'a [LaunchEntry],

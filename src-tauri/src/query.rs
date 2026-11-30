@@ -37,7 +37,7 @@ pub enum Decision {
     OpenBookmark {
         url: String,
     },
-    /// An answer, copied the way its row copies it.
+    /// An answer or an address, copied the way its row copies it.
     Copy {
         text: String,
     },
@@ -122,8 +122,8 @@ pub enum Kind<'a> {
     Link,
     /// "port 3000", or every listening port ("ports") with none named.
     Ports(Option<u16>),
-    /// "my ip": this computer's addresses.
-    Addresses,
+    /// "my ip": this computer's addresses, the one it reaches the internet through first.
+    Addresses(Vec<ip::Address>),
     /// A bare "settings": the system's settings app, then the app's own Settings and the
     /// usual pages.
     SettingsWord {
@@ -219,7 +219,7 @@ fn unscoped<'a>(text: &str, catalog: &Catalog<'a>) -> Kind<'a> {
         return Kind::Ports(None);
     }
     if ip::is_query(text) {
-        return Kind::Addresses;
+        return Kind::Addresses((catalog.addresses)());
     }
     if settings::is_bare(text) {
         let own = catalog
@@ -262,14 +262,15 @@ impl Reading<'_> {
         }
     }
 
-    /// Whether Enter acts on the first row listed for this reading. A port's, an address's
-    /// and a note's rows are found by `suggest::gather`, which says for those.
+    /// Whether Enter acts on the first row listed for this reading. A port's and a note's
+    /// rows are found by `suggest::gather`, which says for those.
     pub fn first_row_takes_enter(&self) -> bool {
         match &self.kind {
             Kind::Apps(apps) => self.first(apps).is_some(),
             Kind::Settings(pages) => self.first(pages).is_some(),
             Kind::Files(hits) => self.first(hits).is_some(),
             Kind::Bookmarks(found) => self.first(found).is_some(),
+            Kind::Addresses(local) => !local.is_empty(),
             Kind::SettingsWord { app, pages } => app.is_some() || !pages.is_empty(),
             Kind::Free(free) => !matches!(free.lead, Lead::Search),
             Kind::Blank
@@ -277,8 +278,7 @@ impl Reading<'_> {
             | Kind::Typing
             | Kind::Emoji
             | Kind::Link
-            | Kind::Ports(_)
-            | Kind::Addresses => false,
+            | Kind::Ports(_) => false,
         }
     }
 
@@ -305,9 +305,18 @@ impl Reading<'_> {
             // Bookmarks, notes and the typing test open from their rows and the emoji grid
             // takes its own Enter; plain Enter has nothing else to do.
             Kind::Bookmarks(_) | Kind::Notes | Kind::Typing | Kind::Emoji => Decision::Empty,
-            // A port's and an address's rows are the bar's own. With none of them selected
-            // the text is searched, like the web row the bar shows when nothing answers.
-            Kind::Link | Kind::Ports(_) | Kind::Addresses => web(&self.text),
+            // A port's rows are the bar's own, to show the process or quit it. With none of
+            // them selected the text is searched, like the web row the bar shows when
+            // nothing is using the port.
+            Kind::Link | Kind::Ports(_) => web(&self.text),
+            // The address card copies the first address; with no network there is no card
+            // and the text is searched.
+            Kind::Addresses(local) => match local.first() {
+                Some(address) => Decision::Copy {
+                    text: address.value.clone(),
+                },
+                None => web(&self.text),
+            },
             Kind::SettingsWord { app, pages } => match (app, pages.first()) {
                 (Some(app), _) => launch(app),
                 (None, Some(page)) => open(page),
@@ -461,6 +470,18 @@ mod tests {
         files: FileIndex,
         file_opens: Vec<LaunchEntry>,
         overrides: Vec<String>,
+        /// Whether the computer is on a network, at `ADDRESS`.
+        online: bool,
+    }
+
+    const ADDRESS: &str = "192.168.1.20";
+
+    fn on_wifi() -> Vec<ip::Address> {
+        vec![ip::Address {
+            value: ADDRESS.into(),
+            detail: "Wi-Fi · IPv4".into(),
+            link: ip::Link::Wifi,
+        }]
     }
 
     impl World {
@@ -470,6 +491,7 @@ mod tests {
                 settings: SETTINGS,
                 files: &self.files,
                 bookmarks: &self.bookmarks,
+                addresses: if self.online { on_wifi } else { Vec::new },
                 launches: &[],
                 file_opens: &self.file_opens,
                 overrides: &self.overrides,
@@ -588,7 +610,7 @@ mod tests {
                 "setting" => Enter::Setting(row.setting_id.clone().unwrap()),
                 "file" => Enter::File(row.path.clone().unwrap()),
                 "bookmark" => Enter::Bookmark(row.query.clone()),
-                "answer" => Enter::Copy(row.label.clone()),
+                "answer" | "netCard" => Enter::Copy(row.label.clone()),
                 "noteNew" => Enter::NewNote(row.query.clone()),
                 other => panic!("{text}: no Enter known for a {other} row"),
             },
@@ -717,6 +739,26 @@ mod tests {
                 apps(&["example.com"]),
                 vec![("example.com", link("https://example.com"))],
             ),
+            // The address card copies the address, even with an app named like the question.
+            (
+                World {
+                    online: true,
+                    ..apps(&["IP Scanner"])
+                },
+                vec![
+                    ("ip", Enter::Copy(ADDRESS.into())),
+                    ("my ip", Enter::Copy(ADDRESS.into())),
+                    ("ip sc", launch("ip scanner")),
+                ],
+            ),
+            // With no network there is no card, and the question is searched.
+            (
+                apps(&["IP Scanner"]),
+                vec![
+                    ("ip", search("ip")),
+                    ("what's my ip?", search("what's my ip?")),
+                ],
+            ),
             (
                 with_files(),
                 vec![
@@ -800,12 +842,12 @@ mod tests {
         }
     }
 
-    /// Port and address rows are read from this computer, so only plain Enter is checked.
+    /// Port rows are read from this computer's sockets, so only plain Enter is checked.
     #[test]
-    fn a_port_or_address_question_never_launches_an_app() {
-        let world = apps(&["Ports Monitor", "IP Scanner"]);
-        assert_eq!(plain_enter("ip sc", &world), launch("ip scanner"));
-        for text in ["ip", "my ip", "ports", "port 3000", ":3000"] {
+    fn a_port_question_never_launches_an_app() {
+        let world = apps(&["Ports Monitor"]);
+        assert_eq!(plain_enter("ports mon", &world), launch("ports monitor"));
+        for text in ["ports", "port 3000", ":3000"] {
             assert_eq!(plain_enter(text, &world), search(text), "{text}");
         }
     }
