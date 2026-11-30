@@ -60,7 +60,7 @@ mod weather;
 mod web;
 mod window;
 
-use tauri::{Emitter, Manager, WindowEvent};
+use tauri::{Manager, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 
 use crate::state::{AppState, Persisted};
@@ -467,9 +467,7 @@ fn set_up_bar(app: &tauri::AppHandle) {
         }
         WindowEvent::Focused(false) if !window::suppressing_blur() => {
             log::debug!("the bar lost focus, hiding it");
-            let _ = watched.hide();
-            bar::set_open(false);
-            let _ = watched.emit("bar-hidden", ());
+            window::hide_bar(watched.app_handle());
         }
         WindowEvent::Moved(position) => {
             window::bar_moved(watched.app_handle(), *position);
