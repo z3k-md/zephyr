@@ -21,15 +21,27 @@ pub struct Shown {
     pub levels: Vec<Level>,
 }
 
+/// Where the overlay can show (Settings › Sound): `bottom` or `top`, centered, or
+/// `bottom-right`.
+pub const POSITIONS: &[&str] = &["bottom", "top", "bottom-right"];
+
+/// Makes the volume keys match the saved settings: whether Zephyr takes them, and where its
+/// overlay shows. Startup calls it, and so does Settings after saving either.
+pub fn apply(app: &tauri::AppHandle, settings: &crate::state::Persisted) {
+    #[cfg(windows)]
+    {
+        win::set_position(&settings.volume_overlay);
+        win::set_enabled(app, settings.volume_keys);
+    }
+    #[cfg(not(windows))]
+    let _ = (app, settings);
+}
+
 #[cfg(windows)]
 pub(crate) use win::on_key;
 #[cfg(windows)]
-pub use win::{guard, hold, open_sound, press, set_enabled, set_position, wheel};
+pub use win::{guard, hold, open_sound, press, wheel};
 
-#[cfg(not(windows))]
-pub fn set_enabled(_app: &tauri::AppHandle, _on: bool) {}
-#[cfg(not(windows))]
-pub fn set_position(_position: &str) {}
 #[cfg(not(windows))]
 pub fn wheel(_delta: f32) {}
 #[cfg(not(windows))]
@@ -90,8 +102,7 @@ mod win {
     /// A Tab went down while the overlay was up, so its release is taken too, and only then:
     /// an app that saw the press must see the release.
     static TAB_TAKEN: AtomicBool = AtomicBool::new(false);
-    /// Where the overlay shows (Settings › Sound): `bottom` or `top`, centered, or
-    /// `bottom-right`.
+    /// Where the overlay shows: one of [`super::POSITIONS`].
     static POSITION: Mutex<String> = Mutex::new(String::new());
 
     #[derive(Debug, Clone, Copy)]
@@ -120,7 +131,7 @@ mod win {
     /// Turns the takeover on or off. The worker starts the first time it's on and then
     /// stays, passing every key through while it's off. The keyboard hook is the shared
     /// one, and starts when this or the clipboard cycler is on.
-    pub fn set_enabled(app: &AppHandle, on: bool) {
+    pub(super) fn set_enabled(app: &AppHandle, on: bool) {
         ENABLED.store(on, Ordering::SeqCst);
         if !on {
             return;
@@ -136,7 +147,7 @@ mod win {
         OSD.prepare(app);
     }
 
-    pub fn set_position(position: &str) {
+    pub(super) fn set_position(position: &str) {
         *POSITION.lock().unwrap_or_else(|poison| poison.into_inner()) = position.to_string();
     }
 

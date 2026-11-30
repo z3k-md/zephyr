@@ -340,8 +340,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     countdown::resume(app.handle());
     browser::start();
     nowplaying::start(app.handle());
-    volume_keys::set_position(&snapshot.volume_overlay);
-    volume_keys::set_enabled(app.handle(), snapshot.volume_keys);
+    volume_keys::apply(app.handle(), &snapshot);
     clip_cycle::set_enabled(
         app.handle(),
         snapshot.clipboard.enabled && snapshot.clipboard.cycle_keys,

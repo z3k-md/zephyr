@@ -1,5 +1,13 @@
 //! Everything the pages can invoke, grouped by what it's for. Command names are the API
 //! `src/api.ts` calls, so they stay put when code moves between these files.
+//!
+//! A command that saves a setting something running goes by does three things in order: it
+//! checks the change, saves it, and then has the feature make the running app match, with
+//! the same call startup makes (`volume_keys::apply` and the like). If that last step fails,
+//! the error is reported and the saved setting stands, since the next start applies it. The
+//! exception is a setting that can only be checked by applying it, such as a shortcut the OS
+//! has to grant: there the apply comes first and a failure saves nothing. A command that is
+//! an exception says so.
 
 use tauri::{AppHandle, Manager, State};
 

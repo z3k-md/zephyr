@@ -3,6 +3,7 @@ use tauri::AppHandle;
 use super::{blocking, save};
 use crate::audio::{self, Level, Sound, Target};
 use crate::state::Persisted;
+use crate::volume_keys;
 
 /// The Sound view's refresh: devices, master and every app, with how loud each is now.
 #[tauri::command]
@@ -42,48 +43,50 @@ pub async fn sound_set_device(id: String) -> Result<(), String> {
 /// Settings › Sound: whether Zephyr takes the volume keys and shows its own overlay.
 #[tauri::command]
 pub async fn save_volume_keys(app: AppHandle, on: bool) -> Result<Persisted, String> {
-    crate::volume_keys::set_enabled(&app, on);
-    save(app, move |persisted| {
+    let snapshot = save(app.clone(), move |persisted| {
         persisted.volume_keys = on;
         Ok(())
     })
-    .await
+    .await?;
+    volume_keys::apply(&app, &snapshot);
+    Ok(snapshot)
 }
 
 /// Settings › Sound: where the overlay shows, `bottom`, `top` or `bottom-right`.
 #[tauri::command]
 pub async fn save_volume_overlay(app: AppHandle, position: String) -> Result<Persisted, String> {
-    if !["bottom", "top", "bottom-right"].contains(&position.as_str()) {
+    if !volume_keys::POSITIONS.contains(&position.as_str()) {
         return Err(format!("Unknown overlay position {position}"));
     }
-    crate::volume_keys::set_position(&position);
-    save(app, move |persisted| {
+    let snapshot = save(app.clone(), move |persisted| {
         persisted.volume_overlay = position;
         Ok(())
     })
-    .await
+    .await?;
+    volume_keys::apply(&app, &snapshot);
+    Ok(snapshot)
 }
 
 /// The wheel over the volume overlay: the target a notch louder or quieter.
 #[tauri::command]
 pub fn osd_wheel(delta: f32) {
-    crate::volume_keys::wheel(delta.clamp(-0.2, 0.2));
+    volume_keys::wheel(delta.clamp(-0.2, 0.2));
 }
 
 /// A click on the volume overlay opens the Sound view on the overlay's target.
 #[tauri::command]
 pub fn osd_open_sound(app: AppHandle, key: Option<String>) {
-    crate::volume_keys::open_sound(&app, key);
+    volume_keys::open_sound(&app, key);
 }
 
 /// The pointer came onto the volume overlay (true) or left it.
 #[tauri::command]
 pub fn osd_hold(app: AppHandle, on: bool) {
-    crate::volume_keys::hold(&app, on);
+    volume_keys::hold(&app, on);
 }
 
 /// A volume key pressed with the bar in front, where the hook doesn't see it.
 #[tauri::command]
 pub fn volume_key(key: String, alt: bool) {
-    crate::volume_keys::press(&key, alt);
+    volume_keys::press(&key, alt);
 }
