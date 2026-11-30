@@ -9,7 +9,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSString, NSURL};
 
-use super::{Capture, Content, Platform};
+use super::{Capture, Content, PasteKeys, Platform};
 
 pub struct MacClipboard;
 
@@ -169,7 +169,8 @@ impl Platform for MacClipboard {
         }
     }
 
-    fn send_paste(&self) -> Result<(), String> {
+    fn send_paste(&self, _keys: PasteKeys) -> Result<(), String> {
+        // Always ⌘V: nothing on macOS pastes with the modifier already held.
         use objc2_core_graphics::{CGEvent, CGEventFlags, CGEventTapLocation};
         const V_KEY: u16 = 9;
         for down in [true, false] {

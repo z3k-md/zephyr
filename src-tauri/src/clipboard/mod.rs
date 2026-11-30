@@ -173,6 +173,17 @@ pub struct Capture {
     pub source: Option<(String, String)>,
 }
 
+/// Which keys a paste sends to the app in front.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasteKeys {
+    /// The whole shortcut: Ctrl+V, or ⌘V on macOS.
+    Shortcut,
+    /// V alone, for when the user is already holding Ctrl down: the app in front reads it as
+    /// a paste, and their hold on Ctrl is left as it is.
+    #[cfg(any(windows, test))]
+    VAlone,
+}
+
 /// Capture and paste for one OS.
 pub trait Platform: Send + Sync {
     /// Changes whenever anything is copied.
@@ -184,7 +195,7 @@ pub trait Platform: Send + Sync {
     /// Whether the app may send keystrokes; `prompt` asks the OS to show its permission dialog.
     fn can_paste(&self, prompt: bool) -> bool;
     /// Sends the paste keystroke to the app in front.
-    fn send_paste(&self) -> Result<(), String>;
+    fn send_paste(&self, keys: PasteKeys) -> Result<(), String>;
     fn recognize_text(&self, png: &[u8]) -> Option<String>;
 }
 
@@ -206,7 +217,7 @@ impl Platform for Unsupported {
     fn can_paste(&self, _prompt: bool) -> bool {
         false
     }
-    fn send_paste(&self) -> Result<(), String> {
+    fn send_paste(&self, _keys: PasteKeys) -> Result<(), String> {
         Err("Pasting isn't available on this system yet".into())
     }
     fn recognize_text(&self, _png: &[u8]) -> Option<String> {
@@ -428,6 +439,11 @@ pub fn copy_text(text: &str) -> Result<(), String> {
 
 pub fn paste_dictation(text: &str) -> Result<PasteOutcome, String> {
     history().paste_dictation(text)
+}
+
+#[cfg(windows)]
+pub fn paste_with_ctrl_held(id: u64) -> Result<PasteOutcome, String> {
+    history().paste_with_ctrl_held(id)
 }
 
 pub fn paste_text(text: &str, hide: impl FnOnce()) -> Result<PasteOutcome, String> {

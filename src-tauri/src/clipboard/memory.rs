@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use super::{Capture, Clock, Content, Platform};
+use super::{Capture, Clock, Content, PasteKeys, Platform};
 
 #[derive(Default)]
 struct Board {
@@ -18,8 +18,8 @@ struct Board {
     paste_denied: bool,
     keys_blocked: bool,
     prompts: u32,
-    /// What the clipboard held each time the paste key went out.
-    pasted: Vec<Option<Content>>,
+    /// The keys of each paste sent, with what the clipboard held at the time.
+    pasted: Vec<(PasteKeys, Option<Content>)>,
     /// The text found in any image.
     recognized: Option<String>,
 }
@@ -59,8 +59,8 @@ impl MemoryClipboard {
         self.board().content.clone()
     }
 
-    /// What the clipboard held each time the paste key was sent, in order.
-    pub fn pasted(&self) -> Vec<Option<Content>> {
+    /// The keys of each paste sent, in order, with what the clipboard held at the time.
+    pub fn pasted(&self) -> Vec<(PasteKeys, Option<Content>)> {
         self.board().pasted.clone()
     }
 
@@ -124,13 +124,13 @@ impl Platform for MemoryClipboard {
         !board.paste_denied
     }
 
-    fn send_paste(&self) -> Result<(), String> {
+    fn send_paste(&self, keys: PasteKeys) -> Result<(), String> {
         let mut board = self.board();
         if board.keys_blocked {
             return Err("The paste keystroke was blocked".into());
         }
         let content = board.content.clone();
-        board.pasted.push(content);
+        board.pasted.push((keys, content));
         Ok(())
     }
 

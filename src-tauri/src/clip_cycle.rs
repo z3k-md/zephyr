@@ -465,10 +465,7 @@ mod win {
     use std::time::Duration;
 
     use tauri::{AppHandle, Emitter};
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-        VK_CONTROL, VK_V,
-    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL};
     use windows::Win32::UI::WindowsAndMessaging::{
         KBDLLHOOKSTRUCT, LLKHF_INJECTED, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
     };
@@ -664,13 +661,17 @@ mod win {
             dismiss(app);
             return;
         };
-        if let Err(err) = clipboard::copy(item.id, false) {
+        // A paste sends V alone: Ctrl is already down under the user's finger, so the app in
+        // front reads it as a paste.
+        let put = if pasted {
+            clipboard::paste_with_ctrl_held(item.id).map(drop)
+        } else {
+            clipboard::copy(item.id, false)
+        };
+        if let Err(err) = put {
             log::error!("couldn't put the clipboard item back: {err}");
             dismiss(app);
             return;
-        }
-        if pasted {
-            paste_key();
         }
         let _ = app.emit_to(
             "clipcycle",
@@ -687,26 +688,6 @@ mod win {
     fn dismiss(app: &AppHandle) {
         CYCLER.hide(app);
         let _ = app.emit_to("clipcycle", "clipcycle-cancel", ());
-    }
-
-    /// Presses and releases V. Ctrl is already down under the user's finger, so
-    /// the app in front reads it as a paste.
-    fn paste_key() {
-        let key = |flags| INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: VK_V,
-                    dwFlags: flags,
-                    ..Default::default()
-                },
-            },
-        };
-        let inputs = [key(Default::default()), key(KEYEVENTF_KEYUP)];
-        // SAFETY: two keyboard inputs, sized as SendInput expects.
-        unsafe {
-            SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
-        }
     }
 }
 

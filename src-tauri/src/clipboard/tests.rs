@@ -10,7 +10,9 @@ use std::time::Duration;
 use super::crypto::Cipher;
 use super::history::History;
 use super::memory::{MemoryClipboard, ScriptedClock};
-use super::{ClipSummary, ClipboardSettings, Content, Keychain, Kind, PasteOutcome, color_hex};
+use super::{
+    ClipSummary, ClipboardSettings, Content, Keychain, Kind, PasteKeys, PasteOutcome, color_hex,
+};
 
 const KEY: [u8; 32] = [3; 32];
 /// When each test's clock starts, in seconds since the Unix epoch.
@@ -162,6 +164,11 @@ fn item(history: &History, title: &str) -> ClipSummary {
 
 fn text_of(text: &str) -> Content {
     Content::Text(text.into())
+}
+
+/// One paste sent as the whole shortcut while the clipboard held `text`.
+fn shortcut(text: &str) -> (PasteKeys, Option<Content>) {
+    (PasteKeys::Shortcut, Some(text_of(text)))
 }
 
 /// Enough of a PNG for its size to be read: the signature, then the header chunk.
@@ -807,7 +814,7 @@ fn a_paste_from_the_bar_hides_it_then_sends_the_key_120_ms_later() {
     f.wait(119);
     assert!(f.clipboard.pasted().is_empty());
     f.wait(1);
-    assert_eq!(f.clipboard.pasted(), [Some(text_of("one"))]);
+    assert_eq!(f.clipboard.pasted(), [shortcut("one")]);
 
     // Nothing is put back afterwards, and the paste isn't a new copy.
     f.wait(5000);
@@ -827,7 +834,7 @@ fn text_pasted_from_the_bar_is_recorded_and_sent_120_ms_later() {
     f.wait(119);
     assert!(f.clipboard.pasted().is_empty());
     f.wait(1);
-    assert_eq!(f.clipboard.pasted(), [Some(text_of("🙂"))]);
+    assert_eq!(f.clipboard.pasted(), [shortcut("🙂")]);
     f.wait(5000);
     f.history.poll();
     assert_eq!(f.holds(), Some(text_of("🙂")));
@@ -891,6 +898,45 @@ fn a_paste_that_cannot_be_copied_leaves_the_bar_up_and_sends_nothing() {
     assert_eq!(f.holds(), Some(text_of("on the clipboard")));
 }
 
+// The cycler
+
+#[test]
+fn a_paste_from_the_cycler_sends_v_alone_before_it_returns() {
+    let f = Fixture::new();
+    f.copy("one");
+    f.wait(10_000);
+    f.copy("two");
+    f.wait(10_000);
+    let outcome = f.history.paste_with_ctrl_held(f.item("one").id);
+    assert_eq!(outcome, Ok(PasteOutcome::Pasted));
+    // Ctrl is still down, so there is no wait: the key is out already.
+    assert_eq!(
+        f.clipboard.pasted(),
+        [(PasteKeys::VAlone, Some(text_of("one")))]
+    );
+    assert_eq!(f.clock.waiting(), 0);
+
+    // Nothing is put back, and the paste isn't a new copy.
+    f.wait(5000);
+    f.history.poll();
+    assert_eq!(f.holds(), Some(text_of("one")));
+    assert_eq!(f.titles(), ["one", "two"]);
+    assert_eq!(f.item("one").copies, 1);
+}
+
+#[test]
+fn a_cycler_paste_of_an_item_that_is_gone_sends_nothing() {
+    let f = Fixture::new();
+    f.copy("one");
+    let outcome = f.history.paste_with_ctrl_held(999);
+    assert_eq!(
+        outcome,
+        Err("That item is no longer in your history".into())
+    );
+    assert!(f.clipboard.pasted().is_empty());
+    assert_eq!(f.holds(), Some(text_of("one")));
+}
+
 // Dictation
 
 #[test]
@@ -904,7 +950,7 @@ fn a_dictation_paste_puts_back_what_the_clipboard_held() {
     f.wait(29);
     assert!(f.clipboard.pasted().is_empty());
     f.wait(1);
-    assert_eq!(f.clipboard.pasted(), [Some(text_of("hello there"))]);
+    assert_eq!(f.clipboard.pasted(), [shortcut("hello there")]);
     f.history.poll();
     f.wait(499);
     assert_eq!(f.holds(), Some(text_of("hello there")));
@@ -941,7 +987,7 @@ fn a_copy_made_after_a_dictation_paste_is_not_overwritten() {
     f.copy("copied meanwhile");
     f.wait(5000);
     assert_eq!(f.holds(), Some(text_of("copied meanwhile")));
-    assert_eq!(f.clipboard.pasted(), [Some(text_of("hello there"))]);
+    assert_eq!(f.clipboard.pasted(), [shortcut("hello there")]);
     assert_eq!(
         f.titles(),
         ["copied meanwhile", "hello there", "copied earlier"]
@@ -953,7 +999,7 @@ fn a_dictation_paste_with_nothing_to_put_back_leaves_the_dictation() {
     let f = Fixture::new();
     f.history.paste_dictation("hello there").unwrap();
     f.wait(5000);
-    assert_eq!(f.clipboard.pasted(), [Some(text_of("hello there"))]);
+    assert_eq!(f.clipboard.pasted(), [shortcut("hello there")]);
     assert_eq!(f.holds(), Some(text_of("hello there")));
 }
 

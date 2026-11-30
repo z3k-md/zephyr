@@ -21,7 +21,7 @@ use ::windows::Win32::UI::Input::KeyboardAndMouse::{
 use ::windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 use ::windows::core::PCWSTR;
 
-use super::{Capture, Content, Platform};
+use super::{Capture, Content, PasteKeys, Platform};
 
 pub struct WinClipboard;
 
@@ -498,14 +498,21 @@ impl Platform for WinClipboard {
         true
     }
 
-    fn send_paste(&self) -> Result<(), String> {
-        wait_for_modifiers_up(Duration::from_secs(1));
-        let inputs = [
-            key(VK_CONTROL, false),
-            key(VK_V, false),
-            key(VK_V, true),
-            key(VK_CONTROL, true),
-        ];
+    fn send_paste(&self, keys: PasteKeys) -> Result<(), String> {
+        let inputs = match keys {
+            PasteKeys::Shortcut => {
+                wait_for_modifiers_up(Duration::from_secs(1));
+                vec![
+                    key(VK_CONTROL, false),
+                    key(VK_V, false),
+                    key(VK_V, true),
+                    key(VK_CONTROL, true),
+                ]
+            }
+            // Ctrl stays down under the user's finger, so there is nothing to wait for, and
+            // a Ctrl of our own coming up would leave theirs reading as released.
+            PasteKeys::VAlone => vec![key(VK_V, false), key(VK_V, true)],
+        };
         let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
         if sent as usize == inputs.len() {
             Ok(())

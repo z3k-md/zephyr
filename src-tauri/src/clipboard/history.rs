@@ -15,7 +15,7 @@ use super::crypto::Cipher;
 use super::store::{Saved, Saver, Snapshot, read_saved};
 use super::{
     Capture, ClipDetail, ClipItem, ClipList, ClipSummary, ClipboardSettings, Clock, Content,
-    ImageInfo, Keychain, Kind, PasteOutcome, Platform, color_hex,
+    ImageInfo, Keychain, Kind, PasteKeys, PasteOutcome, Platform, color_hex,
 };
 use crate::util::{LogErr, write_atomic};
 
@@ -65,8 +65,10 @@ enum Put<'a> {
 
 /// How a paste follows what was put on the clipboard.
 struct Paste {
-    /// How long the app in front gets before the paste key goes out.
-    after: Duration,
+    keys: PasteKeys,
+    /// How long the app in front gets before the paste key goes out, from another thread.
+    /// `None` sends the key at once, before the paste returns.
+    after: Option<Duration>,
     /// Whether what the clipboard held before goes back once the paste has been read.
     restore: bool,
 }
@@ -74,13 +76,23 @@ struct Paste {
 impl Paste {
     /// From the bar: the app behind it gets a moment to take focus back.
     const FROM_THE_BAR: Self = Self {
-        after: Duration::from_millis(120),
+        keys: PasteKeys::Shortcut,
+        after: Some(Duration::from_millis(120)),
         restore: false,
     };
     /// Dictation: the app in front never lost focus, and the clipboard is only borrowed.
     const DICTATION: Self = Self {
-        after: Duration::from_millis(30),
+        keys: PasteKeys::Shortcut,
+        after: Some(Duration::from_millis(30)),
         restore: true,
+    };
+    /// From the cycler: the app in front never lost focus and Ctrl is still down under the
+    /// user's finger, so V alone pastes and there is nothing to wait for.
+    #[cfg(any(windows, test))]
+    const WITH_CTRL_HELD: Self = Self {
+        keys: PasteKeys::VAlone,
+        after: None,
+        restore: false,
     };
 }
 
@@ -489,6 +501,13 @@ impl History {
         self.put_and_paste(Put::Text(text), Paste::DICTATION, || {})
     }
 
+    /// Copies an item, then pastes it by sending V alone, at once. For the cycler: its user
+    /// is still holding Ctrl, and the app they are pasting into never lost focus.
+    #[cfg(any(windows, test))]
+    pub fn paste_with_ctrl_held(self: &Arc<Self>, id: u64) -> Result<PasteOutcome, String> {
+        self.put_and_paste(Put::Item { id, plain: false }, Paste::WITH_CTRL_HELD, || {})
+    }
+
     /// Puts an item or some text on the clipboard: every copy Zephyr makes from its history or
     /// of text of its own. Returns the change count of the write.
     fn put(&self, what: Put<'_>) -> Result<i64, String> {
@@ -578,23 +597,25 @@ impl History {
         }
         hide();
         let history = Arc::clone(self);
-        self.clock.after(
-            paste.after,
-            Box::new(move || {
-                if let Err(err) = history.platform.send_paste() {
-                    log::error!("couldn't paste: {err}");
-                    return;
-                }
-                let Some(previous) = previous else {
-                    return;
-                };
-                let later = Arc::clone(&history);
-                history.clock.after(
-                    RESTORE_AFTER,
-                    Box::new(move || later.restore(&previous, written)),
-                );
-            }),
-        );
+        let keys = paste.keys;
+        let send = move || {
+            if let Err(err) = history.platform.send_paste(keys) {
+                log::error!("couldn't paste: {err}");
+                return;
+            }
+            let Some(previous) = previous else {
+                return;
+            };
+            let later = Arc::clone(&history);
+            history.clock.after(
+                RESTORE_AFTER,
+                Box::new(move || later.restore(&previous, written)),
+            );
+        };
+        match paste.after {
+            Some(delay) => self.clock.after(delay, Box::new(send)),
+            None => send(),
+        }
         Ok(PasteOutcome::Pasted)
     }
 
