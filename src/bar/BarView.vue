@@ -172,8 +172,6 @@
   /** What was sent for the reply the rows show, scope bang included, so voice can tell
    *  its results from an earlier search of the same words. */
   const lastTyped = ref('');
-  /** While the box shows words from the mic, bug captures omit that text. */
-  const voiceRedact = ref(false);
   const mode = ref<'search' | 'recent'>('recent');
   const notice = ref<string | null>(null);
   const loadError = ref<string | null>(null);
@@ -410,7 +408,9 @@
 
   function trace(kind: string, data: unknown) {
     if (!capturing.value) return;
-    void captureEvent(kind, voiceRedact.value ? scrubVoice(data) : data).catch(() => undefined);
+    // While the box shows words from the mic, bug captures omit that text.
+    const spoken = voicePhase.value !== 'idle';
+    void captureEvent(kind, spoken ? scrubVoice(data) : data).catch(() => undefined);
   }
   void captureRecording()
     .then((on) => (capturing.value = on))
@@ -1742,7 +1742,6 @@
     lastTyped,
     typedText,
     shortcut: () => snapshot.value?.voice?.shortcut ?? 'ctrl+alt+space',
-    redact: voiceRedact,
     emojiOpen: () => emojiOpen.value,
     pressEnter: () => {
       const event = new KeyboardEvent('keydown', {

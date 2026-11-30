@@ -1,73 +1,191 @@
-import { describe, expect, it } from 'vitest';
-import { dictateHint, listeningCopy, outcomeMessage, smoothLevel, transcriptText } from './dictate';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { effectScope, type EffectScope } from 'vue';
+import { emit } from '@tauri-apps/api/event';
+import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
+import type { DictateOutcome } from '../types';
+import { smoothLevel, usePill, type Pill } from './dictate';
 
-describe('transcriptText', () => {
-  it('keeps the whole transcript, line breaks included', () => {
-    expect(transcriptText('hello')).toBe('hello');
-    expect(transcriptText('one\ntwo\nthree')).toBe('one\ntwo\nthree');
-    expect(transcriptText('hello\n')).toBe('hello\n');
-  });
+// Tauri's mocks stand in for the app: the tests send the events Rust would, and read what
+// the pill would draw after each.
 
-  it('turns Windows and old Mac line endings into one break', () => {
-    expect(transcriptText('a\r\nb\rc')).toBe('a\nb\nc');
-  });
-
-  it('shows nothing for blank input', () => {
-    expect(transcriptText('')).toBe('');
-    expect(transcriptText('   \n  ')).toBe('');
-  });
+let views: EffectScope[] = [];
+beforeEach(() => {
+  vi.stubGlobal('window', { crypto: globalThis.crypto });
+  mockIPC(() => undefined, { shouldMockEvents: true });
+});
+afterEach(() => {
+  for (const view of views) view.stop();
+  views = [];
+  clearMocks();
+  vi.unstubAllGlobals();
 });
 
-describe('dictateHint', () => {
-  it('tells a held shortcut to release', () => {
-    expect(dictateHint('listening', false, false)).toBe('Release to insert');
-    expect(dictateHint('listening', false, true)).toBe('Release to insert');
+/** The pill as its mounted view would have it, once the app is sending its events. */
+async function mount(mac = false): Promise<Pill> {
+  const view = effectScope();
+  views.push(view);
+  const pill = view.run(() => usePill(mac))!;
+  await new Promise((resolve) => setTimeout(resolve));
+  return pill;
+}
+
+type Phase = 'listening' | 'finishing' | 'idle';
+
+const state = (phase: Phase, extra: { latched?: boolean; modelReady?: boolean } = {}) =>
+  emit('dictate-state', { state: phase, latched: false, modelReady: true, ...extra });
+const level = (heard: number) => emit('dictate-level', { level: heard });
+const partial = (text: string) => emit('dictate-partial', { text });
+const done = (outcome: DictateOutcome, message: string | null = null) =>
+  emit('dictate-done', { outcome, message });
+const hidden = () => emit('dictate-hidden');
+
+/** The pill's words at this moment. */
+function drawn(pill: Pill) {
+  return {
+    outcome: pill.outcome.value,
+    live: pill.live.value,
+    standing: pill.standing.value,
+    transcript: pill.transcript.value,
+    hint: pill.hint.value,
+  };
+}
+
+describe('the dictation pill', () => {
+  it('draws nothing before a dictation', async () => {
+    const pill = await mount();
+    expect(pill.live.value).toBe(false);
+    expect(pill.outcome.value).toBeNull();
   });
 
-  it('tells a latched session how to finish, with the keys only Windows has', () => {
-    expect(dictateHint('listening', true, false)).toBe('Enter to insert · Esc to cancel');
-    expect(dictateHint('listening', true, true)).toBe('Press the shortcut again to insert');
+  it('follows a held dictation from listening to inserted', async () => {
+    const pill = await mount();
+    await state('listening', { modelReady: false });
+    expect(drawn(pill)).toEqual({
+      outcome: null,
+      live: true,
+      standing: { text: 'Listening…', note: 'Loading speech model…' },
+      transcript: '',
+      hint: 'Release to insert',
+    });
+
+    // The speech model is ready: the same hold, without the loading line.
+    await state('listening');
+    expect(pill.standing.value).toEqual({ text: 'Listening…', note: null });
+
+    await partial('Dear team');
+    expect(drawn(pill)).toMatchObject({ standing: null, transcript: 'Dear team' });
+
+    await state('finishing');
+    expect(drawn(pill)).toMatchObject({ transcript: 'Dear team', hint: 'Inserting…', live: true });
+
+    await done('pasted');
+    await state('idle');
+    expect(drawn(pill)).toMatchObject({ outcome: 'Inserted', live: false, hint: '' });
+
+    await hidden();
+    expect(drawn(pill)).toMatchObject({ outcome: null, live: false, transcript: '' });
   });
 
-  it('says inserting while the words go out', () => {
-    expect(dictateHint('finishing', false, false)).toBe('Inserting…');
-    expect(dictateHint('finishing', true, true)).toBe('Inserting…');
+  it('tells a tapped dictation how to finish, with the keys only Windows has', async () => {
+    const windows = await mount(false);
+    const mac = await mount(true);
+    await state('listening');
+    expect(windows.hint.value).toBe('Release to insert');
+    expect(mac.hint.value).toBe('Release to insert');
+
+    await state('listening', { latched: true });
+    expect(windows.hint.value).toBe('Enter to insert · Esc to cancel');
+    expect(mac.hint.value).toBe('Press the shortcut again to insert');
+
+    await state('finishing', { latched: true });
+    expect(windows.hint.value).toBe('Inserting…');
+    expect(mac.hint.value).toBe('Inserting…');
   });
 
-  it('is quiet when idle', () => {
-    expect(dictateHint('idle', true, false)).toBe('');
+  it('keeps the whole transcript, with every kind of line ending as one break', async () => {
+    const pill = await mount();
+    await state('listening');
+    await partial('one\ntwo\nthree\n');
+    expect(pill.transcript.value).toBe('one\ntwo\nthree\n');
+    await partial('a\r\nb\rc');
+    expect(pill.transcript.value).toBe('a\nb\nc');
   });
-});
 
-describe('listeningCopy', () => {
-  it('says listening before any words', () => {
-    expect(listeningCopy(true)).toEqual({ text: 'Listening…', note: null });
+  it('goes back to "Listening…" when the words so far are blank', async () => {
+    const pill = await mount();
+    await state('listening');
+    await partial('hello');
+    await partial('   \n  ');
+    expect(pill.transcript.value).toBe('');
+    expect(pill.standing.value).toEqual({ text: 'Listening…', note: null });
   });
 
-  it('adds the model line while the weights are still loading', () => {
-    expect(listeningCopy(false)).toEqual({
-      text: 'Listening…',
-      note: 'Loading speech model…',
+  it.each([
+    ['copied', null, 'Copied: the window changed'],
+    ['needsPermission', null, 'Copied. Allow pasting in Settings'],
+    ['pasted', 'extra', 'Inserted'],
+    ['error', ' No microphone ', 'No microphone'],
+  ] as const)('names the result it keeps on screen: %s', async (outcome, message, line) => {
+    const pill = await mount();
+    await state('listening');
+    await state('finishing');
+    await done(outcome, message);
+    await state('idle');
+    expect(pill.outcome.value).toBe(line);
+    expect(pill.live.value).toBe(false);
+  });
+
+  it.each([
+    ['empty', null],
+    ['cancelled', 'ignored'],
+    ['error', null],
+    ['error', '  '],
+  ] as const)('says nothing new after %s (%s)', async (outcome, message) => {
+    const pill = await mount();
+    await state('listening');
+    await partial('hello');
+    await state('finishing');
+    await done(outcome, message);
+    await state('idle');
+    // What was on screen stays until the window hides.
+    expect(drawn(pill)).toEqual({
+      outcome: null,
+      live: true,
+      standing: null,
+      transcript: 'hello',
+      hint: '',
     });
   });
-});
 
-describe('outcomeMessage', () => {
-  it('names each result the pill keeps on screen', () => {
-    expect(outcomeMessage('pasted', 'extra')).toBe('Inserted');
-    expect(outcomeMessage('copied', null)).toBe('Copied: the window changed');
-    expect(outcomeMessage('needsPermission', null)).toBe('Copied. Allow pasting in Settings');
-    expect(outcomeMessage('error', 'No microphone')).toBe('No microphone');
+  it('starts the next dictation clean, even before the window hid', async () => {
+    const pill = await mount();
+    await state('listening');
+    await partial('first');
+    await state('finishing');
+    await done('pasted');
+    await state('idle');
+
+    await state('listening');
+    expect(drawn(pill)).toEqual({
+      outcome: null,
+      live: true,
+      standing: { text: 'Listening…', note: null },
+      transcript: '',
+      hint: 'Release to insert',
+    });
   });
 
-  it('shows nothing new when the hold was empty or cancelled', () => {
-    expect(outcomeMessage('empty', null)).toBeNull();
-    expect(outcomeMessage('cancelled', 'ignored')).toBeNull();
-  });
-
-  it('stays quiet on an error that has no message', () => {
-    expect(outcomeMessage('error', null)).toBeNull();
-    expect(outcomeMessage('error', '  ')).toBeNull();
+  it('draws the mic level smoothed, and flat unless listening', async () => {
+    const pill = await mount();
+    await level(1);
+    expect(pill.level.value).toBe(0);
+    await state('listening');
+    await level(1);
+    expect(pill.level.value).toBeCloseTo(0.55);
+    await level(0);
+    expect(pill.level.value).toBeCloseTo(0.55 * 0.72);
+    await state('finishing');
+    expect(pill.level.value).toBe(0);
   });
 });
 

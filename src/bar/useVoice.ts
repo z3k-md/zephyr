@@ -1,15 +1,12 @@
 // Hold-to-talk. Rust owns the mic and the model; this shows the words as they arrive
 // and, on release, runs them the way the matching key would.
 
-import { nextTick, onMounted, ref, type Ref } from 'vue';
-import { errorMessage, openUrl, voiceCancel } from '../api';
-import { useEvent } from '../events';
-import type { VoiceFinalPayload } from '../types';
+import { nextTick, ref, watch, type Ref } from 'vue';
+import { errorMessage, openUrl } from '../api';
 import { googleUrl } from './google';
 import type { Lineup } from './lineup';
 import { parseVoice, type VoiceAction } from './voice';
-
-export type VoicePhase = 'idle' | 'listening' | 'finishing';
+import { useHold, type HoldFinal } from './voiceHold';
 
 const HINTS: Record<VoiceAction, string> = {
   type: '',
@@ -55,8 +52,6 @@ export function useVoice(ctx: {
   typedText: () => string;
   /** The saved shortcut, or the default while settings haven't loaded. */
   shortcut: () => string;
-  /** True while the box holds words from the mic, so traces omit them. */
-  redact: Ref<boolean>;
   emojiOpen: () => boolean;
   /** Enter on the view that's up (shell, clipboard, emoji). False if it isn't mounted yet. */
   pressEnter: () => boolean;
@@ -71,23 +66,28 @@ export function useVoice(ctx: {
   /** The bar just started listening; drop a move-cursor left by the held modifier. */
   onListen: () => void;
 }) {
-  const phase = ref<VoicePhase>('idle');
-  const level = ref(0);
-  const modelReady = ref(true);
   const action = ref<VoiceAction>('top');
   const hint = ref(HINTS.top);
-  /** Bumped on each hold and on Esc, so a final from an older hold doesn't run. */
-  let session = 0;
-  /** Esc asked to drop the final that's about to arrive. */
-  let dropFinal = false;
-  /** A final is being applied, so a trailing `idle` event doesn't hide the hint early. */
-  let settling = false;
-
-  function setPhase(next: VoicePhase) {
-    phase.value = next;
-    ctx.redact.value = next !== 'idle';
-    if (next !== 'listening') level.value = 0;
-  }
+  const hold = useHold('bar', {
+    began() {
+      action.value = 'type';
+      hint.value = HINTS.type;
+      ctx.view.value = 'root';
+      ctx.reset();
+      ctx.onListen();
+    },
+    heard: show,
+    final: onFinal,
+  });
+  const { phase, level, modelReady } = hold;
+  // A hold that failed says why.
+  watch(
+    hold.outcome,
+    (ended) => {
+      if (ended?.outcome === 'error') ctx.notice.value = ended.message;
+    },
+    { flush: 'sync' }
+  );
 
   function matchesShortcut(event: KeyboardEvent): boolean {
     const shortcut = ctx.shortcut();
@@ -108,13 +108,7 @@ export function useVoice(ctx: {
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (!event.repeat) {
-        dropFinal = true;
-        session += 1;
-        settling = false;
-        if (phase.value === 'listening') void voiceCancel().catch(() => undefined);
-        setPhase('idle');
-      }
+      if (!event.repeat) hold.cancel();
       return true;
     }
     if (matchesShortcut(event)) {
@@ -133,19 +127,6 @@ export function useVoice(ctx: {
     // instead of being typed in front of a chip that's already showing.
     ctx.scope.value = null;
     ctx.query.value = parsed.query;
-  }
-
-  function begin(ready: boolean) {
-    session += 1;
-    dropFinal = false;
-    settling = false;
-    action.value = 'type';
-    hint.value = HINTS.type;
-    modelReady.value = ready;
-    ctx.view.value = 'root';
-    ctx.reset();
-    setPhase('listening');
-    ctx.onListen();
   }
 
   async function waitForResults() {
@@ -202,88 +183,49 @@ export function useVoice(ctx: {
   }
 
   /** Enter on a view the query already opened (the shell, clipboard, emoji). */
-  async function runViewEnter(mine: number) {
+  async function runViewEnter(final: HoldFinal) {
     const deadline = performance.now() + RESULT_WAIT_MS;
     while (performance.now() < deadline) {
-      if (session !== mine) return;
+      if (final.stale()) return;
       if (ctx.pressEnter()) return;
       await delay(40);
     }
   }
 
-  async function onFinal(payload: VoiceFinalPayload) {
-    const mine = session;
-    if (dropFinal) {
-      dropFinal = false;
-      setPhase('idle');
+  /** The hold's last words. Without a command word they wait in the box for Enter, like
+   *  typed text; with one they run. */
+  function onFinal(final: HoldFinal): void | Promise<void> {
+    const parsed = parseVoice(final.text);
+    action.value = parsed.action;
+    hint.value = HINTS[parsed.action];
+    if (parsed.action === 'cancel') {
+      ctx.reset();
+      ctx.close();
       return;
     }
-    settling = true;
-    try {
-      if (payload.cancelled || !payload.text.trim()) return;
-      const parsed = parseVoice(payload.text);
-      action.value = parsed.action;
-      hint.value = HINTS[parsed.action];
-      if (parsed.action === 'cancel') {
-        ctx.reset();
-        ctx.close();
-        return;
-      }
-      if (!parsed.query.trim()) return;
-      setPhase('finishing');
-      show(payload.text);
-      // Without a command word the words wait in the box for Enter, like typed text.
-      if (parsed.action === 'type') return;
-      // Let the query watch turn a bang into a scope, or open the shell or clipboard.
-      await nextTick();
-      if (session !== mine) return;
-      // An alias (or similar) already took the text and cleared the box.
-      if (!ctx.query.value && ctx.view.value === 'root' && !ctx.emojiOpen()) return;
-      if (parsed.action === 'top' && (ctx.view.value !== 'root' || ctx.emojiOpen())) {
-        await runViewEnter(mine);
-        return;
-      }
-      if (ctx.view.value !== 'root') return;
-      await waitForResults();
-      if (session !== mine) return;
-      if (parsed.action === 'search') await runSearch();
-      else if (parsed.action === 'ask') await runAsk();
-      else await ctx.accept();
-    } finally {
-      if (session === mine) {
-        settling = false;
-        setPhase('idle');
-      }
-    }
+    if (!parsed.query.trim()) return;
+    show(final.text);
+    if (parsed.action === 'type') return;
+    return run(parsed.action, final);
   }
 
-  onMounted(() => {
-    void useEvent('voice-state', ({ state, modelReady: ready }) => {
-      modelReady.value = ready;
-      // Rust repeats `listening` mid-hold once the model has loaded.
-      if (state === 'listening' && phase.value !== 'listening') begin(ready);
-      else if (state === 'finishing') {
-        if (phase.value !== 'idle') setPhase('finishing');
-      } else if (!settling && phase.value !== 'finishing') {
-        setPhase('idle');
-      }
-    });
-    void useEvent('voice-level', (heard) => {
-      if (phase.value !== 'listening') return;
-      const value = heard.level;
-      level.value = Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
-    });
-    void useEvent('voice-partial', (partial) => {
-      if (phase.value === 'idle' || settling) return;
-      show(partial.text);
-    });
-    void useEvent('voice-final', (final) => {
-      void onFinal(final);
-    });
-    void useEvent('voice-error', (error) => {
-      ctx.notice.value = error.message;
-    });
-  });
+  async function run(spoken: VoiceAction, final: HoldFinal) {
+    // Let the query watch turn a bang into a scope, or open the shell or clipboard.
+    await nextTick();
+    if (final.stale()) return;
+    // An alias (or similar) already took the text and cleared the box.
+    if (!ctx.query.value && ctx.view.value === 'root' && !ctx.emojiOpen()) return;
+    if (spoken === 'top' && (ctx.view.value !== 'root' || ctx.emojiOpen())) {
+      await runViewEnter(final);
+      return;
+    }
+    if (ctx.view.value !== 'root') return;
+    await waitForResults();
+    if (final.stale()) return;
+    if (spoken === 'search') await runSearch();
+    else if (spoken === 'ask') await runAsk();
+    else await ctx.accept();
+  }
 
   return { phase, level, modelReady, hint, onKey, matchesShortcut };
 }

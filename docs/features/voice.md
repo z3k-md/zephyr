@@ -11,6 +11,8 @@ code:
   - src/bar/useVoice.ts
   - src/bar/voice.ts
   - src/bar/voice.test.ts
+  - src/bar/voiceHold.ts
+  - src/bar/voiceHold.test.ts
   - src/dictate/**
 ---
 
