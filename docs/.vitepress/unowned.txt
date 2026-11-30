@@ -22,6 +22,7 @@ src/App.vue
 src/api.ts
 src/events*.ts
 src/ipcNames.test.js
+src/live*.ts
 src/types.ts
 src/log*.ts
 src/format*.ts

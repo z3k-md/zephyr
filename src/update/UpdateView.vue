@@ -2,36 +2,27 @@
   import './update.css';
   import { computed, onMounted, onUnmounted, ref } from 'vue';
   import { getVersion } from '@tauri-apps/api/app';
-  import { listen, type UnlistenFn } from '@tauri-apps/api/event';
   import { updateInstallNow, updateLater, updateStatus } from '../api';
-  import type { UpdateStatus } from '../types';
+  import { useLive } from '../live';
 
   // The update card in the screen's corner: the download's progress, then a short countdown
   // to installing, with Install now and Later.
 
-  const status = ref<UpdateStatus | null>(null);
+  const status = useLive('update-status', updateStatus);
   const now = ref(Date.now());
   /** The version running now, shown beside the one being installed. */
   const running = ref('');
-  let unlisten: UnlistenFn | null = null;
   let clock = 0;
 
-  onMounted(async () => {
+  onMounted(() => {
     document.documentElement.classList.add('update-page');
     void getVersion()
       .then((version) => (running.value = version))
       .catch(() => undefined);
-    unlisten = await listen<UpdateStatus>('update-status', (event) => {
-      status.value = event.payload;
-    });
-    status.value = (await updateStatus().catch(() => null)) ?? status.value;
     clock = window.setInterval(() => (now.value = Date.now()), 100);
   });
 
-  onUnmounted(() => {
-    unlisten?.();
-    window.clearInterval(clock);
-  });
+  onUnmounted(() => window.clearInterval(clock));
 
   function megabytes(bytes: number) {
     return (bytes / 1024 / 1024).toFixed(1);

@@ -1,26 +1,16 @@
-import { onMounted, onUnmounted, ref } from 'vue';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { ref } from 'vue';
 import { weather } from '../api';
+import { useLive } from '../live';
 import type { Forecast, WeatherUnit } from '../types';
 
 // Weather for the footer and the weather card. Rust fetches it in the background (every
 // 30 minutes) and sends each new one; it's all metric there, and shown in °F and mph when
 // that's picked in Settings › Weather, or is the local way.
 
-/** The last forecast, kept current from the `weather` events. */
+/** The last forecast, kept current from the `weather` events; null when there's no place
+ *  to show weather for. */
 export function useWeather() {
-  const forecast = ref<Forecast | null>(null);
-  let unlisten: UnlistenFn | null = null;
-  onMounted(async () => {
-    forecast.value = await weather().catch(() => null);
-    // Null when there's no place to show weather for any more.
-    unlisten = await listen<Forecast | null>(
-      'weather',
-      (event) => (forecast.value = event.payload)
-    );
-  });
-  onUnmounted(() => unlisten?.());
-  return forecast;
+  return useLive('weather', weather);
 }
 
 const IMPERIAL_REGIONS = ['US', 'LR', 'MM'];

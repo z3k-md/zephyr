@@ -1,7 +1,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { nowPlaying, nowPlayingControl, nowPlayingFocus } from '../api';
-import type { MediaControl, NowPlaying } from '../types';
+import { useLive } from '../live';
+import type { MediaControl } from '../types';
 
 /** How long a paused song stays in the bar. */
 const LINGER_MS = 2 * 60 * 1000;
@@ -12,29 +12,24 @@ const LINGER_MS = 2 * 60 * 1000;
  * the last couple of minutes.
  */
 export function useNowPlaying() {
-  const track = ref<NowPlaying | null>(null);
   const now = ref(Date.now());
-  let unlisten: UnlistenFn | null = null;
+  const track = useLive('nowplaying', nowPlaying, {
+    merge(next, before) {
+      now.value = Date.now();
+      // A song that was playing a moment ago counts from now, so pausing never hides it.
+      if (next && !next.playing && before?.playing && before.sourceApp === next.sourceApp) {
+        next.lastPlayedAt = Math.max(next.lastPlayedAt ?? 0, now.value);
+      }
+      return next;
+    },
+  });
   let clock = 0;
   let recheck = 0;
   /** The second hand for the position, running only while a song plays in the shown bar. */
   let ticker = 0;
   let awake = false;
 
-  onMounted(async () => {
-    track.value = await nowPlaying().catch(() => null);
-    unlisten = await listen<NowPlaying | null>('nowplaying', (event) => {
-      now.value = Date.now();
-      const before = track.value;
-      const next = event.payload;
-      // A song that was playing a moment ago counts from now, so pausing never hides it.
-      if (next && !next.playing && before?.playing && before.sourceApp === next.sourceApp) {
-        next.lastPlayedAt = Math.max(next.lastPlayedAt ?? 0, now.value);
-      }
-      track.value = next;
-    });
-    resume();
-  });
+  onMounted(resume);
 
   // The clock only matters while the bar shows; the bar pauses it while hidden.
   function pause() {
@@ -63,7 +58,6 @@ export function useNowPlaying() {
   watch(() => [track.value?.playing, track.value?.positionMs], tick);
 
   onUnmounted(() => {
-    unlisten?.();
     window.clearInterval(clock);
     window.clearInterval(ticker);
     window.clearTimeout(recheck);

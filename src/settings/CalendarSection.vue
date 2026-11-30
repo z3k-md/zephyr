@@ -1,6 +1,5 @@
 <script setup lang="ts">
-  import { computed, onMounted, onUnmounted, ref } from 'vue';
-  import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+  import { computed, ref } from 'vue';
   import {
     calendarAddFeed,
     calendarAgenda,
@@ -9,41 +8,27 @@
     calendarRenameFeed,
     errorMessage,
   } from '../api';
-  import type { Agenda, CalendarFeed, Snapshot } from '../types';
+  import { useLive } from '../live';
+  import type { CalendarFeed, Snapshot } from '../types';
 
   // Settings › Calendar: named iCal feeds. The link is a secret, so it goes to the keychain
   // and is not shown again. The name, color and order stay in settings.
   const props = defineProps<{ snapshot: Snapshot }>();
   const emit = defineEmits<{ apply: [snapshot: Snapshot] }>();
 
-  const agenda = ref<Agenda | null>(null);
+  const agenda = useLive('calendar', calendarAgenda);
   const name = ref('');
   const link = ref('');
   const busy = ref(false);
   const error = ref<string | null>(null);
   const editing = ref<string | null>(null);
   const editName = ref('');
-  let unlisten: UnlistenFn | null = null;
 
   const feeds = computed(() =>
     [...(props.snapshot.calendarFeeds ?? [])].sort(
       (a, b) => a.order - b.order || a.name.localeCompare(b.name)
     )
   );
-
-  onMounted(async () => {
-    // Listen first. A refresh that lands while the first fetch is still out has
-    // to win; that fetch's reply is already older.
-    let seen = 0;
-    unlisten = await listen<Agenda>('calendar', (event) => {
-      seen += 1;
-      agenda.value = event.payload;
-    });
-    const before = seen;
-    const first = await calendarAgenda().catch(() => null);
-    if (seen === before) agenda.value = first;
-  });
-  onUnmounted(() => unlisten?.());
 
   function status(feed: CalendarFeed): string {
     const live = agenda.value?.feeds.find((item) => item.id === feed.id);
