@@ -1,28 +1,13 @@
 //! Clipboard history's commands. Each one that reads or changes the history runs on a
 //! blocking thread, never the main one: see the note on threads in `crate::clipboard`.
 
-use std::time::Duration;
-
 use tauri::AppHandle;
 
-use super::{blocking, publish};
+use super::{blocking, on_main, publish};
 use crate::clipboard;
 use crate::shortcut;
 use crate::state::Persisted;
 use crate::window;
-
-/// Runs `work` on the main thread, where the bar is shown and hidden, and waits for it.
-fn on_main(app: &AppHandle, work: fn(&AppHandle)) {
-    let (done, finished) = std::sync::mpsc::channel();
-    let handle = app.clone();
-    let queued = app.run_on_main_thread(move || {
-        work(&handle);
-        let _ = done.send(());
-    });
-    if queued.is_ok() {
-        let _ = finished.recv_timeout(Duration::from_secs(1));
-    }
-}
 
 #[tauri::command]
 pub async fn clip_list(query: String, filter: String) -> clipboard::ClipList {

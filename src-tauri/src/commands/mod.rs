@@ -42,6 +42,20 @@ async fn blocking<T: Send + 'static>(
         .map_err(|err| err.to_string())?
 }
 
+/// Runs `work` on the main thread, where the bar is shown and hidden, and waits for it. For
+/// a command on a blocking thread whose next step needs the bar to have gone.
+fn on_main(app: &AppHandle, work: fn(&AppHandle)) {
+    let (done, finished) = std::sync::mpsc::channel();
+    let handle = app.clone();
+    let queued = app.run_on_main_thread(move || {
+        work(&handle);
+        let _ = done.send(());
+    });
+    if queued.is_ok() {
+        let _ = finished.recv_timeout(std::time::Duration::from_secs(1));
+    }
+}
+
 /// Sends every window the saved settings, after a write, and answers with them for the
 /// command to answer its page with. Windows hear of writes in the order they were made
 /// (see `crate::saved`).
