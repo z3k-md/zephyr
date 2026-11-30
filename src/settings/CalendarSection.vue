@@ -6,21 +6,19 @@
     calendarMoveFeed,
     calendarRemoveFeed,
     calendarRenameFeed,
-    errorMessage,
   } from '../api';
   import { useLive } from '../live';
   import type { CalendarFeed, Snapshot } from '../types';
+  import { saves } from './saves';
 
   // Settings › Calendar: named iCal feeds. The link is a secret, so it goes to the keychain
   // and is not shown again. The name, color and order stay in settings.
   const props = defineProps<{ snapshot: Snapshot }>();
-  const emit = defineEmits<{ apply: [snapshot: Snapshot] }>();
+  const { busy, error, save } = saves();
 
   const agenda = useLive('calendar', calendarAgenda);
   const name = ref('');
   const link = ref('');
-  const busy = ref(false);
-  const error = ref<string | null>(null);
   const editing = ref<string | null>(null);
   const editName = ref('');
 
@@ -42,24 +40,12 @@
       : `Updated ${when.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`;
   }
 
-  async function save(request: Promise<Snapshot>) {
-    busy.value = true;
-    try {
-      emit('apply', await request);
-      error.value = null;
-    } catch (err) {
-      error.value = errorMessage(err);
-    } finally {
-      busy.value = false;
-    }
-  }
-
   function add() {
     const title = name.value.trim();
     const url = link.value.trim();
     if (!title || !url) return;
-    void save(calendarAddFeed(title, url)).then(() => {
-      if (!error.value) {
+    void save(() => calendarAddFeed(title, url)).then((added) => {
+      if (added) {
         name.value = '';
         link.value = '';
       }
@@ -70,7 +56,7 @@
     const title = editName.value.trim();
     editing.value = null;
     if (!title || title === feed.name) return;
-    void save(calendarRenameFeed(feed.id, title));
+    void save(() => calendarRenameFeed(feed.id, title));
   }
 </script>
 
@@ -122,14 +108,14 @@
           <button
             type="button"
             :disabled="busy || index === 0"
-            @click="save(calendarMoveFeed(feed.id, true))"
+            @click="save(() => calendarMoveFeed(feed.id, true))"
           >
             Up
           </button>
           <button
             type="button"
             :disabled="busy || index === feeds.length - 1"
-            @click="save(calendarMoveFeed(feed.id, false))"
+            @click="save(() => calendarMoveFeed(feed.id, false))"
           >
             Down
           </button>
@@ -145,7 +131,7 @@
             Rename
           </button>
           <button v-else type="button" :disabled="busy" @click="rename(feed)">Save</button>
-          <button type="button" :disabled="busy" @click="save(calendarRemoveFeed(feed.id))">
+          <button type="button" :disabled="busy" @click="save(() => calendarRemoveFeed(feed.id))">
             Remove
           </button>
         </span>

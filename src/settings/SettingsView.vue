@@ -67,6 +67,7 @@
   import { vTip } from '../tip';
   import ShortcutsSection from './ShortcutsSection.vue';
   import BootChoice from './BootChoice.vue';
+  import { saved } from './saves';
   import WeatherSection from './WeatherSection.vue';
   import FocusSection from './FocusSection.vue';
   import CalendarSection from './CalendarSection.vue';
@@ -92,6 +93,8 @@
   const formError = ref<string | null>(null);
   const updateMessage = ref<string | null>(null);
   const busy = ref(false);
+  // A save going through from anywhere in the window clears the notice above the page.
+  watch(saved, () => (formError.value = null), { flush: 'sync' });
 
   const fileStatus = ref<FileIndexStatus | null>(null);
   const newRoot = ref('');
@@ -1471,7 +1474,6 @@
         v-if="snapshot"
         v-show="!search && active === 'weather'"
         :snapshot="snapshot"
-        @apply="apply"
       />
       <FocusSection
         v-if="snapshot"
@@ -1483,7 +1485,6 @@
         v-if="snapshot"
         v-show="!search && active === 'calendar'"
         :snapshot="snapshot"
-        @apply="apply"
       />
       <ShortcutsSection
         v-if="snapshot"

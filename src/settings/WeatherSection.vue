@@ -1,7 +1,6 @@
 <script setup lang="ts">
   import { computed, ref, watch } from 'vue';
   import {
-    errorMessage,
     saveWeatherByIp,
     saveWeatherPlace,
     saveWeatherUnit,
@@ -11,11 +10,12 @@
   import InfoTip from '../components/InfoTip.vue';
   import { pickedUnit, regionUnit, useWeather } from '../bar/weather';
   import type { Place, Snapshot, WeatherUnit } from '../types';
+  import { saves } from './saves';
 
   // Settings › Weather: where it's for, a city found as it's typed or automatic (where the
   // internet connection says the computer is), and Fahrenheit or Celsius.
   const props = defineProps<{ snapshot: Snapshot }>();
-  const emit = defineEmits<{ apply: [snapshot: Snapshot] }>();
+  const { busy, error, save } = saves();
 
   const UNITS: { id: WeatherUnit; label: string }[] = [
     { id: 'f', label: '°F' },
@@ -43,8 +43,6 @@
   const found = ref<Place[]>([]);
   const highlighted = ref(0);
   const open = ref(false);
-  const busy = ref(false);
-  const error = ref<string | null>(null);
   let timer = 0;
   let asked = 0;
   /** Matches by text, so going back to a text shows them at once. */
@@ -79,22 +77,10 @@
     }, 120);
   }
 
-  async function save(request: Promise<Snapshot>) {
-    busy.value = true;
-    try {
-      emit('apply', await request);
-      error.value = null;
-    } catch (err) {
-      error.value = errorMessage(err);
-    } finally {
-      busy.value = false;
-    }
-  }
-
   function choose(place: Place | null) {
     open.value = false;
     found.value = [];
-    void save(saveWeatherPlace(place));
+    void save(() => saveWeatherPlace(place));
   }
 
   function onKey(event: KeyboardEvent) {
@@ -177,7 +163,7 @@
         type="checkbox"
         :checked="snapshot.weatherByIp"
         :disabled="busy"
-        @change="save(saveWeatherByIp(!snapshot.weatherByIp))"
+        @change="save((settings) => saveWeatherByIp(!settings.weatherByIp))"
       />
       Locate by IP address
       <InfoTip
@@ -199,7 +185,7 @@
           :class="{ chosen: unit === option.id }"
           :aria-checked="unit === option.id"
           :disabled="busy"
-          @click="save(saveWeatherUnit(option.id))"
+          @click="save(() => saveWeatherUnit(option.id))"
         >
           {{ option.label }}
         </button>
