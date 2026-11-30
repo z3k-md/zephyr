@@ -10,6 +10,8 @@ use std::time::Duration;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Sample, SampleFormat, SizedSample, Stream};
 
+use super::ports::Mic;
+
 /// Speech model sample rate.
 pub const TARGET_RATE: u32 = 16_000;
 /// One meter frame: 50 ms at 16 kHz, which is 20 updates a second.
@@ -199,15 +201,6 @@ impl Capture {
         f32::from_bits(self.shared.level.load(Ordering::Relaxed))
     }
 
-    pub fn len(&self) -> usize {
-        lock(&self.shared.samples).len()
-    }
-
-    /// A copy of what has been recorded so far. The stream keeps going.
-    pub fn snapshot(&self) -> Vec<f32> {
-        lock(&self.shared.samples).clone()
-    }
-
     /// Borrows the recorded samples. The stream keeps going.
     pub fn with_samples<R>(&self, body: impl FnOnce(&[f32]) -> R) -> R {
         body(&lock(&self.shared.samples))
@@ -235,6 +228,42 @@ impl Drop for Capture {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|err| err.into_inner())
+}
+
+/// The app's microphone: the one [`Capture`] that is open, if any. Any thread may close it,
+/// so the device stops on the thread that saw the key come up.
+#[derive(Default)]
+pub(super) struct Microphone {
+    open: Mutex<Option<Capture>>,
+}
+
+impl Mic for Microphone {
+    fn open(&self, longest_hold: Duration) -> Result<(), String> {
+        let capture = Capture::open(longest_hold)?;
+        *lock(&self.open) = Some(capture);
+        Ok(())
+    }
+
+    fn close(&self) -> Option<Vec<f32>> {
+        // Taken out first, so nothing waits on the slot while the device stops.
+        let capture = lock(&self.open).take();
+        capture.map(Capture::into_samples)
+    }
+
+    fn take_error(&self) -> Option<String> {
+        lock(&self.open).as_ref().and_then(Capture::take_error)
+    }
+
+    fn level(&self) -> Option<f32> {
+        lock(&self.open).as_ref().map(Capture::level)
+    }
+
+    fn with_samples<R>(&self, body: impl FnOnce(&[f32]) -> R) -> R {
+        match lock(&self.open).as_ref() {
+            Some(capture) => capture.with_samples(body),
+            None => body(&[]),
+        }
+    }
 }
 
 struct Callback {

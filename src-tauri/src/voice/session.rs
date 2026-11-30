@@ -1,7 +1,6 @@
-//! Hold-to-talk. A control thread owns the microphone and the timers. A second thread owns
-//! the [`Engine`]: it loads the model and is the only caller of `transcribe`, which is what
-//! the engine asks for. Recording starts on key down, while that load is still running, so the
-//! start of the sentence is not dropped.
+//! Hold-to-talk. A control thread owns the microphone and the timers. The model runs on
+//! [`SpeechThread`]'s own thread. Recording starts on key down, while the model is still
+//! loading, so the start of the sentence is not dropped.
 //!
 //! Partials and the final pass see the speech gate's trimmed buffer, not the raw hold.
 //! A partial runs only when that buffer gains speech; trailing silence does not start one.
@@ -13,7 +12,6 @@
 //! Dictation shares this worker and the one-hold rule. It never opens the bar. A press of
 //! either shortcut during a hold is ignored, except the press that ends a latched dictation.
 
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -21,12 +19,12 @@ use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::capture::Capture;
-use super::model;
+use super::capture::Microphone;
+use super::engine::SpeechThread;
+use super::model_installed;
+use super::ports::{Mic, NOT_INSTALLED, Reply, Speech};
 use super::vad::{self, SpeechCursor, SpeechGate};
-use super::{model_installed, model_path};
 use crate::state::AppState;
-use crate::voice::Engine;
 use crate::{shortcut, window};
 
 pub const SAMPLE_RATE: u32 = 16_000;
@@ -273,14 +271,6 @@ enum Gate {
     NoModel,
 }
 
-enum Store {
-    Kept,
-    /// Release won the race and this capture was never published. The caller still has it.
-    Closed(Capture),
-    /// Release already took the buffer out of the slot.
-    Taken,
-}
-
 enum Arm {
     Clear,
     Held { at: Instant },
@@ -295,7 +285,7 @@ enum HeldRelease {
 
 struct Live {
     stop: AtomicBool,
-    capture: Mutex<Option<Capture>>,
+    mic: Microphone,
     /// Which shortcut owns the microphone. Claimed on the press thread so the other
     /// shortcut's release cannot close it.
     hold: AtomicU8,
@@ -312,81 +302,10 @@ impl Live {
         self.stop.load(Ordering::SeqCst)
     }
 
-    /// Sets the stop flag and takes the stream, so the device closes on the calling thread.
+    /// Sets the stop flag and closes the microphone on the calling thread.
     fn request_stop(&self) -> Option<Vec<f32>> {
         self.stop.store(true, Ordering::SeqCst);
-        self.capture
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .take()
-            .map(Capture::into_samples)
-    }
-
-    fn store(&self, capture: Capture) -> Store {
-        if self.stopped() {
-            return Store::Closed(capture);
-        }
-        {
-            let mut slot = self.capture.lock().unwrap_or_else(|err| err.into_inner());
-            if self.stopped() {
-                return Store::Closed(capture);
-            }
-            *slot = Some(capture);
-        }
-        if self.stopped() {
-            return match self
-                .capture
-                .lock()
-                .unwrap_or_else(|err| err.into_inner())
-                .take()
-            {
-                Some(capture) => Store::Closed(capture),
-                None => Store::Taken,
-            };
-        }
-        Store::Kept
-    }
-
-    fn len(&self) -> usize {
-        self.capture
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .as_ref()
-            .map(Capture::len)
-            .unwrap_or(0)
-    }
-
-    fn snapshot(&self) -> Vec<f32> {
-        self.capture
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .as_ref()
-            .map(Capture::snapshot)
-            .unwrap_or_default()
-    }
-
-    fn with_samples<R>(&self, body: impl FnOnce(&[f32]) -> R) -> R {
-        let slot = self.capture.lock().unwrap_or_else(|err| err.into_inner());
-        match slot.as_ref() {
-            Some(capture) => capture.with_samples(body),
-            None => body(&[]),
-        }
-    }
-
-    fn level(&self) -> Option<f32> {
-        self.capture
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .as_ref()
-            .map(Capture::level)
-    }
-
-    fn take_error(&self) -> Option<String> {
-        self.capture
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .as_ref()
-            .and_then(Capture::take_error)
+        self.mic.close()
     }
 
     fn try_claim(&self, mode: u8) -> bool {
@@ -459,36 +378,14 @@ struct Handle {
 
 enum Cmd {
     Press,
-    Release {
-        samples: Option<Vec<f32>>,
-    },
+    Release { samples: Option<Vec<f32>> },
     DictatePress,
-    DictateRelease {
-        samples: Option<Vec<f32>>,
-    },
+    DictateRelease { samples: Option<Vec<f32>> },
     DictateLatch,
-    DictateStop {
-        samples: Option<Vec<f32>>,
-    },
+    DictateStop { samples: Option<Vec<f32>> },
     Cancel,
-    Unload {
-        done: Sender<()>,
-    },
-    Loaded {
-        generation: u64,
-        result: Result<(), String>,
-    },
-    Transcript {
-        id: u64,
-        result: Result<String, String>,
-    },
-    Unloaded,
-}
-
-enum EngineCmd {
-    Load { generation: u64, dir: PathBuf },
-    Transcribe { id: u64, samples: Vec<f32> },
-    Unload,
+    Unload { done: Sender<()> },
+    Speech(Reply),
 }
 
 struct Pending {
@@ -518,7 +415,7 @@ struct InflightPass {
 struct Worker {
     app: AppHandle,
     rx: Receiver<Cmd>,
-    engine_tx: Sender<EngineCmd>,
+    speech: SpeechThread,
     live: Arc<Live>,
     phase: Phase,
     model_ready: bool,
@@ -568,21 +465,18 @@ enum HoldMode {
 fn handle(app: &AppHandle) -> &'static Handle {
     SESSION.get_or_init(|| {
         let (tx, rx) = mpsc::channel();
-        let (engine_tx, engine_rx) = mpsc::channel();
         let to_worker = tx.clone();
-        std::thread::Builder::new()
-            .name("voice-model".into())
-            .spawn(move || engine_thread(engine_rx, to_worker))
-            .expect("voice model thread");
+        let speech = SpeechThread::spawn(move |reply| {
+            let _ = to_worker.send(Cmd::Speech(reply));
+        });
         let live = Arc::new(Live {
             stop: AtomicBool::new(false),
-            capture: Mutex::new(None),
+            mic: Microphone::default(),
             hold: AtomicU8::new(HOLD_IDLE),
             latched: AtomicBool::new(false),
             arm: Mutex::new(Arm::Clear),
         });
         let worker_live = Arc::clone(&live);
-        let worker_tx = engine_tx;
         let worker_app = app.clone();
         std::thread::Builder::new()
             .name("voice".into())
@@ -590,7 +484,7 @@ fn handle(app: &AppHandle) -> &'static Handle {
                 Worker {
                     app: worker_app,
                     rx,
-                    engine_tx: worker_tx,
+                    speech,
                     live: worker_live,
                     phase: Phase::Idle,
                     model_ready: false,
@@ -631,40 +525,6 @@ fn handle(app: &AppHandle) -> &'static Handle {
             .expect("voice thread");
         Handle { tx, live }
     })
-}
-
-fn engine_thread(rx: Receiver<EngineCmd>, tx: Sender<Cmd>) {
-    let mut engine: Option<Engine> = None;
-    while let Ok(cmd) = rx.recv() {
-        match cmd {
-            EngineCmd::Load { generation, dir } => {
-                let result = if engine.is_some() {
-                    Ok(())
-                } else {
-                    match Engine::load(&dir) {
-                        Ok(loaded) => {
-                            engine = Some(loaded);
-                            Ok(())
-                        }
-                        Err(err) => Err(err),
-                    }
-                };
-                let _ = tx.send(Cmd::Loaded { generation, result });
-            }
-            EngineCmd::Transcribe { id, samples } => {
-                let result = match engine.as_mut() {
-                    Some(engine) => engine.transcribe(&samples),
-                    None => Err("speech model is not loaded".to_string()),
-                };
-                // `samples` drops here. The text is not logged.
-                let _ = tx.send(Cmd::Transcript { id, result });
-            }
-            EngineCmd::Unload => {
-                engine = None;
-                let _ = tx.send(Cmd::Unloaded);
-            }
-        }
-    }
 }
 
 impl Worker {
@@ -711,9 +571,11 @@ impl Worker {
                 }
                 self.request_unload(Some(done));
             }
-            Cmd::Loaded { generation, result } => self.on_loaded(generation, result),
-            Cmd::Transcript { id, result } => self.on_transcript(id, result),
-            Cmd::Unloaded => {
+            Cmd::Speech(Reply::Loaded { generation, result }) => {
+                self.on_loaded(generation, result);
+            }
+            Cmd::Speech(Reply::Transcript { id, result }) => self.on_transcript(id, result),
+            Cmd::Speech(Reply::Unloaded) => {
                 if let Some(done) = self.unload_waiter.take() {
                     let _ = done.send(());
                 }
@@ -746,7 +608,7 @@ impl Worker {
             }
             Gate::NoModel => {
                 window::show_bar(&self.app);
-                self.fail_hold("The speech model isn't installed.".to_string());
+                self.fail_hold(NOT_INSTALLED.to_string());
                 return;
             }
             Gate::Go => {}
@@ -787,17 +649,20 @@ impl Worker {
             "voice listening, model {}",
             if self.model_ready { "ready" } else { "loading" }
         );
-        let capture = match Capture::open(HOLD_CAP) {
-            Ok(capture) => capture,
-            Err(message) => {
-                self.fail_hold(message);
-                return;
-            }
-        };
-        match self.live.store(capture) {
-            Store::Kept => {}
-            Store::Closed(capture) => self.begin_finish(capture.into_samples(), false),
-            Store::Taken => {}
+        self.open_mic(HOLD_CAP);
+    }
+
+    /// Opens the microphone for a hold of up to `longest_hold`. A release that landed while
+    /// the device was starting closes it again here, unless that release already has.
+    fn open_mic(&mut self, longest_hold: Duration) {
+        if let Err(message) = self.live.mic.open(longest_hold) {
+            self.fail_hold(message);
+            return;
+        }
+        if self.live.stopped()
+            && let Some(samples) = self.live.mic.close()
+        {
+            self.begin_finish(samples, false);
         }
     }
 
@@ -838,14 +703,14 @@ impl Worker {
     }
 
     fn tick_listen(&mut self) {
-        if let Some(err) = self.live.take_error() {
+        if let Some(err) = self.live.mic.take_error() {
             self.fail_hold(err);
             return;
         }
         self.observe_live();
         if self.last_level_at.elapsed() >= LEVEL_EVERY {
             self.last_level_at = Instant::now();
-            if let Some(level) = self.live.level() {
+            if let Some(level) = self.live.mic.level() {
                 self.emit_level(level);
             }
         }
@@ -879,7 +744,7 @@ impl Worker {
 
     fn observe_live(&mut self) {
         let live = Arc::clone(&self.live);
-        live.with_samples(|audio| self.gate.observe(audio));
+        live.mic.with_samples(|audio| self.gate.observe(audio));
     }
 
     fn maybe_partial(&mut self) {
@@ -887,7 +752,9 @@ impl Worker {
             self.maybe_dictate_partial();
             return;
         }
-        let input_len = self.gate.model_input_len(self.live.len());
+        let input_len = self
+            .gate
+            .model_input_len(self.live.mic.with_samples(<[f32]>::len));
         if !should_start_partial(
             self.model_ready,
             self.pass_running,
@@ -903,7 +770,7 @@ impl Worker {
             self.last_partial_at = Instant::now();
             return;
         }
-        let audio = self.live.snapshot();
+        let audio = self.live.mic.with_samples(<[f32]>::to_vec);
         self.gate.observe(&audio);
         let input = self.gate.model_input(&audio);
         if input.len() < samples_for(MIN_PARTIAL) {
@@ -1054,14 +921,10 @@ impl Worker {
             "voice queued {} pass, {count} samples",
             if final_pass { "final" } else { "partial" }
         );
-        if self
-            .engine_tx
-            .send(EngineCmd::Transcribe { id, samples })
-            .is_err()
-        {
+        if let Err(message) = self.speech.transcribe(id, samples) {
             self.pass_running = false;
             self.inflight = None;
-            self.fail_hold("Speech model stopped.".to_string());
+            self.fail_hold(message);
             return;
         }
         self.passes_run = self.passes_run.saturating_add(1);
@@ -1229,27 +1092,11 @@ impl Worker {
     }
 
     fn start_load(&mut self) {
-        let dir = match model_path() {
-            Ok(dir) if model::installed(&dir) => dir,
-            Ok(_) => {
-                self.fail_hold("The speech model isn't installed.".to_string());
-                return;
-            }
-            Err(err) => {
-                self.fail_hold(err);
-                return;
-            }
-        };
         self.load_gen = self.load_gen.wrapping_add(1);
         self.loading = true;
-        let generation = self.load_gen;
-        if self
-            .engine_tx
-            .send(EngineCmd::Load { generation, dir })
-            .is_err()
-        {
+        if let Err(message) = self.speech.load(self.load_gen) {
             self.loading = false;
-            self.fail_hold("Speech model stopped.".to_string());
+            self.fail_hold(message);
         }
     }
 
@@ -1270,7 +1117,7 @@ impl Worker {
         self.load_gen = self.load_gen.wrapping_add(1);
         self.loading = false;
         self.model_ready = false;
-        if self.engine_tx.send(EngineCmd::Unload).is_err() {
+        if self.speech.unload().is_err() {
             if let Some(waiter) = waiter {
                 let _ = waiter.send(());
             }
@@ -1313,7 +1160,7 @@ impl Worker {
             }
             Gate::NoModel => {
                 crate::dictate_window::show(&self.app, self.target);
-                self.fail_hold("The speech model isn't installed.".to_string());
+                self.fail_hold(NOT_INSTALLED.to_string());
                 return;
             }
             Gate::Go => {}
@@ -1345,18 +1192,7 @@ impl Worker {
             if self.model_ready { "ready" } else { "loading" },
             self.latched
         );
-        let capture = match Capture::open(DICTATE_CAP) {
-            Ok(capture) => capture,
-            Err(message) => {
-                self.fail_hold(message);
-                return;
-            }
-        };
-        match self.live.store(capture) {
-            Store::Kept => {}
-            Store::Closed(capture) => self.begin_finish(capture.into_samples(), false),
-            Store::Taken => {}
-        }
+        self.open_mic(DICTATE_CAP);
     }
 
     fn begin_dictate(&mut self) {
@@ -1441,7 +1277,7 @@ impl Worker {
         }
         // Only the open window is copied; the hold can run to ten minutes.
         let live = Arc::clone(&self.live);
-        let input = live.with_samples(|audio| {
+        let input = live.mic.with_samples(|audio| {
             self.gate.observe(audio);
             vad::model_input_span(audio, &self.gate.segments(), self.window_start, audio.len())
         });
@@ -1461,7 +1297,7 @@ impl Worker {
     }
 
     fn window_input_len(&self) -> usize {
-        let len = self.live.len();
+        let len = self.live.mic.with_samples(<[f32]>::len);
         vad::model_input_span_len(len, &self.gate.segments(), self.window_start, len)
     }
 
@@ -1474,7 +1310,7 @@ impl Worker {
         let live = Arc::clone(&self.live);
         let window_start = self.window_start;
         let gate = &self.gate;
-        let Some((cut, input)) = live.with_samples(|audio| {
+        let Some((cut, input)) = live.mic.with_samples(|audio| {
             let cut = vad::commit_point(audio, window_start, gate.closed(), gate.open())?;
             (cut.end > window_start).then(|| {
                 let input = vad::model_input_span(audio, &gate.segments(), window_start, cut.end);

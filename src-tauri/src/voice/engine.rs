@@ -5,15 +5,17 @@
 //! for the process; a second one fails, so later loads reuse the first. The encoder
 //! runs on the CPU execution provider.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
 
 use parakeet_rs::ort::environment::Environment;
 use parakeet_rs::{ExecutionConfig, ExecutionProvider, ParakeetTDT, TimestampMode, Transcriber};
 
-use crate::voice::model;
+use super::ports::{NOT_INSTALLED, Reply, SPEECH_STOPPED, Speech};
+use crate::voice::{model, model_path};
 
 /// A loaded Parakeet TDT model. `Send`, and meant to be used from one worker thread.
 pub struct Engine {
@@ -138,6 +140,88 @@ impl Drop for Engine {
             .is_some_and(|record| record.token == self.token)
         {
             *slot = None;
+        }
+    }
+}
+
+enum Request {
+    Load { generation: u64, dir: PathBuf },
+    Transcribe { id: u64, samples: Vec<f32> },
+    Unload,
+}
+
+/// The app's speech model: a thread that owns the [`Engine`]. It loads the model and is
+/// the only caller of `transcribe`, which is what the engine asks for.
+pub(super) struct SpeechThread {
+    requests: Sender<Request>,
+}
+
+impl SpeechThread {
+    /// Starts the thread. Every answer is handed to `reply` on it.
+    pub(super) fn spawn(reply: impl FnMut(Reply) + Send + 'static) -> Self {
+        let (requests, incoming) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("voice-model".into())
+            .spawn(move || serve(incoming, reply))
+            .expect("voice model thread");
+        Self { requests }
+    }
+
+    fn send(&self, request: Request) -> Result<(), String> {
+        self.requests
+            .send(request)
+            .map_err(|_| SPEECH_STOPPED.to_string())
+    }
+}
+
+impl Speech for SpeechThread {
+    fn load(&self, generation: u64) -> Result<(), String> {
+        let dir = model_path()?;
+        if !model::installed(&dir) {
+            return Err(NOT_INSTALLED.to_string());
+        }
+        self.send(Request::Load { generation, dir })
+    }
+
+    fn transcribe(&self, id: u64, samples: Vec<f32>) -> Result<(), String> {
+        self.send(Request::Transcribe { id, samples })
+    }
+
+    fn unload(&self) -> Result<(), String> {
+        self.send(Request::Unload)
+    }
+}
+
+fn serve(requests: Receiver<Request>, mut reply: impl FnMut(Reply)) {
+    let mut engine: Option<Engine> = None;
+    while let Ok(request) = requests.recv() {
+        match request {
+            Request::Load { generation, dir } => {
+                let result = if engine.is_some() {
+                    Ok(())
+                } else {
+                    match Engine::load(&dir) {
+                        Ok(loaded) => {
+                            engine = Some(loaded);
+                            Ok(())
+                        }
+                        Err(err) => Err(err),
+                    }
+                };
+                reply(Reply::Loaded { generation, result });
+            }
+            Request::Transcribe { id, samples } => {
+                let result = match engine.as_mut() {
+                    Some(engine) => engine.transcribe(&samples),
+                    None => Err("speech model is not loaded".to_string()),
+                };
+                // `samples` drops here. The text is not logged.
+                reply(Reply::Transcript { id, result });
+            }
+            Request::Unload => {
+                engine = None;
+                reply(Reply::Unloaded);
+            }
         }
     }
 }

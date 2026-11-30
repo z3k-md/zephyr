@@ -15,6 +15,7 @@ mod capture;
 pub(crate) mod dictation_text;
 pub(crate) mod download;
 mod engine;
+mod ports;
 pub(crate) mod session;
 pub mod vad;
 
