@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use crate::app_window::{AppWindow, Build};
 use crate::timer::{self, Debounce};
 
 use tauri::{
@@ -589,50 +590,6 @@ pub(crate) fn rounded_glass(radius: f64) -> tauri::utils::config::WindowEffectsC
     glass_for(Some(radius), false)
 }
 
-/// macOS: Settings and setup open on whichever Space is current (a second desktop, a
-/// full-screen app's Space) rather than pulling the user back to the one they were built
-/// on, which is what happened when the app became active.
-pub fn open_on_active_space(app: &AppHandle, window: &tauri::WebviewWindow) {
-    #[cfg(target_os = "macos")]
-    {
-        use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
-        let Ok(pointer) = window.ns_window() else {
-            return;
-        };
-        let pointer = pointer as usize;
-        let _ = app.run_on_main_thread(move || {
-            // SAFETY: the window's live NSWindow, used on the main thread.
-            let ns_window = unsafe { &*(pointer as *const NSWindow) };
-            ns_window.setCollectionBehavior(
-                NSWindowCollectionBehavior::MoveToActiveSpace
-                    | NSWindowCollectionBehavior::FullScreenAuxiliary,
-            );
-        });
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = (app, window);
-}
-
-/// macOS: while Settings or setup is open the app acts like a regular one, with a Dock
-/// icon and a place in ⌘Tab, so other windows can come in front and switching back is
-/// easy. Once they close it goes back to living in the menu bar.
-pub fn regular_while_open(app: &AppHandle) {
-    #[cfg(target_os = "macos")]
-    {
-        let open = ["settings", "onboarding"].iter().any(|label| {
-            app.get_webview_window(label)
-                .is_some_and(|window| window.is_visible().unwrap_or(false))
-        });
-        let _ = app.set_activation_policy(if open {
-            tauri::ActivationPolicy::Regular
-        } else {
-            tauri::ActivationPolicy::Accessory
-        });
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = app;
-}
-
 /// The native glass under a window, the same for every theme: macOS's sidebar material (the
 /// System Settings sidebar, which follows the window's appearance) and Acrylic on Windows,
 /// graphite-tinted, or pale in light mode. Themes only tint it in the page.
@@ -764,31 +721,6 @@ pub fn make_bar_glass(window: &tauri::WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
-/// Shows a window built hidden once its page says it has drawn, or after a moment if it
-/// never does. Meanwhile it draws unseen, so it never appears blank.
-pub(crate) fn reveal_soon(app: &AppHandle, window: tauri::WebviewWindow) {
-    take_reported(window.label());
-    unseen::draw(app, &window);
-    let app = app.clone();
-    timer::after(Duration::from_millis(1500), move || {
-        // A page that reported in was already shown; if it's hidden now, the user hid it.
-        if take_reported(window.label()) {
-            return;
-        }
-        if unseen::finish(&app, &window) || !window.is_visible().unwrap_or(true) {
-            log::info!(
-                "{} never reported in; shown by the 1.5 s fallback",
-                window.label()
-            );
-            let _ = window.show();
-            regular_while_open(&app);
-            if !crate::note_windows::take_quiet(window.label()) {
-                focus_window(&app, window);
-            }
-        }
-    });
-}
-
 /// Has the bar draw its list again once the app scan is done (or after 3 s), then puts it
 /// away a moment later.
 fn redraw_once_scanned(app: AppHandle, window: tauri::WebviewWindow, started: std::time::Instant) {
@@ -804,196 +736,77 @@ fn redraw_once_scanned(app: AppHandle, window: tauri::WebviewWindow, started: st
     });
 }
 
-/// Windows whose page has reported in since `reveal_soon`, so its fallback leaves them be.
-static REPORTED: std::sync::Mutex<Option<std::collections::HashSet<String>>> =
-    std::sync::Mutex::new(None);
-
-/// Whether `label`'s page reported in, clearing it.
-fn take_reported(label: &str) -> bool {
-    REPORTED
-        .lock()
-        .is_ok_and(|mut set| set.as_mut().is_some_and(|set| set.remove(label)))
-}
-
-/// Called by a settings or notes page after its first paint.
+/// Called by a page after its first paint.
 pub fn page_ready(app: &AppHandle, label: &str) {
-    if label != "main"
-        && let Ok(mut set) = REPORTED.lock()
-    {
-        set.get_or_insert_with(Default::default)
-            .insert(label.to_string());
-    }
-    // Settings is built ahead of time: it stays hidden until asked for.
-    if label == "settings" && !SETTINGS_WANTED.load(Ordering::SeqCst) {
-        // Hidden before its page was ready: take it back off screen if it was drawing unseen,
-        // since the fallback no longer will.
-        if let Some(window) = app.get_webview_window(label) {
-            unseen::put_away(app, &window);
-        }
+    if label != "main" {
+        crate::app_window::page_ready(app, label);
         return;
     }
     // The bar shows only when summoned; its page reports in once, drawn, and goes back off
     // screen until then.
-    if label == "main" {
-        crate::startup::mark("bar page loaded");
-        if let Some(window) = app.get_webview_window(label)
-            && unseen::drawing(&window)
-        {
-            // Its first list can predate the app scan, so once that's done it draws the list
-            // again, and gets a moment longer for that to paint.
-            redraw_once_scanned(app.clone(), window, std::time::Instant::now());
-        }
-        return;
-    }
+    crate::startup::mark("bar page loaded");
     if let Some(window) = app.get_webview_window(label)
-        && (unseen::finish(app, &window) || !window.is_visible().unwrap_or(true))
+        && unseen::drawing(&window)
     {
-        let _ = window.show();
-        regular_while_open(app);
-        // A note reopened at start comes up without taking focus.
-        if !crate::note_windows::take_quiet(label) {
-            focus_window(app, window);
-        }
+        // Its first list can predate the app scan, so once that's done it draws the list
+        // again, and gets a moment longer for that to paint.
+        redraw_once_scanned(app.clone(), window, std::time::Instant::now());
     }
 }
 
-/// Whether the Settings window should appear once its page is ready (false while it's
-/// being built in the background ahead of time).
-static SETTINGS_WANTED: AtomicBool = AtomicBool::new(false);
+/// Settings is built ahead of time and only ever hidden, so opening it is instant. While it
+/// is open the app is in the Dock.
+static SETTINGS: AppWindow = AppWindow::new("settings", "Zephyr Settings")
+    .closing_hides()
+    .in_the_dock()
+    .on_the_current_space()
+    .without_window_menu()
+    .taking_volume_keys();
 
-/// Opens or focuses the settings window, scrolled to `section` when one is given. The
-/// window is built ahead of time and only ever hidden, so this is just show and focus.
+/// First-run setup: a small fixed window with a few quick steps. Closed with its close
+/// button rather than finished, the Dock icon goes with it.
+static SETUP: AppWindow = AppWindow::new("onboarding", "Welcome to Zephyr")
+    .in_the_dock()
+    .on_the_current_space()
+    .without_window_menu();
+
+/// What the Settings window is built from, on `section` when one is given.
+fn settings_build(section: Option<&str>) -> Build {
+    let page = match section {
+        Some(section) => format!("index.html?view=settings&section={section}"),
+        None => "index.html?view=settings".into(),
+    };
+    Build::new(page, |builder| {
+        let builder = builder
+            .inner_size(760.0, 720.0)
+            .min_inner_size(560.0, 480.0)
+            .center()
+            .resizable(true);
+        // The page draws its own title strip in the theme, with the sidebar running up to
+        // the top: Windows drops the system's title bar (keeping the shadow and rounded
+        // corners) and the page adds the window buttons; macOS keeps its traffic lights
+        // over the page.
+        #[cfg(windows)]
+        let builder = builder.decorations(false).shadow(true);
+        #[cfg(target_os = "macos")]
+        let builder = builder
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true);
+        builder
+    })
+}
+
+/// Opens or focuses the settings window, on `section` when one is given.
 pub fn open_settings(app: &AppHandle, section: Option<&str>) -> Result<(), String> {
-    SETTINGS_WANTED.store(true, Ordering::SeqCst);
-    if let Some(window) = app.get_webview_window("settings") {
-        let _ = window.emit("settings-shown", section.unwrap_or_default());
-        let _ = window.unminimize();
-        let _ = window.show();
-        regular_while_open(app);
-        focus_window(app, window);
-        return Ok(());
-    }
-    build_settings(app, section)
+    // A page that is already there goes to the section, or back to the first one. A window
+    // built now gets it in its address instead.
+    let _ = app.emit("settings-shown", section.unwrap_or_default());
+    SETTINGS.open(app, settings_build(section))
 }
 
 /// Esc in Settings, or its close button: hides it, ready to show again instantly.
 pub fn hide_settings(app: &AppHandle) {
-    SETTINGS_WANTED.store(false, Ordering::SeqCst);
-    if let Some(window) = app.get_webview_window("settings") {
-        let _ = window.hide();
-    }
-    regular_while_open(app);
-}
-
-/// The fast path for the gear, called on the main thread: shows the pre-built Settings
-/// window in place. False when it hasn't been built yet.
-pub fn show_settings_now(app: &AppHandle) -> bool {
-    let Some(window) = app.get_webview_window("settings") else {
-        return false;
-    };
-    SETTINGS_WANTED.store(true, Ordering::SeqCst);
-    let _ = window.unminimize();
-    let _ = window.show();
-    regular_while_open(app);
-    force_foreground(&window);
-    let _ = window.set_focus();
-    let _ = window.emit("settings-shown", "");
-    true
-}
-
-/// Builds the Settings window, hidden; `open_settings` or its page's first paint shows it.
-fn build_settings(app: &AppHandle, section: Option<&str>) -> Result<(), String> {
-    let window = WebviewWindowBuilder::new(
-        app,
-        "settings",
-        WebviewUrl::App(match section {
-            Some(section) => format!("index.html?view=settings&section={section}").into(),
-            None => "index.html?view=settings".into(),
-        }),
-    )
-    .title("Zephyr Settings")
-    .background_color(WINDOW_BACKGROUND)
-    .transparent(true)
-    .effects(glass())
-    .visible(false)
-    .inner_size(760.0, 720.0)
-    .min_inner_size(560.0, 480.0)
-    .center()
-    .resizable(true)
-    .focused(true);
-    // The page draws its own title strip in the theme, with the sidebar running up to the
-    // top: Windows drops the system's title bar (keeping the shadow and rounded corners) and
-    // the page adds the window buttons; macOS keeps its traffic lights over the page.
-    #[cfg(windows)]
-    let window = window.decorations(false).shadow(true);
-    #[cfg(target_os = "macos")]
-    let window = window
-        .title_bar_style(tauri::TitleBarStyle::Overlay)
-        .hidden_title(true);
-    let window = window.build().map_err(|err| err.to_string())?;
-    dress(&window);
-    #[cfg(windows)]
-    no_window_menu(app, &window);
-    #[cfg(windows)]
-    crate::volume_keys::guard(&window);
-    open_on_active_space(app, &window);
-    // Closing only hides it, so the next open is instant.
-    let hidden = window.clone();
-    window.on_window_event(move |event| {
-        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-            api.prevent_close();
-            let _ = hidden.hide();
-            SETTINGS_WANTED.store(false, Ordering::SeqCst);
-            regular_while_open(hidden.app_handle());
-        }
-    });
-    if SETTINGS_WANTED.load(Ordering::SeqCst) {
-        reveal_soon(app, window);
-    }
-    Ok(())
-}
-
-/// First-run setup: a small fixed window with a few quick steps, shown once.
-pub fn open_onboarding(app: &AppHandle) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window("onboarding") {
-        let _ = window.show();
-        regular_while_open(app);
-        focus_window(app, window);
-        return Ok(());
-    }
-    let window = WebviewWindowBuilder::new(
-        app,
-        "onboarding",
-        WebviewUrl::App("index.html?view=onboarding".into()),
-    )
-    .title("Welcome to Zephyr")
-    .background_color(WINDOW_BACKGROUND)
-    .transparent(true)
-    .effects(glass())
-    .visible(false)
-    .inner_size(560.0, 520.0)
-    .resizable(false)
-    .maximizable(false)
-    .minimizable(false)
-    .center()
-    .focused(true)
-    .build()
-    .map_err(|err| err.to_string())?;
-    dress(&window);
-    #[cfg(windows)]
-    no_window_menu(app, &window);
-    // Closed with its close button rather than finished: the Dock icon goes with it.
-    let handle = app.clone();
-    let closing = window.clone();
-    window.on_window_event(move |event| {
-        if let tauri::WindowEvent::CloseRequested { .. } = event {
-            let _ = closing.hide();
-            regular_while_open(&handle);
-        }
-    });
-    open_on_active_space(app, &window);
-    reveal_soon(app, window);
-    Ok(())
+    SETTINGS.hide(app);
 }
 
 /// Builds Settings in the background a moment after startup, once the bar is ready, so
@@ -1002,58 +815,30 @@ pub fn prewarm_settings(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(2)).await;
-        let built = app.get_webview_window("settings").is_some()
-            || match build_settings(&app, None) {
-                Ok(()) => true,
-                Err(err) => {
-                    log::error!("couldn't prepare Settings: {err}");
-                    false
-                }
-            };
-        // WebKit doesn't lay out or paint a page that has never been on screen, so the
-        // first open still paid for it. Once loaded, it gets one invisible frame on screen.
-        #[cfg(target_os = "macos")]
-        if built {
-            tokio::time::sleep(Duration::from_millis(1500)).await;
-            paint_offscreen(&app);
+        if let Err(err) = SETTINGS.prepare(&app, settings_build(None)) {
+            log::error!("couldn't prepare Settings: {err}");
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = built;
     });
 }
 
-/// Puts the hidden Settings window on screen fully transparent, behind everything and
-/// without focus, long enough for WebKit to paint it, then takes it off again.
-#[cfg(target_os = "macos")]
-fn paint_offscreen(app: &AppHandle) {
-    use objc2_app_kit::NSWindow;
-    let Some(window) = app.get_webview_window("settings") else {
-        return;
-    };
-    if SETTINGS_WANTED.load(Ordering::SeqCst) {
-        return;
-    }
-    let Ok(pointer) = window.ns_window() else {
-        return;
-    };
-    let pointer = pointer as usize;
-    let _ = app.run_on_main_thread(move || {
-        // SAFETY: the Settings NSWindow, alive while its WebviewWindow is, on the main thread.
-        let ns_window = unsafe { &*(pointer as *const NSWindow) };
-        ns_window.setAlphaValue(0.0);
-        ns_window.orderBack(None);
-    });
-    let app = app.clone();
-    timer::after(Duration::from_millis(400), move || {
-        let _ = app.run_on_main_thread(move || {
-            // SAFETY: as above.
-            let ns_window = unsafe { &*(pointer as *const NSWindow) };
-            if !SETTINGS_WANTED.load(Ordering::SeqCst) {
-                ns_window.orderOut(None);
-            }
-            ns_window.setAlphaValue(1.0);
-        });
-    });
+/// Opens first-run setup, or brings it forward.
+pub fn open_onboarding(app: &AppHandle) -> Result<(), String> {
+    SETUP.open(
+        app,
+        Build::new("index.html?view=onboarding", |builder| {
+            builder
+                .inner_size(560.0, 520.0)
+                .resizable(false)
+                .maximizable(false)
+                .minimizable(false)
+                .center()
+        }),
+    )
+}
+
+/// Setup was finished or skipped: its window closes for good.
+pub fn close_onboarding(app: &AppHandle) {
+    SETUP.close(app);
 }
 
 /// Brings one of the app's windows to the front and gives it the keyboard. Callers may be on
@@ -1365,66 +1150,6 @@ fn contains(monitor: &tauri::Monitor, cursor: tauri::PhysicalPosition<f64>) -> b
         && cursor.y < position.y as f64 + size.height as f64
 }
 
-#[cfg(windows)]
-static MENU_APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
-
-/// Windows: Settings and setup have no use for the window menu, and Alt+Space opened it over
-/// a shortcut being recorded (and Alt alone moved focus to it). Their window drops it.
-#[cfg(windows)]
-fn no_window_menu(app: &AppHandle, window: &tauri::WebviewWindow) {
-    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-    use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
-    use windows::Win32::UI::WindowsAndMessaging::{SC_KEYMENU, WM_SYSCOMMAND};
-
-    unsafe extern "system" fn proc(
-        hwnd: HWND,
-        message: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-        _id: usize,
-        _data: usize,
-    ) -> LRESULT {
-        if message == WM_SYSCOMMAND && (wparam.0 & 0xFFF0) as u32 == SC_KEYMENU {
-            // The page never sees Alt+Space (the webview hands it to the window menu), so
-            // while a shortcut is being recorded it's passed on to the page from here.
-            if lparam.0 == 0x20
-                && crate::shortcut::recording()
-                && let Some(app) = MENU_APP.get()
-            {
-                use windows::Win32::UI::Input::KeyboardAndMouse::{
-                    GetKeyState, VK_CONTROL, VK_LWIN, VK_RWIN, VK_SHIFT,
-                };
-                // SAFETY: plain key state reads.
-                let down = |key: u16| unsafe { GetKeyState(i32::from(key)) } < 0;
-                let _ = app.emit(
-                    "alt-space",
-                    serde_json::json!({
-                        "ctrl": down(VK_CONTROL.0),
-                        "shift": down(VK_SHIFT.0),
-                        "meta": down(VK_LWIN.0) || down(VK_RWIN.0),
-                    }),
-                );
-            }
-            return LRESULT(0);
-        }
-        // SAFETY: the default handling for every other message.
-        unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
-    }
-
-    let _ = MENU_APP.set(app.clone());
-    let Ok(hwnd) = window.hwnd() else {
-        return;
-    };
-    let hwnd = hwnd.0 as isize;
-    // A window is subclassed on the thread that owns it.
-    let _ = app.run_on_main_thread(move || {
-        // SAFETY: a live window handle and a subclass procedure that lives as long as the app.
-        unsafe {
-            let _ = SetWindowSubclass(HWND(hwnd as *mut _), Some(proc), 1, 0);
-        }
-    });
-}
-
 fn force_foreground(window: &tauri::WebviewWindow) {
     #[cfg(windows)]
     {
@@ -1513,7 +1238,7 @@ mod tests {
 /// Windows: a WebView2 window's first show put up a stale frame and faded in from it, so
 /// there the window is shown cloaked (DWM composes it but never puts it on screen) and
 /// without focus until its page has drawn.
-mod unseen {
+pub(crate) mod unseen {
     use std::collections::HashSet;
     use std::sync::Mutex;
 

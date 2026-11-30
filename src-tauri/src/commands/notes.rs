@@ -46,7 +46,6 @@ pub async fn reveal_notes(app: AppHandle) -> Result<(), String> {
 }
 
 /// Opens the notes window, on `id` when given, or on a new note holding `body`.
-// Async: it may build a webview, which deadlocks a sync command on Windows (see open_settings).
 #[tauri::command]
 pub async fn open_notes(
     app: AppHandle,
@@ -64,7 +63,6 @@ pub async fn open_notes(
 
 /// From a note's window: opens `id`, or a new note when none is given, in a window of its
 /// own (or brings its window forward). Returns the note's id.
-// Async: it may build a webview, which deadlocks a sync command on Windows (see open_settings).
 #[tauri::command]
 pub async fn open_note_window(app: AppHandle, id: Option<String>) -> Result<String, String> {
     let id = match id {

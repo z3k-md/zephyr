@@ -15,20 +15,10 @@ pub fn hide_bar(app: AppHandle) {
 }
 
 // Sync, so the usual case (Settings already built, just hidden) shows it straight from the
-// main thread with no thread hop. Building a new webview inside a sync command deadlocks on
-// Windows (WebView2 needs the message loop the IPC callback is blocking), so when the window
-// doesn't exist yet it is built from a task instead.
+// main thread with no thread hop.
 #[tauri::command]
 pub fn open_settings(app: AppHandle) -> Result<(), String> {
-    if window::show_settings_now(&app) {
-        return Ok(());
-    }
-    tauri::async_runtime::spawn(async move {
-        if let Err(err) = window::open_settings(&app, None) {
-            log::error!("couldn't open Settings: {err}");
-        }
-    });
-    Ok(())
+    window::open_settings(&app, None)
 }
 
 #[tauri::command]
@@ -51,7 +41,8 @@ pub fn window_chrome(window: tauri::WebviewWindow, action: String) -> Result<(),
     .map_err(|err| err.to_string())
 }
 
-/// A settings or notes page has drawn and can be shown.
+/// A page has drawn its first frame: a Settings, setup or note window can be shown, and
+/// the bar, drawn unseen at startup, is put away until it's summoned.
 #[tauri::command]
 pub fn page_ready(app: AppHandle, window: tauri::WebviewWindow) {
     window::page_ready(&app, window.label());

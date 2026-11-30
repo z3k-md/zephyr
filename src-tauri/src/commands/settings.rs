@@ -23,11 +23,7 @@ pub async fn finish_onboarding(app: AppHandle) -> Result<Persisted, String> {
         Ok(())
     })
     .await?;
-    if let Some(window) = app.get_webview_window("onboarding") {
-        let _ = window.hide();
-        window::regular_while_open(&app);
-        let _ = window.close();
-    }
+    window::close_onboarding(&app);
     Ok(snapshot)
 }
 
