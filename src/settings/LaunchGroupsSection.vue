@@ -1,5 +1,3 @@
-/** On a focused row: Delete or Backspace takes it out. */ function onRowKey(event: KeyboardEvent,
-group: LaunchGroup, index: number) { if (event.key === 'Delete' || event.key === 'Backspace') {
 <script setup lang="ts">
   import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
   import { bindingFailures, pickFolder, saveBinding, saveLaunchGroups } from '../api';
