@@ -5,7 +5,7 @@ status: shipped
 group: utilities
 platforms: [windows, macos]
 code:
-  - src-tauri/src/calendar.rs
+  - src-tauri/src/calendar/**
   - src-tauri/src/commands/calendar.rs
   - src/bar/calendar.ts
   - src/bar/calendar.test.ts
