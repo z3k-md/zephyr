@@ -408,7 +408,7 @@ fn start_monitors(app: &tauri::AppHandle, snapshot: &Persisted) {
     // connection watched unless Settings turned that off.
     net::apply(snapshot);
     net::start();
-    cputemp::start(snapshot.cpu_temp);
+    cputemp::start(snapshot);
     stats::start(app.clone());
     // The settings catalog reads every System Settings pane's plist on macOS (most of a
     // second); built now, the first search doesn't wait on it.

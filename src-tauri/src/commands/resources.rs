@@ -1,7 +1,7 @@
 use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 
-use super::{blocking, save};
+use super::{blocking, save, save_now};
 use crate::state::Persisted;
 use crate::window;
 
@@ -121,20 +121,18 @@ pub async fn resources_memory() -> Option<crate::resources::MemoryBreakdown> {
 
 /// Turns the Windows CPU temperature reading on or off. Either way Windows asks for
 /// permission once (cputemp.rs).
+///
+/// An exception to saving first: the setting is only true once Windows has let the helper
+/// be set up, or taken away, and a restart can't do either. So that comes first, and when
+/// it is refused or fails nothing is saved.
 #[tauri::command]
 pub async fn save_cpu_temp(app: AppHandle, enabled: bool) -> Result<Persisted, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        if enabled {
-            crate::cputemp::enable()
-        } else {
-            crate::cputemp::disable()
-        }
-    })
-    .await
-    .map_err(|err| err.to_string())??;
-    save(app, move |persisted| {
-        persisted.cpu_temp = enabled;
-        Ok(())
+    blocking(move || {
+        crate::cputemp::set(enabled)?;
+        save_now(&app, |persisted| {
+            persisted.cpu_temp = enabled;
+            Ok(())
+        })
     })
     .await
 }

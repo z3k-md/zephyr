@@ -19,6 +19,9 @@
 //! The helper puts each reading in a small shared memory block anyone signed in can read,
 //! reads once a second while Zephyr asks for it and not at all otherwise, and quits when
 //! Zephyr does or when it's turned off. Turning it off removes the task and the copy.
+//!
+//! Startup calls [`start`] with the saved settings, which never prompts. Settings turns the
+//! reading on or off through [`set`], and saves the setting only once that has worked.
 
 /// The Task Scheduler task that starts the helper. At the library's top level: creating it in
 /// a folder of its own failed with "path not found" from schtasks /XML.
@@ -333,7 +336,8 @@ mod imp {
     /// Running the task needs no prompt: it was set up with permission when turned on. An
     /// outdated copy isn't started (Settings offers to set it up again); with no copy at all
     /// the task may be an older Zephyr's, which moves itself over as it runs.
-    pub fn start(enabled: bool) {
+    pub fn start(settings: &crate::state::Persisted) {
+        let enabled = settings.cpu_temp;
         // SAFETY: named objects owned for the life of the process; their handles are never
         // closed.
         unsafe {
@@ -964,14 +968,23 @@ mod imp {
 }
 
 #[cfg(windows)]
-pub use imp::{disable, enable, helper, needs_setup, pawnio_installed, read, start};
+use imp::{disable, enable};
+#[cfg(windows)]
+pub use imp::{helper, needs_setup, pawnio_installed, read, start};
+
+/// Turns the reading on or off, from Settings. Either way Windows asks for permission once:
+/// on sets the helper up and starts it, off stops it and removes its task and its copy. It
+/// returns once that is done, or with why it wasn't (permission refused, PawnIO missing).
+pub fn set(on: bool) -> Result<(), String> {
+    if on { enable() } else { disable() }
+}
 
 #[cfg(not(windows))]
 mod imp_other {
     pub fn read() -> Option<f32> {
         None
     }
-    pub fn start(_enabled: bool) {}
+    pub fn start(_settings: &crate::state::Persisted) {}
     pub fn pawnio_installed() -> bool {
         false
     }
@@ -988,7 +1001,9 @@ mod imp_other {
 }
 
 #[cfg(not(windows))]
-pub use imp_other::{disable, enable, helper, needs_setup, pawnio_installed, read, start};
+use imp_other::{disable, enable};
+#[cfg(not(windows))]
+pub use imp_other::{helper, needs_setup, pawnio_installed, read, start};
 
 #[cfg(test)]
 mod tests {
