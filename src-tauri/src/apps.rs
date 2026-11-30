@@ -716,6 +716,57 @@ fn launch_native(app: &App) -> Result<(), String> {
     Err(format!("Launching {} isn't supported here yet", app.name))
 }
 
+/// Opens an app the way Enter on its row does: its front window comes forward when it is
+/// already running, and otherwise it starts. The bar goes and the launch is remembered,
+/// which is what ranks the app next time. Answers with the app's id. A row, a hotkey and a
+/// launch group all open apps through here.
+pub fn open(handle: &tauri::AppHandle, app_id: &str) -> Result<String, String> {
+    if let Some(target) = index().find(app_id) {
+        let windows = crate::running::all();
+        if let Some(front) = crate::running::of_app(&target, &windows).first()
+            && crate::running::focus(front.handle)
+        {
+            return Ok(opened(handle, target, "switched to"));
+        }
+    }
+    open_another(handle, app_id)
+}
+
+/// Starts the app: a new instance, even when one is running.
+pub fn open_another(handle: &tauri::AppHandle, app_id: &str) -> Result<String, String> {
+    let target = installed(app_id)?;
+    launch(&target)?;
+    Ok(opened(handle, target, "launched"))
+}
+
+/// Opens a browser straight into a private window (Incognito, InPrivate).
+pub fn open_private(handle: &tauri::AppHandle, app_id: &str) -> Result<String, String> {
+    let target = installed(app_id)?;
+    launch_private(&target)?;
+    Ok(opened(handle, target, "opened a private window of"))
+}
+
+fn installed(app_id: &str) -> Result<App, String> {
+    index()
+        .find(app_id)
+        .ok_or_else(|| "That app is no longer installed.".to_string())
+}
+
+/// What follows an app coming up, whichever way it did. The bar goes first; the launch is
+/// saved on a thread of its own, since the write (with its retries) shouldn't hold up
+/// whoever asked. Answers with the app's id.
+fn opened(handle: &tauri::AppHandle, target: App, how: &str) -> String {
+    crate::bar::hide(handle);
+    let (handle, app_id) = (handle.clone(), target.id.clone());
+    std::thread::spawn(move || {
+        crate::saved::record(&handle, "the launch", |settings| {
+            settings.record_launch(&app_id, crate::util::now_secs())
+        });
+    });
+    log::info!("{how} {}", target.name);
+    target.id
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

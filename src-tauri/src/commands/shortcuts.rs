@@ -1,9 +1,9 @@
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 
 use super::{blocking, publish};
 use crate::bar::{self, View};
 use crate::shortcut;
-use crate::state::{AppState, Persisted};
+use crate::state::Persisted;
 use crate::window;
 
 /// While a shortcut is being recorded, Zephyr's own shortcuts are off, so pressing one of
@@ -93,7 +93,7 @@ pub fn run_binding(app: &AppHandle, target: &str) {
             bar::open_on(app, View::Named(opened));
             Ok(())
         }
-        ("app", id) => super::apps::launch(app, &app.state::<AppState>(), id).map(|_| ()),
+        ("app", id) => crate::apps::open(app, id).map(drop),
         ("bookmark", url) => super::search::open_url_now(app, url.to_string()),
         ("group", id) => crate::launch_groups::launch(app, id),
         ("setting", id) => super::search::open_setting_page(app, id).map(|_| ()),

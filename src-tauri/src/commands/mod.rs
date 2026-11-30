@@ -71,20 +71,6 @@ fn publish(app: &AppHandle) -> Result<Persisted, String> {
     crate::saved::announce(app)
 }
 
-/// Saves a note of something that already happened (a launch, an open, a search). A failed
-/// write is only logged: what the user asked for has been done.
-fn record(app: &AppHandle, state: &AppState, what: &str, change: impl FnOnce(&mut Persisted)) {
-    match state.update(|persisted| {
-        change(persisted);
-        Ok(())
-    }) {
-        Ok(_) => {
-            let _ = publish(app);
-        }
-        Err(err) => log::error!("couldn't record {what}: {err}"),
-    }
-}
-
 #[tauri::command]
 pub fn get_snapshot(state: State<'_, AppState>) -> Result<Persisted, String> {
     state.snapshot().map(|snapshot| Persisted::clone(&snapshot))

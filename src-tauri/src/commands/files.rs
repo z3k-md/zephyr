@@ -3,10 +3,11 @@ use std::time::UNIX_EPOCH;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
-use super::{blocking, record, save};
+use super::{blocking, save};
 use crate::clipboard;
 use crate::files;
 use crate::query::DispatchOutcome;
+use crate::saved::record;
 use crate::state::{AppState, Persisted};
 use crate::util::now_secs;
 use crate::window;
@@ -47,7 +48,7 @@ pub(super) fn open_file_path(
         .open_path(path, None::<&str>)
         .map_err(|err| format!("Couldn't open it: {err}"))?;
     window::hide_bar(app);
-    record(app, state, "the open", |persisted| {
+    record(app, "the open", |persisted| {
         persisted.record_file_open(path, now_secs())
     });
     Ok(DispatchOutcome::FileOpened {

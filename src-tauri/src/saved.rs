@@ -26,6 +26,21 @@ pub fn announce(app: &AppHandle) -> Result<Persisted, String> {
     })
 }
 
+/// Saves a note of something that already happened (a launch, an open, a search) and tells
+/// the windows. A failed write is only logged: what the user asked for has been done.
+pub fn record(app: &AppHandle, what: &str, change: impl FnOnce(&mut Persisted)) {
+    let saved = app.state::<AppState>().update(|settings| {
+        change(settings);
+        Ok(())
+    });
+    match saved {
+        Ok(_) => {
+            let _ = announce(app);
+        }
+        Err(err) => log::error!("couldn't record {what}: {err}"),
+    }
+}
+
 /// Reads what is saved and sends it, with nothing else sending in between.
 fn in_order(
     sending: &Mutex<()>,

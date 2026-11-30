@@ -1,11 +1,12 @@
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
-use super::{blocking, record};
+use super::blocking;
 use crate::apps::{self, Catalog};
 use crate::bookmarks::{self, Bookmark};
 use crate::files;
 use crate::query::{self, Decision, DispatchOutcome};
+use crate::saved::record;
 use crate::settings::{self, Target};
 use crate::state::{AppState, Persisted};
 use crate::suggest::{self, SuggestResponse};
@@ -19,7 +20,7 @@ pub async fn record_view_open(app: AppHandle, view: String) {
         return;
     }
     let _ = blocking(move || {
-        record(&app, &app.state::<AppState>(), "the view", |persisted| {
+        record(&app, "the view", |persisted| {
             persisted.record_view_open(&view, now_secs());
         });
         Ok(())
@@ -99,7 +100,7 @@ pub(super) fn open_setting_page(
         .map_err(|err| format!("Couldn't open {}: {err}", setting.title))?,
     }
     window::hide_bar(app);
-    record(app, &app.state::<AppState>(), "the setting", |persisted| {
+    record(app, "the setting", |persisted| {
         persisted.record_setting_open(setting.id, now_secs())
     });
     log::info!("opened setting {}", setting.id);
@@ -156,7 +157,7 @@ pub async fn dispatch(
             (query, url, false)
         }
         Decision::Link { url } => (url.clone(), url, true),
-        Decision::Launch { app_id } => return super::apps::launch(&app, &state, &app_id),
+        Decision::Launch { app_id } => return super::apps::launch(&app, &app_id),
         Decision::OpenSetting { setting_id } => return open_setting_page(&app, &setting_id),
         Decision::OpenFile { path } => return super::files::open_file_path(&app, &state, &path),
         Decision::OpenBookmark { url } => {
@@ -175,7 +176,7 @@ pub async fn dispatch(
         .open_url(&url, None::<&str>)
         .map_err(|err| format!("Couldn't open it: {err}"))?;
     window::hide_bar(&app);
-    record(&app, &state, "history", |persisted| {
+    record(&app, "history", |persisted| {
         persisted.record(&text, link, now_secs());
         if meant_for_web {
             persisted.record_app_override(&text);
