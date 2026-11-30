@@ -88,7 +88,7 @@ pub async fn save_file_folders(
         persisted.set_file_folders(roots, excludes)
     })
     .await?;
-    files::index().configure(snapshot.file_config(), file_cache_path(&app));
+    files::apply(&app, &snapshot);
     Ok(snapshot)
 }
 
@@ -101,15 +101,8 @@ pub async fn allow_protected_folders(app: AppHandle) -> Result<Persisted, String
         Ok(())
     })
     .await?;
-    files::index().configure(snapshot.file_config(), file_cache_path(&app));
+    files::apply(&app, &snapshot);
     Ok(snapshot)
-}
-
-pub fn file_cache_path(app: &AppHandle) -> Option<std::path::PathBuf> {
-    app.path()
-        .app_cache_dir()
-        .ok()
-        .map(|dir| dir.join("files.idx"))
 }
 
 /// Shows the system folder picker; `None` when cancelled.

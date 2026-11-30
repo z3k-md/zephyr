@@ -361,10 +361,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     log::info!("Zephyr is running");
 
     apps::AppIndex::refresh_if_stale(apps::index());
-    files::index().configure(
-        snapshot.file_config(),
-        commands::files::file_cache_path(app.handle()),
-    );
+    files::apply(app.handle(), &snapshot);
     updater::start(app.handle(), &snapshot);
     Ok(())
 }

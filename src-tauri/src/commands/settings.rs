@@ -3,7 +3,6 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_opener::OpenerExt;
 
 use super::{blocking, publish, save, save_now};
-use crate::files;
 use crate::shortcut;
 use crate::state::{AppState, Persisted};
 use crate::util::LogErr;
@@ -89,12 +88,7 @@ pub async fn permission_request(
             }
         }
         "files" => {
-            let snapshot = save(app.clone(), |persisted| {
-                persisted.protected_folders = true;
-                Ok(())
-            })
-            .await?;
-            files::index().configure(snapshot.file_config(), super::files::file_cache_path(&app));
+            super::files::allow_protected_folders(app.clone()).await?;
             let status = tauri::async_runtime::spawn_blocking(permissions::probe_files)
                 .await
                 .map_err(|err| err.to_string())?;

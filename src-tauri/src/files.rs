@@ -607,6 +607,22 @@ pub fn index() -> &'static FileIndex {
     INDEX.get_or_init(FileIndex::default)
 }
 
+/// Makes file search match the saved settings: the folders it indexes, the ones it leaves
+/// out, and whether it may read the protected ones. Startup calls it, and so does every
+/// save that changes one of them. Returns at once (see [`FileIndex::configure`]).
+pub fn apply(app: &tauri::AppHandle, settings: &crate::state::Persisted) {
+    index().configure(settings.file_config(), cache_path(app));
+}
+
+/// Where the index is kept between runs.
+fn cache_path(app: &tauri::AppHandle) -> Option<PathBuf> {
+    use tauri::Manager;
+    app.path()
+        .app_cache_dir()
+        .ok()
+        .map(|dir| dir.join("files.idx"))
+}
+
 impl FileIndex {
     /// An index holding `paths` (relative to the first root), for tests.
     #[cfg(test)]
