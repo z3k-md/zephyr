@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WindowEvent};
 
 use super::LABEL;
-use super::lifecycle::{Effect, Event, Moment, Told};
+use super::lifecycle::{Effect, Event, Told};
 use super::placement::{self, Screen};
 use crate::timer;
 use crate::window::unseen;
@@ -31,7 +31,7 @@ pub fn apply(app: &AppHandle, effects: &[Effect]) {
     };
     for &effect in effects {
         match effect {
-            Effect::Notify { at, opened } => notify(app, at, opened),
+            Effect::Notify { at, opened } => super::notify(app, at, opened),
             Effect::DrawUnseen => unseen::draw(app, &window),
             Effect::FinishUnseen => {
                 unseen::finish(app, &window);
@@ -63,35 +63,6 @@ pub fn apply(app: &AppHandle, effects: &[Effect]) {
                 timer::after(after, move || super::timer_ran(&app, timer, id));
             }
             Effect::Save { x, y } => save_place(app, x, y),
-        }
-    }
-}
-
-/// What refreshes at each point of a summon.
-fn notify(app: &AppHandle, at: Moment, opened: bool) {
-    match at {
-        Moment::Before => {
-            // Before the bar takes the front, so the list is in the order the user left it.
-            crate::running::refresh();
-            crate::apps::AppIndex::refresh_if_stale(crate::apps::index());
-            crate::files::index().refresh_if_stale();
-        }
-        Moment::Up => {
-            if opened {
-                crate::stats::wake();
-            }
-            // What's playing may have changed while the bar was hidden (macOS doesn't poll
-            // then).
-            crate::nowplaying::refresh();
-            // A calendar older than five minutes is fetched again. A fresh one is left alone.
-            if opened {
-                crate::calendar::on_summon();
-            }
-        }
-        Moment::Told => {
-            if opened {
-                crate::updater::check_if_stale(app);
-            }
         }
     }
 }

@@ -93,6 +93,38 @@ pub enum Moment {
     Told,
 }
 
+/// Which summons something that asked to hear of them is told about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Summons {
+    /// Every one, whether it opens the bar or finds it already up.
+    Every,
+    /// Only one that opens the bar.
+    Opening,
+}
+
+/// Whatever asked to hear of a summon, in the order it asked.
+pub struct Listeners<F>(Vec<(Moment, Summons, F)>);
+
+impl<F: Copy> Listeners<F> {
+    pub const fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    pub fn add(&mut self, at: Moment, which: Summons, listener: F) {
+        self.0.push((at, which, listener));
+    }
+
+    /// Who is told at this moment of a summon, in the order they asked. `opened` is false
+    /// for a summon that found the bar already up.
+    pub fn told(&self, at: Moment, opened: bool) -> Vec<F> {
+        self.0
+            .iter()
+            .filter(|(when, which, _)| *when == at && (opened || *which == Summons::Every))
+            .map(|(_, _, listener)| *listener)
+            .collect()
+    }
+}
+
 /// What the bar's page is told.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Told {
@@ -389,7 +421,11 @@ mod tests {
         /// Every timer still to run out, as asked for: its kind, its id, and when.
         timers: Vec<(Timer, u64, u64)>,
         told: Vec<Told>,
-        heard: Vec<(Moment, bool)>,
+        /// What asked to hear of a summon, by name.
+        listeners: Listeners<&'static str>,
+        /// Who heard of a summon, with "shown" and "told" where the window showed and its
+        /// page was told.
+        heard: Vec<&'static str>,
         placed: u32,
         saved: Vec<(i32, i32)>,
         front_remembered: u32,
@@ -407,6 +443,7 @@ mod tests {
                 now: 0,
                 timers: Vec::new(),
                 told: Vec::new(),
+                listeners: Listeners::new(),
                 heard: Vec::new(),
                 placed: 0,
                 saved: Vec::new(),
@@ -431,7 +468,9 @@ mod tests {
             let mut lost_keyboard = false;
             for effect in &effects {
                 match *effect {
-                    Effect::Notify { at, opened } => self.heard.push((at, opened)),
+                    Effect::Notify { at, opened } => {
+                        self.heard.extend(self.listeners.told(at, opened));
+                    }
                     Effect::DrawUnseen => {
                         self.on_screen = true;
                         self.unseen = true;
@@ -448,12 +487,18 @@ mod tests {
                     Effect::Show => {
                         self.on_screen = true;
                         self.has_keyboard = true;
+                        self.heard.push("shown");
                     }
                     Effect::Hide => {
                         self.on_screen = false;
                         lost_keyboard |= std::mem::take(&mut self.has_keyboard);
                     }
-                    Effect::Tell(told) => self.told.push(told),
+                    Effect::Tell(told) => {
+                        self.told.push(told);
+                        if matches!(told, Told::Shown | Told::Focus) {
+                            self.heard.push("told");
+                        }
+                    }
                     Effect::Start { timer, id, after } => {
                         let at = self.now + after.as_millis() as u64;
                         self.timers.push((timer, id, at));
@@ -594,6 +639,51 @@ mod tests {
             "the app in front is still the first one"
         );
         assert_eq!(desk.told, [Told::Shown, Told::Focus]);
+    }
+
+    #[test]
+    fn what_asked_to_hear_of_a_summon_hears_at_its_moment_in_the_order_it_asked() {
+        let mut desk = Desk::new();
+        let listeners = [
+            (Moment::Told, Summons::Opening, "updates"),
+            (Moment::Before, Summons::Every, "open windows"),
+            (Moment::Up, Summons::Opening, "readings"),
+            (Moment::Before, Summons::Every, "apps"),
+            (Moment::Up, Summons::Every, "now playing"),
+            (Moment::Up, Summons::Opening, "calendar"),
+        ];
+        for (at, which, name) in listeners {
+            desk.listeners.add(at, which, name);
+        }
+
+        desk.summon();
+        assert_eq!(
+            desk.heard,
+            [
+                "open windows",
+                "apps",
+                "shown",
+                "readings",
+                "now playing",
+                "calendar",
+                "told",
+                "updates"
+            ]
+        );
+
+        // A summon that finds the bar up is heard of only by what asked for every one.
+        desk.heard.clear();
+        desk.summon();
+        assert_eq!(
+            desk.heard,
+            ["open windows", "apps", "shown", "now playing", "told"]
+        );
+
+        // Hidden and opened again, it is an opening once more.
+        desk.send(Event::Dismiss);
+        desk.heard.clear();
+        desk.summon();
+        assert_eq!(desk.heard.len(), 8);
     }
 
     #[test]

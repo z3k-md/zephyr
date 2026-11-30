@@ -3,7 +3,8 @@
 //!
 //! Everything that shows, hides or moves the bar, or asks whether it is open, comes through
 //! here: [`summon`] and [`toggle`] open it, [`open_on`] opens it on a view, [`hide`] and
-//! [`dismiss`] close it, and [`is_open`] is the one answer to whether it is up.
+//! [`dismiss`] close it, and [`is_open`] is the one answer to whether it is up. A feature
+//! that refreshes when the bar is summoned asks to hear of it with [`on_summon`].
 //!
 //! What happens when is decided in `lifecycle`, which its tests run against a made-up
 //! window: whether a summon shows the bar or only focuses it, and whether a focus loss hides
@@ -20,13 +21,14 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use tauri::AppHandle;
 
-use lifecycle::{Bar, Effect, Event, Timer};
+use lifecycle::{Bar, Effect, Event, Listeners, Timer};
 
 #[cfg(target_os = "macos")]
 pub use drag::free_drag;
 #[cfg(windows)]
 pub use drag::install_snapping;
 pub use drag::{prepare_grid, start as start_drag};
+pub use lifecycle::{Moment, Summons};
 pub use native::set_height;
 #[cfg(target_os = "macos")]
 pub use native::{hide_on_space_change, make_panel};
@@ -47,6 +49,29 @@ fn bar() -> MutexGuard<'static, Bar> {
 fn feed(app: &AppHandle, event: Event) {
     let effects = bar().handle(event);
     native::apply(app, &effects);
+}
+
+/// What asked to hear of a summon.
+static LISTENERS: Mutex<Listeners<fn(&AppHandle)>> = Mutex::new(Listeners::new());
+
+/// Asks to hear of the bar being summoned. `run` is called at that moment of every summon,
+/// or only of the ones that open the bar, after whatever asked before it.
+pub fn on_summon(at: Moment, which: Summons, run: fn(&AppHandle)) {
+    LISTENERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .add(at, which, run);
+}
+
+/// Calls what asked to hear of this moment of a summon.
+fn notify(app: &AppHandle, at: Moment, opened: bool) {
+    let told = LISTENERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .told(at, opened);
+    for run in told {
+        run(app);
+    }
 }
 
 /// Whether the bar is open: summoned, and not hidden since. For work that only matters while

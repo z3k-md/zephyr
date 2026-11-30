@@ -327,6 +327,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         voice::init(&dir);
     }
 
+    refresh_on_summon();
     shortcut::refresh(app.handle());
     startup::mark("summon shortcut registered");
     apply_autostart_later(app.handle(), &snapshot);
@@ -370,6 +371,28 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     updater::set_channel(&snapshot.update_channel);
     updater::spawn_background_checks(app.handle().clone());
     Ok(())
+}
+
+/// What refreshes when the bar is summoned. Each runs after the ones above it.
+fn refresh_on_summon() {
+    use bar::{Moment, Summons};
+    // Before the bar takes the front, so the open windows are listed in the order the user
+    // left them.
+    bar::on_summon(Moment::Before, Summons::Every, |_| running::refresh());
+    bar::on_summon(Moment::Before, Summons::Every, |_| {
+        apps::AppIndex::refresh_if_stale(apps::index())
+    });
+    bar::on_summon(Moment::Before, Summons::Every, |_| {
+        files::index().refresh_if_stale()
+    });
+    // The footer gets a fresh reading right away. By now the bar says it is open, which
+    // the readings go by.
+    bar::on_summon(Moment::Up, Summons::Opening, |_| stats::wake());
+    // What's playing may have changed while the bar was hidden (macOS doesn't poll then).
+    bar::on_summon(Moment::Up, Summons::Every, |_| nowplaying::refresh());
+    // A calendar older than five minutes is fetched again. A fresh one is left alone.
+    bar::on_summon(Moment::Up, Summons::Opening, |_| calendar::on_summon());
+    bar::on_summon(Moment::Told, Summons::Opening, updater::check_if_stale);
 }
 
 /// Off the startup path: on Windows it runs schtasks, which takes a moment.
