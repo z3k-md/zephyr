@@ -5,6 +5,13 @@
 //! A [`History`] is built with the platform it watches and a [`Clock`]. The app keeps one,
 //! made on first use, and the functions at the end of this file call into it. Tests build
 //! their own around a clipboard and a clock that live in memory.
+//!
+//! Threads: every function here that reads or changes the history waits on its one lock,
+//! and recording a copy can hold that for a moment (a large image is encrypted and written
+//! to disk under it). So they are for any thread but the main one; a command runs them on
+//! a blocking thread. `start` is the exception: it runs at startup, before anything else
+//! can hold the lock. `can_paste`, `request_paste_permission`, `copy_png` and
+//! `set_owner_window` take no lock and can be called anywhere.
 
 pub mod crypto;
 mod history;
