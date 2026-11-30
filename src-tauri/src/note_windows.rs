@@ -11,6 +11,7 @@ use tauri::{
 };
 
 use crate::state::{AppState, NoteWindow};
+use crate::timer::KeyedDebounce;
 use crate::util::LogErr;
 
 const LABEL_PREFIX: &str = "note-";
@@ -25,11 +26,8 @@ fn quiet() -> &'static Mutex<HashSet<String>> {
     QUIET.get_or_init(Default::default)
 }
 
-/// Per window, bumped by each move or resize so only the last one is saved.
-fn moves() -> &'static Mutex<HashMap<String, u64>> {
-    static MOVES: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
-    MOVES.get_or_init(Default::default)
-}
+/// Saves where a window is once its moves and resizes stop, each window by itself.
+static SAVE_PLACE: KeyedDebounce = KeyedDebounce::new();
 
 /// Per label, bumped each time a window opens there, so a late close fallback for one
 /// window never closes the same note reopened since.
@@ -187,6 +185,8 @@ pub fn keep_open(label: &str) {
 
 /// Closes a note's window for good, once its page has saved; the note itself stays.
 pub fn close(app: &AppHandle, window: &tauri::WebviewWindow) {
+    // A move still waiting to be saved would put the closed note back on the list.
+    SAVE_PLACE.cancel(window.label());
     if let Some(id) = id_of(app, window.label()) {
         forget(app, &id);
     }
@@ -224,25 +224,12 @@ fn watch(app: &AppHandle, window: &tauri::WebviewWindow, id: &str, generation: u
 
 /// Saves where a note's window is once it has stopped moving for a moment.
 fn remember_soon(app: &AppHandle, window: &tauri::WebviewWindow, id: &str) {
-    let label = window.label().to_string();
-    let generation = {
-        let Ok(mut moves) = moves().lock() else {
-            return;
-        };
-        let entry = moves.entry(label.clone()).or_insert(0);
-        *entry += 1;
-        *entry
-    };
     let app = app.clone();
     let window = window.clone();
     let id = id.to_string();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(400));
-        let latest = moves()
-            .lock()
-            .ok()
-            .and_then(|moves| moves.get(&label).copied());
-        if latest == Some(generation) && app.get_webview_window(&label).is_some() {
+    let label = window.label().to_string();
+    SAVE_PLACE.schedule(&label, Duration::from_millis(400), move || {
+        if app.get_webview_window(window.label()).is_some() {
             remember(&app, &window, &id);
         }
     });

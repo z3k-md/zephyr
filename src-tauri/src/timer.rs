@@ -1,11 +1,11 @@
 //! One thread for the app's short timers: letting focus loss hide the bar again after a
-//! move, saving where a drag left the bar, an update's countdown. A sleeping thread per timer
-//! piled up during a drag, which reports hundreds of moves.
+//! move, saving where a drag left the bar or a note's window, an update's countdown. A
+//! sleeping thread per timer piled up during a drag, which reports hundreds of moves.
 //!
 //! Timers run one after another on that thread, so each should be quick.
 
 use std::cmp::Ordering as Order;
-use std::collections::BinaryHeap;
+use std::collections::{BTreeMap, BinaryHeap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -134,6 +134,65 @@ impl Debounce {
     }
 }
 
+/// A [`Debounce`] for each key, for a burst that belongs to one of many things (a window,
+/// by its label). A key is forgotten once its call has run or been cancelled.
+pub struct KeyedDebounce(Mutex<Latest>);
+
+/// The call each waiting key is on, numbered from one counter so a key that comes back
+/// never matches a call from before.
+struct Latest {
+    calls: u64,
+    waiting: BTreeMap<String, u64>,
+}
+
+impl KeyedDebounce {
+    pub const fn new() -> Self {
+        Self(Mutex::new(Latest {
+            calls: 0,
+            waiting: BTreeMap::new(),
+        }))
+    }
+
+    fn latest(&self) -> MutexGuard<'_, Latest> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Runs `run` after `delay`, unless `key` is scheduled again or cancelled before then.
+    pub fn schedule(
+        &'static self,
+        key: &str,
+        delay: Duration,
+        run: impl FnOnce() + Send + 'static,
+    ) {
+        let call = {
+            let mut latest = self.latest();
+            latest.calls += 1;
+            let call = latest.calls;
+            latest.waiting.insert(key.to_string(), call);
+            call
+        };
+        let key = key.to_string();
+        after(delay, move || {
+            let due = {
+                let mut latest = self.latest();
+                let due = latest.waiting.get(&key) == Some(&call);
+                if due {
+                    latest.waiting.remove(&key);
+                }
+                due
+            };
+            if due {
+                run();
+            }
+        });
+    }
+
+    /// Drops what's scheduled for `key`.
+    pub fn cancel(&self, key: &str) {
+        self.latest().waiting.remove(key);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,6 +236,58 @@ mod tests {
         });
         CANCELLED.cancel();
         assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+    }
+
+    #[test]
+    fn each_key_runs_once_with_its_own_last_value() {
+        static MOVES: KeyedDebounce = KeyedDebounce::new();
+        let (tx, rx) = mpsc::channel();
+        for value in 0..50 {
+            for key in ["left", "right"] {
+                let tx = tx.clone();
+                MOVES.schedule(key, Duration::from_millis(50), move || {
+                    let _ = tx.send((key, value));
+                });
+            }
+        }
+        let mut ran = vec![
+            rx.recv_timeout(WAIT).unwrap(),
+            rx.recv_timeout(WAIT).unwrap(),
+        ];
+        ran.sort();
+        assert_eq!(ran, [("left", 49), ("right", 49)]);
+        assert!(rx.recv_timeout(Duration::from_millis(150)).is_err());
+    }
+
+    #[test]
+    fn cancelling_one_key_leaves_the_others_to_run() {
+        static KEYED: KeyedDebounce = KeyedDebounce::new();
+        let (tx, rx) = mpsc::channel();
+        for key in ["dropped", "kept"] {
+            let tx = tx.clone();
+            KEYED.schedule(key, Duration::from_millis(30), move || {
+                let _ = tx.send(key);
+            });
+        }
+        KEYED.cancel("dropped");
+        assert_eq!(rx.recv_timeout(WAIT), Ok("kept"));
+        assert!(rx.recv_timeout(Duration::from_millis(150)).is_err());
+    }
+
+    #[test]
+    fn a_key_scheduled_again_after_a_cancel_runs_only_the_new_call() {
+        static AGAIN: KeyedDebounce = KeyedDebounce::new();
+        let (tx, rx) = mpsc::channel();
+        let first = tx.clone();
+        AGAIN.schedule("note", Duration::from_millis(30), move || {
+            let _ = first.send("first");
+        });
+        AGAIN.cancel("note");
+        AGAIN.schedule("note", Duration::from_millis(60), move || {
+            let _ = tx.send("second");
+        });
+        assert_eq!(rx.recv_timeout(WAIT), Ok("second"));
+        assert!(rx.recv_timeout(Duration::from_millis(150)).is_err());
     }
 
     #[test]
