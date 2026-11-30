@@ -56,6 +56,37 @@ struct Seen {
     ticks: u32,
 }
 
+/// Something to put on the clipboard: an item from the history, or text from elsewhere in
+/// Zephyr.
+enum Put<'a> {
+    Item { id: u64, plain: bool },
+    Text(&'a str),
+}
+
+/// How a paste follows what was put on the clipboard.
+struct Paste {
+    /// How long the app in front gets before the paste key goes out.
+    after: Duration,
+    /// Whether what the clipboard held before goes back once the paste has been read.
+    restore: bool,
+}
+
+impl Paste {
+    /// From the bar: the app behind it gets a moment to take focus back.
+    const FROM_THE_BAR: Self = Self {
+        after: Duration::from_millis(120),
+        restore: false,
+    };
+    /// Dictation: the app in front never lost focus, and the clipboard is only borrowed.
+    const DICTATION: Self = Self {
+        after: Duration::from_millis(30),
+        restore: true,
+    };
+}
+
+/// How long the app in front gets to read a paste before the clipboard is put back.
+const RESTORE_AFTER: Duration = Duration::from_millis(500);
+
 impl History {
     /// An empty, locked history with the default settings and nowhere to save.
     /// [`History::open`] gives it both, and [`History::start_watching`] reads what was saved.
@@ -415,34 +446,18 @@ impl History {
         Ok(vec![path.to_string_lossy().into_owned()])
     }
 
-    // Actions
+    // Copying and pasting
 
     /// Puts an item back on the clipboard and moves it to the top of history.
     pub fn copy(&self, id: u64, plain: bool) -> Result<(), String> {
-        let mut state = self.lock()?;
-        let item = state
-            .items
-            .iter()
-            .find(|item| item.id == id)
-            .cloned()
-            .ok_or("That item is no longer in your history")?;
-        let content = match item.kind {
-            Kind::Image => Content::Image {
-                png: state.image_png(id).ok_or("That image couldn't be read")?,
-                width: item.image.map_or(0, |image| image.width),
-                height: item.image.map_or(0, |image| image.height),
-            },
-            Kind::Files if !plain => Content::Files(item.files.clone()),
-            _ => Content::Text(item.text.clone()),
-        };
-        self.platform.write(&content, plain)?;
-        state.own_write = Some(self.platform.change_count());
-        let now = self.clock.now();
-        if let Some(entry) = state.items.iter_mut().find(|entry| entry.id == id) {
-            entry.last_copied = now;
-        }
-        self.save(&state);
-        Ok(())
+        self.put(Put::Item { id, plain }).map(drop)
+    }
+
+    /// Puts text on the clipboard the way a copy from Zephyr does: history records it once
+    /// (unless Zephyr is an ignored app), and the watcher skips this write so it isn't recorded
+    /// again. Nothing is put back afterwards.
+    pub fn copy_text(&self, text: &str) -> Result<(), String> {
+        self.put(Put::Text(text)).map(drop)
     }
 
     /// Copies an item, then pastes it into the app in front once the bar is out of the way.
@@ -452,50 +467,16 @@ impl History {
         plain: bool,
         hide: impl FnOnce(),
     ) -> Result<PasteOutcome, String> {
-        self.copy(id, plain)?;
-        if !self.platform.can_paste(false) {
-            self.platform.can_paste(true);
-            return Ok(PasteOutcome::NeedsPermission);
-        }
-        hide();
-        let history = Arc::clone(self);
-        // Give the previous app a moment to take focus back from the bar.
-        self.clock.after(
-            Duration::from_millis(120),
-            Box::new(move || {
-                if let Err(err) = history.platform.send_paste() {
-                    log::error!("couldn't paste: {err}");
-                }
-            }),
-        );
-        Ok(PasteOutcome::Pasted)
+        self.put_and_paste(Put::Item { id, plain }, Paste::FROM_THE_BAR, hide)
     }
 
-    /// Puts text on the clipboard the way a copy from Zephyr does: history records it once
-    /// (unless Zephyr is an ignored app), and the watcher skips this write so it isn't recorded
-    /// again. Nothing is put back afterwards.
-    pub fn copy_text(&self, text: &str) -> Result<(), String> {
-        // A line break alone is something to copy: dictating "new line" pastes one.
-        let blank = text.trim().is_empty() && !text.contains('\n');
-        if blank || text.len() > MAX_TEXT_BYTES {
-            return Err("Nothing to copy".into());
-        }
-        let mut state = self.lock()?;
-        self.platform
-            .write(&Content::Text(text.to_string()), false)?;
-        state.own_write = Some(self.platform.change_count());
-        let source = Some(("Zephyr".to_string(), "zephyr".to_string()));
-        if state.settings.enabled && state.cipher.is_some() && !state.ignores(source.as_ref()) {
-            let _ = state.record(
-                Capture {
-                    content: Content::Text(text.to_string()),
-                    source,
-                },
-                self.clock.now(),
-            );
-            self.save(&state);
-        }
-        Ok(())
+    /// Copies `text`, then pastes it into the app in front once the bar is out of the way.
+    pub fn paste_text(
+        self: &Arc<Self>,
+        text: &str,
+        hide: impl FnOnce(),
+    ) -> Result<PasteOutcome, String> {
+        self.put_and_paste(Put::Text(text), Paste::FROM_THE_BAR, hide)
     }
 
     /// Copies `text` the way [`History::copy_text`] does, then pastes it into the app that
@@ -505,16 +486,100 @@ impl History {
     /// leaves the dictation there. No paste permission leaves the text on the clipboard and
     /// does not restore.
     pub fn paste_dictation(self: &Arc<Self>, text: &str) -> Result<PasteOutcome, String> {
-        let previous = self.platform.read().map(|capture| capture.content);
-        self.copy_text(text)?;
+        self.put_and_paste(Put::Text(text), Paste::DICTATION, || {})
+    }
+
+    /// Puts an item or some text on the clipboard: every copy Zephyr makes from its history or
+    /// of text of its own. Returns the change count of the write.
+    fn put(&self, what: Put<'_>) -> Result<i64, String> {
+        match what {
+            Put::Item { id, plain } => {
+                let mut state = self.lock()?;
+                let item = state
+                    .items
+                    .iter()
+                    .find(|item| item.id == id)
+                    .cloned()
+                    .ok_or("That item is no longer in your history")?;
+                let content = match item.kind {
+                    Kind::Image => Content::Image {
+                        png: state.image_png(id).ok_or("That image couldn't be read")?,
+                        width: item.image.map_or(0, |image| image.width),
+                        height: item.image.map_or(0, |image| image.height),
+                    },
+                    Kind::Files if !plain => Content::Files(item.files.clone()),
+                    _ => Content::Text(item.text.clone()),
+                };
+                let written = self.write_own(&mut state, &content, plain)?;
+                let now = self.clock.now();
+                if let Some(entry) = state.items.iter_mut().find(|entry| entry.id == id) {
+                    entry.last_copied = now;
+                }
+                self.save(&state);
+                Ok(written)
+            }
+            Put::Text(text) => {
+                // A line break alone is something to copy: dictating "new line" pastes one.
+                let blank = text.trim().is_empty() && !text.contains('\n');
+                if blank || text.len() > MAX_TEXT_BYTES {
+                    return Err("Nothing to copy".into());
+                }
+                let mut state = self.lock()?;
+                let written =
+                    self.write_own(&mut state, &Content::Text(text.to_string()), false)?;
+                let source = Some(("Zephyr".to_string(), "zephyr".to_string()));
+                if state.settings.enabled
+                    && state.cipher.is_some()
+                    && !state.ignores(source.as_ref())
+                {
+                    let _ = state.record(
+                        Capture {
+                            content: Content::Text(text.to_string()),
+                            source,
+                        },
+                        self.clock.now(),
+                    );
+                    self.save(&state);
+                }
+                Ok(written)
+            }
+        }
+    }
+
+    /// Writes to the clipboard and marks the write as the history's own, so the watcher
+    /// doesn't record it as a new copy. `state` stays locked across both, so the watcher
+    /// can't look in between. Returns the change count of the write.
+    fn write_own(&self, state: &mut State, content: &Content, plain: bool) -> Result<i64, String> {
+        self.platform.write(content, plain)?;
         let written = self.platform.change_count();
+        state.own_write = Some(written);
+        Ok(written)
+    }
+
+    /// Puts `what` on the clipboard, then pastes it into the app in front. Without permission
+    /// to send keys it stops at the copy and has the OS ask for it. Otherwise `hide` runs, to
+    /// get Zephyr's own window out of the way, and the paste key follows.
+    fn put_and_paste(
+        self: &Arc<Self>,
+        what: Put<'_>,
+        paste: Paste,
+        hide: impl FnOnce(),
+    ) -> Result<PasteOutcome, String> {
+        // What goes back afterwards has to be read before the write replaces it.
+        let previous = paste
+            .restore
+            .then(|| self.platform.read())
+            .flatten()
+            .map(|capture| capture.content);
+        let written = self.put(what)?;
         if !self.platform.can_paste(false) {
             self.platform.can_paste(true);
             return Ok(PasteOutcome::NeedsPermission);
         }
+        hide();
         let history = Arc::clone(self);
         self.clock.after(
-            Duration::from_millis(30),
+            paste.after,
             Box::new(move || {
                 if let Err(err) = history.platform.send_paste() {
                     log::error!("couldn't paste: {err}");
@@ -525,7 +590,7 @@ impl History {
                 };
                 let later = Arc::clone(&history);
                 history.clock.after(
-                    Duration::from_millis(500),
+                    RESTORE_AFTER,
                     Box::new(move || later.restore(&previous, written)),
                 );
             }),
@@ -543,35 +608,9 @@ impl History {
         if self.platform.change_count() != written {
             return;
         }
-        if let Err(err) = self.platform.write(previous, false) {
+        if let Err(err) = self.write_own(&mut state, previous, false) {
             log::error!("couldn't restore the clipboard: {err}");
-            return;
         }
-        state.own_write = Some(self.platform.change_count());
-    }
-
-    /// Copies `text`, then pastes it into the app in front once the bar is out of the way.
-    pub fn paste_text(
-        self: &Arc<Self>,
-        text: &str,
-        hide: impl FnOnce(),
-    ) -> Result<PasteOutcome, String> {
-        self.copy_text(text)?;
-        if !self.platform.can_paste(false) {
-            self.platform.can_paste(true);
-            return Ok(PasteOutcome::NeedsPermission);
-        }
-        hide();
-        let history = Arc::clone(self);
-        self.clock.after(
-            Duration::from_millis(120),
-            Box::new(move || {
-                if let Err(err) = history.platform.send_paste() {
-                    log::error!("couldn't paste: {err}");
-                }
-            }),
-        );
-        Ok(PasteOutcome::Pasted)
     }
 
     pub fn can_paste(&self) -> bool {
