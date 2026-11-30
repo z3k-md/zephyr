@@ -45,7 +45,6 @@
     voiceStatus,
     errorMessage,
     fileIndexStatus,
-    getSnapshot,
     rebuildFileIndex,
     saveFileFolders,
     saveSettings,
@@ -140,12 +139,12 @@
   onMounted(async () => {
     // The window is built ahead of time and only hidden on close, so opening it is just
     // showing it: jump to the asked-for section (the bar's !set names one; by URL when it
-    // creates this window), then catch up on data.
+    // creates this window). The settings are already current, since their changes reach a
+    // hidden window too; the speech model's state is asked for again.
     void useEvent('settings-shown', (asked) => {
       // Opened plainly, it starts at General; it never remembers the last page.
       if (asked) void revealSection(asked);
       else open('general');
-      window.setTimeout(() => void refresh(), 50);
       void loadVoice();
     });
     void useEvent('voice-download', (model) => {
@@ -401,14 +400,6 @@
       `#section-${section} [data-focus="${CSS.escape(focus)}"]`
     );
     if (target) flash(target);
-  }
-
-  async function refresh() {
-    try {
-      snapshot.value = await getSnapshot();
-    } catch (error) {
-      formError.value = errorMessage(error);
-    }
   }
 
   // Esc closes Settings, unless something open took it first: a dropdown, a shortcut
