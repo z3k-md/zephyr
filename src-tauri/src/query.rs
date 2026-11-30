@@ -215,6 +215,12 @@ mod tests {
 
     const SETTINGS: &[Setting] = &[
         Setting {
+            id: "zephyr.settings",
+            title: "Zephyr Settings",
+            keywords: &["preferences"],
+            target: Target::Zephyr("general"),
+        },
+        Setting {
             id: "win.display",
             title: "Display",
             keywords: &["screen", "resolution"],
@@ -500,6 +506,192 @@ mod tests {
         assert!(!looks_like_url("3.14"));
         assert!(!looks_like_url("hello!world"));
         assert_eq!(decide("hello!world", true, none()), search("hello!world"));
+    }
+
+    /// What Enter comes to, whether a row was picked or `decide` was asked.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum Enter {
+        Search(String),
+        Link(String),
+        Launch(String),
+        Setting(String),
+        File(String),
+        Copy(String),
+        Nothing,
+    }
+
+    fn enter_of(decision: Decision) -> Enter {
+        match decision {
+            Decision::Search { query } => Enter::Search(query),
+            Decision::Link { url } => Enter::Link(url),
+            Decision::Launch { app_id } => Enter::Launch(app_id),
+            Decision::OpenSetting { setting_id } => Enter::Setting(setting_id),
+            Decision::OpenFile { path } => Enter::File(path),
+            Decision::Empty | Decision::Rejected { .. } => Enter::Nothing,
+        }
+    }
+
+    /// Enter on the row the bar selects for `text` before the user moves: the one `gather`
+    /// preselects, or the web row the bar puts on top of free text when it preselects none.
+    fn enter_on_the_selected_row(text: &str, catalog: Catalog<'_>) -> Enter {
+        let response =
+            tauri::async_runtime::block_on(crate::suggest::gather(text, &[], catalog, false));
+        let row = response
+            .preselect
+            .and_then(|index| response.items.get(index));
+        match row {
+            Some(row) => match row.kind.as_str() {
+                "app" => Enter::Launch(row.app_id.clone().unwrap()),
+                "setting" => Enter::Setting(row.setting_id.clone().unwrap()),
+                "file" => Enter::File(row.path.clone().unwrap()),
+                "answer" => Enter::Copy(row.label.clone()),
+                other => panic!("{text}: no Enter known for a {other} row"),
+            },
+            None if response.target.is_some() && !response.text.is_empty() => {
+                enter_of(web(&response.text))
+            }
+            None => Enter::Nothing,
+        }
+    }
+
+    #[test]
+    fn plain_enter_does_what_the_selected_row_does() {
+        let excel = excel();
+        let editors = [
+            App {
+                id: "code".into(),
+                name: "Visual Studio Code".into(),
+            },
+            App {
+                id: "vscodium".into(),
+                name: "VSCodium".into(),
+            },
+        ];
+        let named = |name: &str| {
+            [App {
+                id: name.to_lowercase(),
+                name: name.into(),
+            }]
+        };
+        let (page_app, fusion, site_app) = (
+            named("Display Settings"),
+            named("DisplayFusion"),
+            named("example.com"),
+        );
+        let system = named(if cfg!(windows) {
+            "Settings"
+        } else {
+            "System Settings"
+        });
+        let sent_excel = ["excel".to_string()];
+        let sent_page = ["display settings".to_string()];
+
+        let root = std::env::temp_dir().join("zephyr-query-agreement");
+        let files = FileIndex::with_paths(
+            vec![root.clone()],
+            &[(
+                &*format!("Documents{}budget.xlsx", std::path::MAIN_SEPARATOR),
+                false,
+            )],
+        );
+        let with_files = Catalog {
+            files: &files,
+            ..none()
+        };
+        let opened = [crate::apps::LaunchEntry {
+            app_id: root
+                .join("Documents")
+                .join("budget.xlsx")
+                .to_string_lossy()
+                .into_owned(),
+            uses: 1,
+            last_used: 0,
+        }];
+        let with_opened = Catalog {
+            file_opens: &opened,
+            ..with_files
+        };
+
+        let fixtures: Vec<(Catalog<'_>, &[&str])> = vec![
+            (
+                none(),
+                &[
+                    "display settings",
+                    "settings display",
+                    "displays prefs",
+                    "iphone display settings not working",
+                    "display",
+                    "dark mode",
+                    "settings",
+                    "!set dark mode",
+                    "!set dark",
+                    "display !settings",
+                    "!set wallpaper",
+                    "!set",
+                    "!type",
+                    "!emoji",
+                    "wave !emoji",
+                    "crispr",
+                    "crispr !pm",
+                    "crispr !wiki",
+                    "cats !w",
+                    "!",
+                    "example.com",
+                    "example.com/docs",
+                    "https://example.com",
+                    "localhost:1420",
+                    "C++ templates",
+                    "hello!world",
+                    "12 * 7",
+                    "budget",
+                ],
+            ),
+            (
+                installed(&excel, &[]),
+                &["exc", "excel pivot tables", "!app xl", "cel !app", "!app"],
+            ),
+            (installed(&excel, &sent_excel), &["excel"]),
+            (installed(&[], &sent_page), &["display settings"]),
+            (installed(&page_app, &[]), &["display settings"]),
+            (installed(&system, &[]), &["settings"]),
+            (
+                installed(&editors, &[]),
+                &["vs", "!app code", "!app zzz", "!app"],
+            ),
+            (installed(&fusion, &[]), &["display"]),
+            (installed(&site_app, &[]), &["example.com"]),
+            (
+                with_files,
+                &["!f budget", "budg !files", "!f taxes", "!f", "budget"],
+            ),
+            (with_opened, &["budget", "!f"]),
+        ];
+
+        // Where plain Enter and the selected row part ways: the text, what the row does,
+        // what `decide` does.
+        let apart = [
+            // An answer's row copies it; plain Enter searches the sum.
+            (
+                "12 * 7",
+                Enter::Copy("84".into()),
+                Enter::Search("12 * 7".into()),
+            ),
+            // Under the emoji grid the words still get a web row; plain Enter is the grid's.
+            ("wave !emoji", Enter::Search("wave".into()), Enter::Nothing),
+        ];
+
+        for (catalog, texts) in fixtures {
+            for text in texts {
+                let row = enter_on_the_selected_row(text, catalog);
+                let plain = enter_of(decide(text, true, catalog));
+                match apart.iter().find(|(known, ..)| known == text) {
+                    Some((_, on_row, on_plain)) => {
+                        assert_eq!((&row, &plain), (on_row, on_plain), "{text}");
+                    }
+                    None => assert_eq!(row, plain, "{text}"),
+                }
+            }
+        }
     }
 
     #[test]
