@@ -653,9 +653,8 @@ fn glass_for(radius: Option<f64>, light: bool) -> tauri::utils::config::WindowEf
     effects.build()
 }
 
-/// Windows with no glass to dress: the snap grid, the volume overlay, the clipboard cycler, the
-/// color picker and the dictation pill.
-const PLAIN_WINDOWS: &[&str] = &["grid", "osd", "clipcycle", "picker", "dictate"];
+/// Windows with no glass to dress, besides the overlays: the snap grid and the color picker.
+const PLAIN_WINDOWS: &[&str] = &["grid", "picker"];
 
 /// The saved style and mode; the defaults until the state is loaded.
 fn appearance(app: &AppHandle) -> (String, String) {
@@ -685,7 +684,7 @@ fn bar_radius(style: &str) -> f64 {
 pub fn apply_appearance(app: &AppHandle) {
     let (style, mode) = appearance(app);
     for (label, window) in app.webview_windows() {
-        if !PLAIN_WINDOWS.contains(&label.as_str()) {
+        if !PLAIN_WINDOWS.contains(&label.as_str()) && !crate::overlay::is_overlay(&label) {
             dress_as(&window, &style, &mode);
         }
     }

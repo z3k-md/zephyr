@@ -7,6 +7,9 @@
 //! screen without activating it; [`Overlay::hide`] and [`Overlay::hide_after`] take it away.
 //! Tauri's own show would activate the window, so it is shown behind Tauri's back, and has
 //! to be hidden the same way: both go through here.
+//!
+//! An overlay draws its own look on a see-through window. [`is_overlay`] is how the glass
+//! every other window is dressed in passes it by.
 
 mod place;
 
@@ -21,6 +24,7 @@ use other as platform;
 use win32 as platform;
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -28,6 +32,25 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 pub use place::{Screen, Spot};
 
 use crate::timer::Debounce;
+
+/// The labels of the overlays built so far.
+static BUILT: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+/// Whether the window with this label is an overlay.
+pub fn is_overlay(label: &str) -> bool {
+    BUILT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(&label)
+}
+
+/// Counted as an overlay from before its window exists, so nothing finds the window first.
+fn register(label: &'static str) {
+    let mut built = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
+    if !built.contains(&label) {
+        built.push(label);
+    }
+}
 
 pub struct Overlay {
     label: &'static str,
@@ -138,6 +161,7 @@ impl Overlay {
 
     /// Hidden, transparent, on top, and never taking focus.
     fn build(&self, app: &AppHandle) -> Result<(), String> {
+        register(self.label);
         let (width, height) = self.size;
         let page = format!("index.html?view={}", self.label);
         let window = WebviewWindowBuilder::new(app, self.label, WebviewUrl::App(page.into()))
@@ -157,5 +181,19 @@ impl Overlay {
             .map_err(|err| err.to_string())?;
         platform::finish(&window, self);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_is_an_overlay_once_one_is_built_under_its_label() {
+        assert!(!is_overlay("made-up"));
+        register("made-up");
+        register("made-up");
+        assert!(is_overlay("made-up"));
+        assert!(!is_overlay("main"));
     }
 }
