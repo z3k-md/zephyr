@@ -360,7 +360,7 @@ fn system() -> Arc<dyn Platform> {
     }
 }
 
-/// Pid of the app in front on macOS. Nothing when Zephyr itself is in front.
+/// Pid of the app in front on macOS, Zephyr included. Nothing only when no app is in front.
 #[cfg(target_os = "macos")]
 pub(crate) fn frontmost_pid() -> Option<i32> {
     macos::frontmost_pid()
