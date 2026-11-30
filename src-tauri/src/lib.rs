@@ -60,7 +60,7 @@ mod weather;
 mod web;
 mod window;
 
-use tauri::{Manager, WindowEvent};
+use tauri::Manager;
 use tauri_plugin_autostart::MacosLauncher;
 
 use crate::state::{AppState, Persisted};
@@ -93,7 +93,7 @@ pub fn run() {
     let builder = builder.plugin(tauri_nspanel::init());
     builder
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            window::show_bar(app);
+            bar::summon(app);
         }))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -436,15 +436,15 @@ fn open_first_windows(app: &tauri::AppHandle, snapshot: &Persisted) {
 
 /// Dresses the bar's window for its platform and hides it until it's summoned.
 fn set_up_bar(app: &tauri::AppHandle) {
-    let Some(main_window) = app.get_webview_window("main") else {
+    let Some(main_window) = app.get_webview_window(bar::LABEL) else {
         return;
     };
     #[cfg(target_os = "macos")]
-    if let Err(err) = window::make_bar_panel(&main_window) {
+    if let Err(err) = bar::make_panel(&main_window) {
         log::error!("couldn't let the bar float over full-screen apps: {err}");
     }
     #[cfg(target_os = "macos")]
-    window::hide_on_space_change(app);
+    bar::hide_on_space_change(app);
     #[cfg(windows)]
     if let Err(err) = window::make_bar_glass(&main_window) {
         log::error!("couldn't blur behind the bar: {err}");
@@ -452,30 +452,12 @@ fn set_up_bar(app: &tauri::AppHandle) {
     #[cfg(not(windows))]
     window::dress(&main_window);
     #[cfg(windows)]
-    window::install_snapping(&main_window);
+    bar::install_snapping(&main_window);
     #[cfg(windows)]
     clipboard::set_owner_window(&main_window);
     #[cfg(windows)]
     volume_keys::guard(&main_window);
-
-    let watched = main_window.clone();
-    main_window.on_window_event(move |event| match event {
-        WindowEvent::CloseRequested { api, .. } => {
-            api.prevent_close();
-            // Alt+F4 hides the bar like Esc does, so stats and the page hear about it.
-            window::hide_bar(watched.app_handle());
-        }
-        WindowEvent::Focused(false) if !window::suppressing_blur() => {
-            log::debug!("the bar lost focus, hiding it");
-            window::hide_bar(watched.app_handle());
-        }
-        WindowEvent::Moved(position) => {
-            window::bar_moved(watched.app_handle(), *position);
-        }
-        _ => {}
-    });
-    let _ = main_window.hide();
-    window::draw_bar_unseen(app);
+    bar::start(app, &main_window);
 }
 
 /// Routes `zephyr://` links to the bar, including the one that launched Zephyr.

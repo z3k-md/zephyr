@@ -3,7 +3,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use super::{blocking, publish};
 use crate::shortcut;
 use crate::state::{AppState, Persisted};
-use crate::window;
+use crate::{bar, window};
 
 /// While a shortcut is being recorded, Zephyr's own shortcuts are off, so pressing one of
 /// them records it instead of opening the bar.
@@ -60,7 +60,7 @@ pub async fn edit_binding(app: AppHandle, target: String, label: String) -> Resu
     if let Ok(mut pending) = pending_binding().lock() {
         *pending = Some(PendingBinding { target, label });
     }
-    window::hide_bar(&app);
+    bar::hide(&app);
     window::open_settings(&app, Some("shortcuts"))?;
     let _ = app.emit_to("settings", "binding-pending", ());
     Ok(())
@@ -79,12 +79,12 @@ pub fn run_binding(app: &AppHandle, target: &str) {
     let result = match (kind, value) {
         ("view", "notes") => crate::note_windows::show(app, None),
         ("view", "clip") => {
-            window::show_clipboard(app);
+            bar::show_clipboard(app);
             Ok(())
         }
         ("view", "pick-color") => crate::picker::start(app),
         ("view", _) | ("scope", _) => {
-            window::show_bar(app);
+            bar::summon(app);
             let opened = if kind == "scope" {
                 target.to_string()
             } else {

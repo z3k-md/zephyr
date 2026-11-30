@@ -2,16 +2,16 @@ use tauri::{AppHandle, Manager};
 
 use super::{blocking, publish};
 use crate::state::AppState;
-use crate::window;
+use crate::{bar, window};
 
 #[tauri::command]
 pub fn set_bar_height(app: AppHandle, height: f64, width: Option<f64>) -> Result<(), String> {
-    window::set_bar_height(&app, height, width)
+    bar::set_height(&app, height, width)
 }
 
 #[tauri::command]
 pub fn hide_bar(app: AppHandle) {
-    window::dismiss_bar(&app);
+    bar::dismiss(&app);
 }
 
 // Sync, so the usual case (Settings already built, just hidden) shows it straight from the
@@ -71,21 +71,21 @@ pub async fn save_typing_result(
 /// Makes the snap grid's window when Ctrl is first held on the bar, before any drag.
 #[tauri::command]
 pub async fn prepare_grid(app: AppHandle) -> Result<(), String> {
-    window::prepare_grid(&app)
+    bar::prepare_grid(&app)
 }
 
 /// Ctrl+mousedown on the bar (⌘ on a Mac): the window follows the mouse until the button
 /// comes up. On a Mac the page drives the move and gets [x, y, scale] back.
 #[tauri::command]
 pub fn start_bar_drag(app: AppHandle) -> Result<Option<(i32, i32, f64)>, String> {
-    window::start_bar_drag(&app)
+    bar::start_drag(&app)
 }
 
 /// macOS: the bar's new top-left during a ⌘-drag, in physical pixels.
 #[tauri::command]
 pub fn bar_move(app: AppHandle, x: i32, y: i32) {
     #[cfg(target_os = "macos")]
-    window::free_drag::moving(&app, x, y);
+    bar::free_drag::moving(&app, x, y);
     #[cfg(not(target_os = "macos"))]
     let _ = (app, x, y);
 }
@@ -94,7 +94,7 @@ pub fn bar_move(app: AppHandle, x: i32, y: i32) {
 #[tauri::command]
 pub fn bar_move_end(app: AppHandle) {
     #[cfg(target_os = "macos")]
-    window::free_drag::end(&app);
+    bar::free_drag::end(&app);
     #[cfg(not(target_os = "macos"))]
     let _ = app;
 }

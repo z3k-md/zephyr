@@ -160,8 +160,8 @@ impl Slot {
     fn act(self, app: &AppHandle, state: ShortcutState) {
         use ShortcutState::{Pressed, Released};
         match (self, state) {
-            (Slot::Summon, Pressed) => crate::window::toggle_bar(app),
-            (Slot::Clipboard, Pressed) => crate::window::show_clipboard(app),
+            (Slot::Summon, Pressed) => crate::bar::toggle(app),
+            (Slot::Clipboard, Pressed) => crate::bar::show_clipboard(app),
             (Slot::Notes, Pressed) => open_notes(app),
             (Slot::Voice, Pressed) => crate::voice::session::press(app),
             (Slot::Voice, Released) => crate::voice::session::release(),
