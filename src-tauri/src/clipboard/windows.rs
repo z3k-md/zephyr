@@ -15,8 +15,8 @@ use ::windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
 use ::windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-    VIRTUAL_KEY, VK_CONTROL, VK_V,
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
+    KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_V,
 };
 use ::windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 use ::windows::core::PCWSTR;
@@ -360,6 +360,22 @@ fn source() -> Option<(String, String)> {
     Some((name, exe))
 }
 
+/// Waits, up to `max`, for the modifiers to come up. A shortcut that ends with them still
+/// held turns Ctrl+V into another command, such as Paste Special, and the injected Ctrl-up
+/// would leave a physically held Ctrl reading as released.
+fn wait_for_modifiers_up(max: Duration) {
+    let held = || {
+        [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN]
+            .into_iter()
+            // SAFETY: reads the physical key state; no pointers involved.
+            .any(|vk| unsafe { GetAsyncKeyState(i32::from(vk.0)) } < 0)
+    };
+    let started = std::time::Instant::now();
+    while held() && started.elapsed() < max {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn key(key: VIRTUAL_KEY, up: bool) -> INPUT {
     INPUT {
         r#type: INPUT_KEYBOARD,
@@ -483,6 +499,7 @@ impl Platform for WinClipboard {
     }
 
     fn send_paste(&self) -> Result<(), String> {
+        wait_for_modifiers_up(Duration::from_secs(1));
         let inputs = [
             key(VK_CONTROL, false),
             key(VK_V, false),

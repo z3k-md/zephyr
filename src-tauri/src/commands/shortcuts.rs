@@ -44,11 +44,17 @@ fn save_binding_now(app: &AppHandle, binding: crate::state::Binding) -> Result<P
     } else {
         ""
     };
+    let dictate = if current.voice.enabled {
+        current.voice.dictate_shortcut.as_str()
+    } else {
+        ""
+    };
     let taken = [
         (current.summon_shortcut.as_str(), "the bar"),
         (clipboard, "clipboard history"),
         (current.notes_shortcut.as_str(), "notes"),
         (voice, "voice input"),
+        (dictate, "dictation"),
     ];
     let updated = crate::bindings::upsert(&current.bindings, binding, &taken)?;
     let snapshot = state.update(|persisted| {

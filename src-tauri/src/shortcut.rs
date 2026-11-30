@@ -21,6 +21,13 @@ pub const DEFAULT_VOICE_SHORTCUT: &str = "control+shift+space";
 #[cfg(not(target_os = "macos"))]
 pub const DEFAULT_VOICE_SHORTCUT: &str = "ctrl+alt+space";
 
+/// Dictation. Hold to talk, or tap to leave it running. Empty in settings means no hotkey.
+#[cfg(target_os = "macos")]
+pub const DEFAULT_DICTATE_SHORTCUT: &str = "control+alt+d";
+
+#[cfg(not(target_os = "macos"))]
+pub const DEFAULT_DICTATE_SHORTCUT: &str = "ctrl+alt+d";
+
 pub fn canonical_shortcut(input: &str) -> Result<String, String> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
@@ -33,6 +40,7 @@ pub fn canonical_shortcut(input: &str) -> Result<String, String> {
 static CLIPBOARD_ID: AtomicU32 = AtomicU32::new(0);
 static NOTES_ID: AtomicU32 = AtomicU32::new(0);
 static VOICE_ID: AtomicU32 = AtomicU32::new(0);
+static DICTATE_ID: AtomicU32 = AtomicU32::new(0);
 /// Optional shortcuts besides the summon one. Bug captures aren't among them: Ctrl+Shift+S
 /// and Ctrl+R work only inside Zephyr's windows (main.ts), so other apps keep them.
 #[derive(Default, Clone, Copy)]
@@ -41,6 +49,8 @@ pub struct Extras<'a> {
     pub notes: Option<&'a str>,
     /// Hold-to-talk. Registered only while voice is on and the model is installed.
     pub voice: Option<&'a str>,
+    /// Dictation, under the same condition as `voice`. Empty means no hotkey.
+    pub dictate: Option<&'a str>,
     /// Hotkeys the user gave commands, apps and bookmarks.
     pub bindings: &'a [crate::state::Binding],
 }
@@ -112,6 +122,7 @@ pub fn register(app: &AppHandle, shortcut: &str, extras: Extras<'_>) -> Result<(
     CLIPBOARD_ID.store(0, Ordering::SeqCst);
     NOTES_ID.store(0, Ordering::SeqCst);
     VOICE_ID.store(0, Ordering::SeqCst);
+    DICTATE_ID.store(0, Ordering::SeqCst);
     // A summon key another app holds shouldn't take the other shortcuts down with it:
     // register the rest, then report it.
     let summon = shortcuts
@@ -121,6 +132,7 @@ pub fn register(app: &AppHandle, shortcut: &str, extras: Extras<'_>) -> Result<(
         (extras.clipboard, &CLIPBOARD_ID),
         (extras.notes, &NOTES_ID),
         (extras.voice, &VOICE_ID),
+        (extras.dictate, &DICTATE_ID),
     ] {
         let Some(wanted) = wanted.filter(|value| !value.is_empty()) else {
             continue;
@@ -162,6 +174,9 @@ pub fn register(app: &AppHandle, shortcut: &str, extras: Extras<'_>) -> Result<(
     if let Ok(mut failed) = failed().lock() {
         *failed = failures;
     }
+    if DICTATE_ID.load(Ordering::SeqCst) != 0 {
+        crate::dictate_window::prepare(app);
+    }
     summon
 }
 
@@ -180,6 +195,11 @@ pub fn is_voice(shortcut: &Shortcut) -> bool {
     id != 0 && shortcut.id() == id
 }
 
+pub fn is_dictate(shortcut: &Shortcut) -> bool {
+    let id = DICTATE_ID.load(Ordering::SeqCst);
+    id != 0 && shortcut.id() == id
+}
+
 fn parse(shortcut: &str) -> Result<Shortcut, String> {
     shortcut
         .parse()
@@ -194,6 +214,7 @@ mod tests {
     fn the_default_summon_shortcut_parses() {
         assert!(canonical_shortcut(DEFAULT_SHORTCUT).is_ok());
         assert!(canonical_shortcut(DEFAULT_VOICE_SHORTCUT).is_ok());
+        assert!(canonical_shortcut(DEFAULT_DICTATE_SHORTCUT).is_ok());
         assert!(canonical_shortcut("control+shift+space").is_ok());
         assert!(canonical_shortcut("ctrl+alt+space").is_ok());
         assert!(canonical_shortcut("alt+space").is_ok());

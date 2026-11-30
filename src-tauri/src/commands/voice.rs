@@ -48,11 +48,12 @@ pub async fn save_voice_settings(
     app: AppHandle,
     enabled: bool,
     shortcut: String,
+    dictate_shortcut: String,
 ) -> Result<Persisted, String> {
     blocking(move || {
         let snapshot = app
             .state::<AppState>()
-            .update(|persisted| persisted.set_voice(enabled, shortcut))?;
+            .update(|persisted| persisted.set_voice(enabled, shortcut, dictate_shortcut))?;
         voice::reregister(&app);
         download::emit(&app);
         publish(&app, snapshot)

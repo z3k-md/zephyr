@@ -74,11 +74,13 @@ export interface Snapshot {
   calendarFeeds: CalendarFeed[];
 }
 
-/** Hold-to-talk: whether it is on, and the shortcut. */
+/** Voice input: whether it is on, the bar shortcut, and dictate-into-any-app. */
 export interface VoiceSettings {
   enabled: boolean;
   /** Same format as `notesShortcut` (`ctrl+alt+space`). Empty means no shortcut. */
   shortcut: string;
+  /** Types into the focused app. Empty means no shortcut. */
+  dictateShortcut: string;
 }
 
 /** The speech model in Settings > Voice. */
@@ -122,6 +124,30 @@ export interface VoiceFinalPayload {
 
 export interface VoiceErrorPayload {
   message: string;
+}
+
+export type DictatePhase = 'listening' | 'finishing' | 'idle';
+
+export interface DictateStatePayload {
+  state: DictatePhase;
+  latched: boolean;
+  modelReady: boolean;
+}
+
+export interface DictateLevelPayload {
+  level: number;
+}
+
+export interface DictatePartialPayload {
+  text: string;
+}
+
+export type DictateOutcome =
+  'pasted' | 'copied' | 'needsPermission' | 'empty' | 'cancelled' | 'error';
+
+export interface DictateDonePayload {
+  outcome: DictateOutcome;
+  message: string | null;
 }
 
 export type WeatherUnit = 'c' | 'f';

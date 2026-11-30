@@ -50,6 +50,16 @@ fn frontmost() -> Option<(String, String)> {
     Some((name, id))
 }
 
+/// Pid of the app in front, Zephyr included (a note can be the target). Dictation compares
+/// this at press and at finish so a paste only lands when the target did not change.
+pub(crate) fn frontmost_pid() -> Option<i32> {
+    Some(
+        NSWorkspace::sharedWorkspace()
+            .frontmostApplication()?
+            .processIdentifier(),
+    )
+}
+
 fn png_from(data: &NSData) -> Option<(Vec<u8>, u32, u32)> {
     let rep = NSBitmapImageRep::imageRepWithData(data)?;
     let width = rep.pixelsWide().max(0) as u32;

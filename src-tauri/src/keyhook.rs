@@ -1,8 +1,9 @@
 //! The process's one low-level keyboard hook.
 //!
 //! Windows removes a hook that takes too long to return, and a second hook only
-//! adds another call on the way to the next one. The volume keys and the
-//! clipboard cycler share this hook; each says whether it took the key.
+//! adds another call on the way to the next one. The volume keys, the clipboard
+//! cycler, and dictation share this hook; each says whether it took the key.
+//! Dictation's Esc and Enter go first, so a cancel is not also a clipboard cancel.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -15,8 +16,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 static STARTED: AtomicBool = AtomicBool::new(false);
 
-/// Starts the hook thread once. Called when the volume keys or the clipboard
-/// cycler is turned on; while both are off, nothing is installed.
+/// Starts the hook thread once. Called when the volume keys, the clipboard
+/// cycler, or dictation is turned on; while all are off, nothing is installed.
 pub fn install() {
     if STARTED.swap(true, Ordering::SeqCst) {
         return;
@@ -53,6 +54,9 @@ unsafe extern "system" fn proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
         // SAFETY: for HC_ACTION, lparam points at the key's KBDLLHOOKSTRUCT.
         let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         let message = wparam.0 as u32;
+        if crate::voice::session::take_key(info.vkCode, message) {
+            return LRESULT(1);
+        }
         if crate::volume_keys::on_key(info, message) || crate::clip_cycle::on_key(info, message) {
             return LRESULT(1);
         }

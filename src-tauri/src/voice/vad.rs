@@ -47,6 +47,13 @@ const PAD_AFTER_MS: u32 = 300;
 /// the later one (300 ms + 100 ms when the constants above are in force).
 const MAX_GAP_MS: u32 = 400;
 
+/// Long-form dictation. The open window commits on a pause once it holds about this
+/// much speech, or on a forced cut once it holds about the longer stretch with no pause.
+pub(crate) const COMMIT_AFTER_MS: u32 = 15_000;
+pub(crate) const FORCE_CUT_AFTER_MS: u32 = 25_000;
+/// Tail of the raw window searched for the quietest frame when a cut is forced.
+pub(crate) const FORCE_CUT_TAIL_MS: u32 = 2_000;
+
 const FRAME_SAMPLES: usize = samples_for_ms(FRAME_MS);
 
 const fn samples_for_ms(ms: u32) -> usize {
@@ -156,6 +163,19 @@ impl SpeechGate {
         }
     }
 
+    /// Segments that have closed on a pause. The one still open is [`Self::open`].
+    pub fn closed(&self) -> &[SpeechSegment] {
+        &self.closed
+    }
+
+    /// The segment still being spoken, if the hangover has not elapsed.
+    pub fn open(&self) -> Option<SpeechSegment> {
+        (self.in_speech && self.open_end > self.open_start).then_some(SpeechSegment {
+            start: self.open_start,
+            end: self.open_end,
+        })
+    }
+
     /// Trimmed audio the model should see. Empty when nothing has been classified
     /// as speech. `buffer` should already have been passed to [`Self::observe`].
     pub fn model_input(&self, buffer: &[f32]) -> Vec<f32> {
@@ -226,6 +246,139 @@ pub fn model_input_len(buffer_len: usize, segments: &[SpeechSegment]) -> usize {
         .into_iter()
         .map(|(start, end)| end - start)
         .sum()
+}
+
+/// Model input of `buffer` restricted to the raw span `[from, to)`.
+///
+/// Segments are clipped to that span. Pads that would reach outside it are clipped too,
+/// so a window that starts mid-utterance does not pull audio from before `from`.
+pub fn model_input_span(
+    buffer: &[f32],
+    segments: &[SpeechSegment],
+    from: usize,
+    to: usize,
+) -> Vec<f32> {
+    let to = to.min(buffer.len());
+    let from = from.min(to);
+    let local = clip_segments(segments, from, to);
+    model_input(&buffer[from..to], &local)
+}
+
+pub fn model_input_span_len(
+    buffer_len: usize,
+    segments: &[SpeechSegment],
+    from: usize,
+    to: usize,
+) -> usize {
+    let to = to.min(buffer_len);
+    let from = from.min(to);
+    model_input_len(to - from, &clip_segments(segments, from, to))
+}
+
+/// Where a long-form window should commit, if it should.
+///
+/// `window_start` is a sample offset into `buffer`. A closed segment commits once the
+/// gated audio from `window_start` through that segment's end plus its trailing pad is
+/// about [`COMMIT_AFTER_MS`]. The earliest such boundary wins. If speech in the window
+/// reaches about [`FORCE_CUT_AFTER_MS`] with no such pause, the cut is the start of the
+/// quietest [`FRAME_MS`] frame in the last [`FORCE_CUT_TAIL_MS`] of the window.
+pub fn commit_point(
+    buffer: &[f32],
+    window_start: usize,
+    closed: &[SpeechSegment],
+    open: Option<SpeechSegment>,
+) -> Option<CommitPoint> {
+    let window_start = window_start.min(buffer.len());
+    if window_start >= buffer.len() {
+        return None;
+    }
+    let pad_after = samples_for_ms(PAD_AFTER_MS);
+    let commit_at = samples_for_ms(COMMIT_AFTER_MS);
+    for (index, segment) in closed.iter().enumerate() {
+        if segment.end <= window_start {
+            continue;
+        }
+        let boundary = (segment.end + pad_after).min(buffer.len());
+        if boundary <= window_start {
+            continue;
+        }
+        let spoken = model_input_span_len(buffer.len(), &closed[..=index], window_start, boundary);
+        if spoken >= commit_at {
+            return Some(CommitPoint {
+                end: boundary,
+                forced: false,
+            });
+        }
+    }
+    let mut speaking = closed
+        .iter()
+        .copied()
+        .filter(|segment| segment.end > window_start)
+        .collect::<Vec<_>>();
+    if let Some(segment) = open
+        && segment.end > window_start
+    {
+        speaking.push(segment);
+    }
+    let spoken = model_input_span_len(buffer.len(), &speaking, window_start, buffer.len());
+    if spoken < samples_for_ms(FORCE_CUT_AFTER_MS) {
+        return None;
+    }
+    let tail_from = buffer
+        .len()
+        .saturating_sub(samples_for_ms(FORCE_CUT_TAIL_MS))
+        .max(window_start);
+    let cut = quietest_frame(buffer, tail_from, buffer.len())?;
+    (cut > window_start).then_some(CommitPoint {
+        end: cut,
+        forced: true,
+    })
+}
+
+/// A sample index in the raw buffer where the open window closes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommitPoint {
+    /// Exclusive end. The commit covers `[window_start, end)`.
+    pub end: usize,
+    /// The cut is the quietest frame in the tail, not a pause.
+    pub forced: bool,
+}
+
+fn clip_segments(segments: &[SpeechSegment], from: usize, to: usize) -> Vec<SpeechSegment> {
+    segments
+        .iter()
+        .filter_map(|segment| {
+            let start = segment.start.max(from);
+            let end = segment.end.min(to);
+            if end <= start {
+                return None;
+            }
+            Some(SpeechSegment {
+                start: start - from,
+                end: end - from,
+            })
+        })
+        .collect()
+}
+
+/// Start of the quietest full frame in `[from, to)`, on the same 30 ms grid as the gate.
+/// Ties keep the earlier frame.
+fn quietest_frame(buffer: &[f32], from: usize, to: usize) -> Option<usize> {
+    let to = to.min(buffer.len());
+    let mut at = from.min(to);
+    if !at.is_multiple_of(FRAME_SAMPLES) {
+        at += FRAME_SAMPLES - (at % FRAME_SAMPLES);
+    }
+    let mut best: Option<(usize, f32)> = None;
+    while at + FRAME_SAMPLES <= to {
+        let db = frame_dbfs(&buffer[at..at + FRAME_SAMPLES]);
+        match best {
+            Some((_, quiet)) if db >= quiet => {}
+            _ => best = Some((at, db)),
+        }
+        at += FRAME_SAMPLES;
+    }
+    best.map(|(at, _)| at)
 }
 
 /// Cheap identity of a model buffer. Pair it with the length; audio itself is not logged.
@@ -676,5 +829,116 @@ mod tests {
         let db = frame_dbfs(&frame);
         assert!((db - (-20.0)).abs() < 0.05, "{db}");
         assert_eq!(frame_dbfs(&vec![0.0; FRAME_SAMPLES]), SILENCE_DBFS);
+    }
+
+    #[test]
+    fn model_input_span_keeps_only_the_window() {
+        let buffer: Vec<f32> = (0..24_000).map(|index| index as f32).collect();
+        let segments = [
+            SpeechSegment {
+                start: 3_200,
+                end: 6_400,
+            },
+            SpeechSegment {
+                start: 16_000,
+                end: 19_200,
+            },
+        ];
+        let span = model_input_span(&buffer, &segments, 10_000, 24_000);
+        assert_eq!(span, buffer[12_800..24_000]);
+        assert_eq!(
+            model_input_span_len(buffer.len(), &segments, 10_000, 24_000),
+            span.len()
+        );
+        assert!(model_input_span(&buffer, &segments, 10_000, 12_000).is_empty());
+    }
+
+    #[test]
+    fn a_pause_commits_once_the_window_holds_fifteen_seconds() {
+        let ten = 10 * SAMPLE_RATE;
+        let short = vec![0.0; ten + samples_for_ms(PAD_AFTER_MS)];
+        assert_eq!(
+            commit_point(&short, 0, &[SpeechSegment { start: 0, end: ten }], None,),
+            None
+        );
+
+        let sixteen = 16 * SAMPLE_RATE;
+        let boundary = sixteen + samples_for_ms(PAD_AFTER_MS);
+        let long = vec![0.0; boundary];
+        assert_eq!(
+            commit_point(
+                &long,
+                0,
+                &[SpeechSegment {
+                    start: 0,
+                    end: sixteen,
+                }],
+                None,
+            ),
+            Some(CommitPoint {
+                end: boundary,
+                forced: false,
+            })
+        );
+
+        // A later open run does not replace the pause that already cleared 15 s.
+        let thirty = 30 * SAMPLE_RATE;
+        let both = vec![0.0; thirty];
+        assert_eq!(
+            commit_point(
+                &both,
+                0,
+                &[SpeechSegment {
+                    start: 0,
+                    end: sixteen,
+                }],
+                Some(SpeechSegment {
+                    start: sixteen + SAMPLE_RATE,
+                    end: thirty,
+                }),
+            ),
+            Some(CommitPoint {
+                end: boundary,
+                forced: false,
+            })
+        );
+    }
+
+    #[test]
+    fn speech_without_a_pause_cuts_at_the_quietest_frame_in_the_tail() {
+        let samples = 26 * SAMPLE_RATE;
+        let mut buffer = vec![0.1f32; samples];
+        let tail = samples - samples_for_ms(FORCE_CUT_TAIL_MS);
+        let quiet = tail + 10 * FRAME_SAMPLES;
+        buffer[quiet..quiet + FRAME_SAMPLES].fill(0.0);
+        assert_eq!(
+            commit_point(
+                &buffer,
+                0,
+                &[],
+                Some(SpeechSegment {
+                    start: 0,
+                    end: samples,
+                }),
+            ),
+            Some(CommitPoint {
+                end: quiet,
+                forced: true,
+            })
+        );
+
+        // Six seconds left in the window is under the forced cut.
+        assert_eq!(
+            commit_point(
+                &buffer,
+                20 * SAMPLE_RATE,
+                &[],
+                Some(SpeechSegment {
+                    start: 0,
+                    end: samples,
+                }),
+            ),
+            None
+        );
     }
 }

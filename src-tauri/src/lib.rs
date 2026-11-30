@@ -12,6 +12,7 @@ mod commands;
 mod countdown;
 mod cputemp;
 mod deeplink;
+mod dictate_window;
 mod files;
 mod focus;
 mod gpu;
@@ -28,6 +29,8 @@ mod net;
 mod note_windows;
 mod notes;
 mod nowplaying;
+#[cfg(windows)]
+mod overlay;
 mod permissions;
 mod picker;
 mod power;
@@ -104,6 +107,15 @@ pub fn run() {
                             match event.state {
                                 ShortcutState::Pressed => voice::session::press(app),
                                 ShortcutState::Released => voice::session::release(),
+                            }
+                        }
+                        return;
+                    }
+                    if shortcut::is_dictate(pressed) {
+                        if !shortcut::recording() {
+                            match event.state {
+                                ShortcutState::Pressed => voice::session::dictate_press(app),
+                                ShortcutState::Released => voice::session::dictate_release(),
                             }
                         }
                         return;

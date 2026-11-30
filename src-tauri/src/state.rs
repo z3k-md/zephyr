@@ -8,7 +8,9 @@ use crate::apps::{self, LaunchEntry};
 use crate::clipboard::ClipboardSettings;
 use crate::files;
 use crate::history::{self, HistoryEntry};
-use crate::shortcut::{DEFAULT_SHORTCUT, DEFAULT_VOICE_SHORTCUT, LEGACY_DEFAULT_SHORTCUT};
+use crate::shortcut::{
+    DEFAULT_DICTATE_SHORTCUT, DEFAULT_SHORTCUT, DEFAULT_VOICE_SHORTCUT, LEGACY_DEFAULT_SHORTCUT,
+};
 use crate::util::LogErr;
 
 /// A field missing from the file falls back to its default instead of discarding every setting.
@@ -247,6 +249,10 @@ pub struct VoiceSettings {
     pub enabled: bool,
     #[serde(default = "default_voice_shortcut")]
     pub shortcut: String,
+    /// Hold-to-talk into the focused app. Empty means no hotkey. Missing from an older
+    /// file, so it falls back to the platform default instead of turning dictation off.
+    #[serde(default = "default_dictate_shortcut")]
+    pub dictate_shortcut: String,
 }
 
 impl Default for VoiceSettings {
@@ -254,12 +260,17 @@ impl Default for VoiceSettings {
         Self {
             enabled: false,
             shortcut: default_voice_shortcut(),
+            dictate_shortcut: default_dictate_shortcut(),
         }
     }
 }
 
 fn default_voice_shortcut() -> String {
     DEFAULT_VOICE_SHORTCUT.to_string()
+}
+
+fn default_dictate_shortcut() -> String {
+    DEFAULT_DICTATE_SHORTCUT.to_string()
 }
 
 const SCHEMA_VERSION: u32 = 4;
@@ -343,6 +354,9 @@ impl Persisted {
             if clashes(self.registered_voice_shortcut()) {
                 return Err("That shortcut already starts voice input".into());
             }
+            if clashes(self.registered_dictate_shortcut()) {
+                return Err("That shortcut already starts dictation".into());
+            }
             if let Some(binding) = self
                 .bindings
                 .iter()
@@ -369,6 +383,9 @@ impl Persisted {
         if clashes(self.registered_voice_shortcut()) {
             return Err("That shortcut already starts voice input".into());
         }
+        if clashes(self.registered_dictate_shortcut()) {
+            return Err("That shortcut already starts dictation".into());
+        }
         if let Some(binding) = self
             .bindings
             .iter()
@@ -380,15 +397,28 @@ impl Persisted {
         Ok(())
     }
 
-    /// Saves hold-to-talk. The shortcut is checked the same way as notes, against the summon
-    /// key, clipboard, notes, and binding hotkeys. An empty shortcut is kept only while voice
-    /// is off.
-    pub fn set_voice(&mut self, enabled: bool, shortcut: String) -> Result<(), String> {
+    /// Saves hold-to-talk and dictation. The voice shortcut is checked the same way as notes,
+    /// against the summon key, clipboard, notes, dictation, and binding hotkeys. An empty
+    /// voice shortcut is kept only while voice is off. An empty dictation shortcut means no
+    /// hotkey, and when it is set it is checked against the summon key, voice, clipboard,
+    /// notes, and binding hotkeys.
+    pub fn set_voice(
+        &mut self,
+        enabled: bool,
+        shortcut: String,
+        dictate_shortcut: String,
+    ) -> Result<(), String> {
         let shortcut = shortcut.trim().to_string();
         let shortcut = if shortcut.is_empty() {
             shortcut
         } else {
             crate::shortcut::canonical_shortcut(&shortcut)?
+        };
+        let dictate_shortcut = dictate_shortcut.trim().to_string();
+        let dictate_shortcut = if dictate_shortcut.is_empty() {
+            dictate_shortcut
+        } else {
+            crate::shortcut::canonical_shortcut(&dictate_shortcut)?
         };
         if enabled {
             if shortcut.is_empty() {
@@ -401,6 +431,9 @@ impl Persisted {
             if clashes(&self.notes_shortcut) {
                 return Err("That shortcut already opens notes".into());
             }
+            if clashes(&dictate_shortcut) {
+                return Err("That shortcut already starts dictation".into());
+            }
             if let Some(binding) = self
                 .bindings
                 .iter()
@@ -408,10 +441,30 @@ impl Persisted {
             {
                 return Err(format!("That shortcut already runs {}", binding.label));
             }
+            if !dictate_shortcut.is_empty() {
+                let clashes = |other: &str| crate::shortcut::clashes(other, &dictate_shortcut);
+                if clashes(&self.summon_shortcut) || clashes(&self.clipboard.shortcut) {
+                    return Err("Dictate needs its own shortcut".into());
+                }
+                if clashes(&shortcut) {
+                    return Err("That shortcut already starts voice input".into());
+                }
+                if clashes(&self.notes_shortcut) {
+                    return Err("That shortcut already opens notes".into());
+                }
+                if let Some(binding) = self
+                    .bindings
+                    .iter()
+                    .find(|binding| clashes(&binding.hotkey))
+                {
+                    return Err(format!("That shortcut already runs {}", binding.label));
+                }
+            }
         }
         if !shortcut.is_empty() {
             self.voice.shortcut = shortcut;
         }
+        self.voice.dictate_shortcut = dictate_shortcut;
         self.voice.enabled = enabled;
         Ok(())
     }
@@ -425,11 +478,31 @@ impl Persisted {
         }
     }
 
+    /// The dictation hotkey while voice is on and one is set. Empty otherwise, so it clashes
+    /// with nothing.
+    fn registered_dictate_shortcut(&self) -> &str {
+        if self.voice.enabled && !self.voice.dictate_shortcut.is_empty() {
+            self.voice.dictate_shortcut.as_str()
+        } else {
+            ""
+        }
+    }
+
     /// Passed to shortcut registration: the voice hotkey only when it is on and the model is
     /// on disk.
     pub fn voice_hotkey(&self, model_installed: bool) -> Option<&str> {
         if self.voice.enabled && model_installed && !self.voice.shortcut.is_empty() {
             Some(self.voice.shortcut.as_str())
+        } else {
+            None
+        }
+    }
+
+    /// The dictation hotkey, registered alongside voice: voice on, a shortcut set, and the
+    /// model on disk.
+    pub fn dictate_hotkey(&self, model_installed: bool) -> Option<&str> {
+        if self.voice.enabled && model_installed && !self.voice.dictate_shortcut.is_empty() {
+            Some(self.voice.dictate_shortcut.as_str())
         } else {
             None
         }
@@ -446,6 +519,9 @@ impl Persisted {
         }
         if clashes(self.registered_voice_shortcut()) {
             return Err("That shortcut already starts voice input".into());
+        }
+        if clashes(self.registered_dictate_shortcut()) {
+            return Err("That shortcut already starts dictation".into());
         }
         if let Some(binding) = self
             .bindings
@@ -486,6 +562,7 @@ impl Persisted {
                 .then_some(self.clipboard.shortcut.as_str()),
             notes: Some(self.notes_shortcut.as_str()),
             voice: self.voice_hotkey(crate::voice::model_installed()),
+            dictate: self.dictate_hotkey(crate::voice::model_installed()),
             bindings: &self.bindings,
         }
     }
@@ -577,6 +654,7 @@ impl Persisted {
         let groups = self.launch_groups.len();
         self.launch_groups.retain(|group| !group.items.is_empty());
         let dropped = dropped || self.launch_groups.len() != groups;
+        let dropped = self.drop_clashing_dictate() || dropped;
         if self.version >= SCHEMA_VERSION {
             return dropped;
         }
@@ -590,6 +668,22 @@ impl Persisted {
         }
         self.version = SCHEMA_VERSION;
         true
+    }
+
+    /// A file from before dictation gets its default shortcut without the checks a save runs.
+    /// A dictate shortcut that would take another shortcut's keys goes; says whether it did.
+    fn drop_clashing_dictate(&mut self) -> bool {
+        let dictate = self.voice.dictate_shortcut.as_str();
+        let clashes = |other: &str| crate::shortcut::clashes(other, dictate);
+        let taken = clashes(&self.summon_shortcut)
+            || clashes(&self.clipboard.shortcut)
+            || clashes(&self.notes_shortcut)
+            || clashes(&self.voice.shortcut)
+            || self.bindings.iter().any(|binding| clashes(&binding.hotkey));
+        if taken {
+            self.voice.dictate_shortcut.clear();
+        }
+        taken
     }
 
     /// Searches used to go to one of several sites (destinations); now they all go to Google.
@@ -979,29 +1073,73 @@ mod tests {
             hotkey: "ctrl+alt+c".into(),
             ..Binding::default()
         });
-        assert!(state.set_voice(true, "Ctrl+Alt+K".into()).is_err());
-        assert!(state.set_voice(true, "Shift+Ctrl+V".into()).is_err());
-        assert!(state.set_voice(true, "ctrl+alt+n".into()).is_err());
-        assert!(state.set_voice(true, "alt+ctrl+c".into()).is_err());
-        assert!(state.set_voice(true, String::new()).is_err());
-        assert!(state.set_voice(true, "ctrl+alt+space".into()).is_ok());
+        let dictate = default_dictate_shortcut();
+        assert!(
+            state
+                .set_voice(true, "Ctrl+Alt+K".into(), dictate.clone())
+                .is_err()
+        );
+        assert!(
+            state
+                .set_voice(true, "Shift+Ctrl+V".into(), dictate.clone())
+                .is_err()
+        );
+        assert!(
+            state
+                .set_voice(true, "ctrl+alt+n".into(), dictate.clone())
+                .is_err()
+        );
+        assert!(
+            state
+                .set_voice(true, "alt+ctrl+c".into(), dictate.clone())
+                .is_err()
+        );
+        assert!(
+            state
+                .set_voice(true, String::new(), dictate.clone())
+                .is_err()
+        );
+        assert!(
+            state
+                .set_voice(true, "ctrl+alt+space".into(), "ctrl+alt+k".into())
+                .is_err()
+        );
+        assert!(
+            state
+                .set_voice(true, "ctrl+alt+space".into(), "ctrl+alt+space".into())
+                .is_err()
+        );
+        assert!(
+            state
+                .set_voice(true, "ctrl+alt+space".into(), dictate.clone())
+                .is_ok()
+        );
         assert!(state.voice.enabled);
         assert_eq!(state.voice.shortcut, "ctrl+alt+space");
+        assert_eq!(state.voice.dictate_shortcut, dictate);
         assert!(state.voice_hotkey(false).is_none());
         assert_eq!(state.voice_hotkey(true), Some("ctrl+alt+space"));
+        assert_eq!(state.dictate_hotkey(true), Some(dictate.as_str()));
+        assert!(state.dictate_hotkey(false).is_none());
 
         assert!(state.set_notes_shortcut("ctrl+alt+space".into()).is_err());
+        assert!(state.set_notes_shortcut(dictate.clone()).is_err());
         assert!(state.check_summon_shortcut("ctrl+alt+space").is_err());
+        assert!(state.check_summon_shortcut(&dictate).is_err());
         state.voice.enabled = false;
         assert!(state.voice_hotkey(true).is_none());
+        assert!(state.dictate_hotkey(true).is_none());
         assert!(state.set_notes_shortcut("ctrl+alt+m".into()).is_ok());
+        assert!(state.set_voice(false, String::new(), String::new()).is_ok());
+        assert!(state.voice.dictate_shortcut.is_empty());
 
         let json = serde_json::to_value(&state).unwrap();
         assert_eq!(json["voice"]["enabled"], false);
         assert_eq!(json["voice"]["shortcut"], "ctrl+alt+space");
+        assert_eq!(json["voice"]["dictateShortcut"], "");
         assert_eq!(
             json["voice"],
-            serde_json::json!({ "enabled": false, "shortcut": "ctrl+alt+space" })
+            serde_json::json!({ "enabled": false, "shortcut": "ctrl+alt+space", "dictateShortcut": "" })
         );
     }
 
@@ -1015,12 +1153,30 @@ mod tests {
         .unwrap();
         assert!(parsed.voice.enabled);
         assert_eq!(parsed.voice.shortcut, "ctrl+alt+space");
+        assert_eq!(parsed.voice.dictate_shortcut, default_dictate_shortcut());
         assert_eq!(parsed.summon_shortcut, "alt+space");
         assert_eq!(parsed.theme, "slate");
         assert_eq!(
             serde_json::to_value(&parsed.voice).unwrap(),
-            serde_json::json!({ "enabled": true, "shortcut": "ctrl+alt+space" })
+            serde_json::json!({
+                "enabled": true,
+                "shortcut": "ctrl+alt+space",
+                "dictateShortcut": default_dictate_shortcut(),
+            })
         );
+    }
+
+    #[test]
+    fn a_default_dictate_shortcut_that_another_shortcut_holds_is_dropped_on_load() {
+        let mut kept = Persisted::parse(br#"{"version":4}"#).unwrap();
+        kept.migrate();
+        assert_eq!(kept.voice.dictate_shortcut, default_dictate_shortcut());
+
+        let mut taken = Persisted::parse(br#"{"version":4}"#).unwrap();
+        taken.notes_shortcut = default_dictate_shortcut();
+        assert!(taken.migrate());
+        assert!(taken.voice.dictate_shortcut.is_empty());
+        assert_eq!(taken.notes_shortcut, default_dictate_shortcut());
     }
 
     #[test]

@@ -12,6 +12,7 @@
 pub mod model;
 
 mod capture;
+pub(crate) mod dictation_text;
 pub(crate) mod download;
 mod engine;
 pub(crate) mod session;

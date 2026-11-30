@@ -52,6 +52,7 @@ test('production window loaders preload the selected window stylesheet', async (
     ['', '', 'BarView'],
     ['?view=osd', '', 'OsdView'],
     ['?view=clipcycle', '', 'ClipCycleView'],
+    ['?view=dictate', '', 'DictateView'],
     ['?view=settings', '', 'SettingsView'],
     ['', '#settings', 'SettingsView'],
     ['?view=grid', '', 'GridView'],

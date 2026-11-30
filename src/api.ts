@@ -312,8 +312,12 @@ export function voiceDeleteModel(): Promise<void> {
   return invoke('voice_delete_model');
 }
 
-export function saveVoiceSettings(enabled: boolean, shortcut: string): Promise<Snapshot> {
-  return invoke<Snapshot>('save_voice_settings', { enabled, shortcut });
+export function saveVoiceSettings(
+  enabled: boolean,
+  shortcut: string,
+  dictateShortcut: string
+): Promise<Snapshot> {
+  return invoke<Snapshot>('save_voice_settings', { enabled, shortcut, dictateShortcut });
 }
 
 /** Aborts the current hold. Rust then sends `voice-final` with `cancelled: true`. */

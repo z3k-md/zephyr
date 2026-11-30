@@ -227,6 +227,12 @@ fn platform() -> &'static dyn Platform {
     }
 }
 
+/// Pid of the app in front on macOS. Nothing when Zephyr itself is in front.
+#[cfg(target_os = "macos")]
+pub(crate) fn frontmost_pid() -> Option<i32> {
+    macos::frontmost_pid()
+}
+
 /// Windows needs a window to own what is written to the clipboard; the bar's will do.
 #[cfg(windows)]
 pub fn set_owner_window(window: &tauri::WebviewWindow) {
@@ -1096,7 +1102,9 @@ pub fn paste(id: u64, plain: bool, hide: impl FnOnce()) -> Result<PasteOutcome, 
 /// Zephyr is an ignored app), and the watcher skips this write so it isn't recorded again.
 /// Nothing is put back afterwards.
 pub fn copy_text(text: &str) -> Result<(), String> {
-    if text.is_empty() || text.trim().is_empty() || text.len() > MAX_TEXT_BYTES {
+    // A line break alone is something to copy: dictating "new line" pastes one.
+    let blank = text.trim().is_empty() && !text.contains('\n');
+    if blank || text.len() > MAX_TEXT_BYTES {
         return Err("Nothing to copy".into());
     }
     let mut history = history()
@@ -1116,6 +1124,48 @@ pub fn copy_text(text: &str) -> Result<(), String> {
         history.save();
     }
     Ok(())
+}
+
+/// Copies `text` the way [`copy_text`] does, then pastes it into the app that already has
+/// focus. About 30 ms later the paste key goes out; about 500 ms after that, if the clipboard
+/// still holds this write, the previous contents are put back and marked as Zephyr's own write
+/// so the watcher does not record them again. Nothing to put back leaves the dictation there.
+/// No paste permission leaves the text on the clipboard and does not restore.
+pub fn paste_dictation(text: &str) -> Result<PasteOutcome, String> {
+    let previous = platform().read().map(|capture| capture.content);
+    copy_text(text)?;
+    let written = platform().change_count();
+    if !platform().can_paste(false) {
+        platform().can_paste(true);
+        return Ok(PasteOutcome::NeedsPermission);
+    }
+    std::thread::spawn(move || restore_after_paste(previous, written));
+    Ok(PasteOutcome::Pasted)
+}
+
+fn restore_after_paste(previous: Option<Content>, written: i64) {
+    std::thread::sleep(Duration::from_millis(30));
+    if let Err(err) = platform().send_paste() {
+        log::error!("couldn't paste: {err}");
+        return;
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    let Some(content) = previous else {
+        return;
+    };
+    // Held across the write so the watcher can't record the restore before it's marked ours.
+    let Ok(mut history) = history().lock() else {
+        return;
+    };
+    // Checked under the lock: a copy made while waiting for it stays.
+    if platform().change_count() != written {
+        return;
+    }
+    if let Err(err) = platform().write(&content, false) {
+        log::error!("couldn't restore the clipboard: {err}");
+        return;
+    }
+    history.own_write = Some(platform().change_count());
 }
 
 /// Copies `text`, then pastes it into the app in front once the bar is out of the way.

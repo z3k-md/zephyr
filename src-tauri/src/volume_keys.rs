@@ -54,11 +54,8 @@ mod win {
         VK_VOLUME_MUTE, VK_VOLUME_UP,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GWL_STYLE, GetWindowLongPtrW, HWND_TOPMOST, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN,
-        SW_HIDE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-        SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_KEYDOWN, WM_SYSKEYDOWN,
-        WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
-        WS_SYSMENU, WS_THICKFRAME,
+        HWND_TOPMOST, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, ShowWindow, WM_KEYDOWN, WM_SYSKEYDOWN,
     };
 
     use super::Shown;
@@ -543,8 +540,8 @@ mod win {
                 .build()
                 .map_err(|err| err.to_string())?;
         if let Ok(hwnd) = overlay.hwnd() {
-            popup(HWND(hwnd.0));
-            stay_inactive(&overlay);
+            crate::overlay::popup(HWND(hwnd.0));
+            crate::overlay::stay_inactive(&overlay);
             // Dropping the frame grows the client area, but the page keeps the old size (a
             // title bar short, which cut off the strip) until Tauri sees a resize; so resize
             // through Tauri, there and back.
@@ -552,67 +549,6 @@ mod win {
             let _ = overlay.set_size(tauri::LogicalSize::new(WIDTH, HEIGHT));
         }
         Ok(())
-    }
-
-    /// A click on the overlay (its mute) neither activates it, taking focus from the app in
-    /// front, nor repaints the frame `popup` hid, which showed in its transparent corners.
-    fn stay_inactive(overlay: &tauri::WebviewWindow) {
-        use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
-        use windows::Win32::UI::WindowsAndMessaging::{
-            MA_NOACTIVATE, WM_MOUSEACTIVATE, WM_NCACTIVATE,
-        };
-
-        unsafe extern "system" fn proc(
-            hwnd: HWND,
-            message: u32,
-            wparam: WPARAM,
-            lparam: LPARAM,
-            _id: usize,
-            _data: usize,
-        ) -> LRESULT {
-            match message {
-                WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
-                WM_NCACTIVATE => LRESULT(1),
-                // SAFETY: the default handling for every other message.
-                _ => unsafe { DefSubclassProc(hwnd, message, wparam, lparam) },
-            }
-        }
-
-        let Ok(hwnd) = overlay.hwnd() else {
-            return;
-        };
-        let hwnd = hwnd.0 as isize;
-        // A window is subclassed on the thread that owns it.
-        let _ = overlay.app_handle().run_on_main_thread(move || {
-            // SAFETY: a live window handle and a subclass procedure that lives as long as
-            // the app.
-            unsafe {
-                let _ = SetWindowSubclass(HWND(hwnd as *mut _), Some(proc), 0x6f7364, 0);
-            }
-        });
-    }
-
-    /// A bare popup: no title bar or frame (which showed despite `decorations(false)`), out
-    /// of the taskbar and Alt+Tab, and never activated by a click.
-    fn popup(hwnd: HWND) {
-        let frame = (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX).0;
-        // SAFETY: the overlay's own window handle, its styles read and written back.
-        unsafe {
-            let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
-            SetWindowLongPtrW(hwnd, GWL_STYLE, ((style & !frame) | WS_POPUP.0) as isize);
-            let extended = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-            let extended = extended | WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0;
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, extended as isize);
-            let _ = SetWindowPos(
-                hwnd,
-                None,
-                0,
-                0,
-                0,
-                0,
-                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-            );
-        }
     }
 
     /// Hides it straight through Windows. It's shown that way, so Tauri still thinks it's

@@ -16,8 +16,14 @@ pub const TARGET_RATE: u32 = 16_000;
 pub const LEVEL_WINDOW: usize = TARGET_RATE as usize / 20;
 /// A normal speaking voice sits well under full scale. This brings it onto a 0..1 meter.
 const LEVEL_GAIN: f32 = 5.0;
-/// Just past the 30 s hold cap, so a late callback cannot grow the buffer without bound.
-const MAX_SAMPLES: usize = TARGET_RATE as usize * 31;
+/// How far past its hold's cap a buffer may grow, so a late callback cannot grow it without bound.
+const CAP_SLACK: Duration = Duration::from_secs(1);
+
+/// The most samples a capture keeps for a hold that may run this long.
+fn buffer_limit(longest_hold: Duration) -> usize {
+    let millis = (longest_hold + CAP_SLACK).as_millis() as usize;
+    millis * TARGET_RATE as usize / 1000
+}
 
 const NO_MICROPHONE: &str = "No microphone was found.";
 
@@ -145,6 +151,8 @@ fn permission_message() -> &'static str {
 
 struct Shared {
     samples: Mutex<Vec<f32>>,
+    /// Samples past this are dropped. See [`buffer_limit`].
+    max_samples: usize,
     level: AtomicU32,
     error: Mutex<Option<String>>,
 }
@@ -157,7 +165,8 @@ pub struct Capture {
 
 impl Capture {
     /// Default input device, its default format, downmixed and resampled to 16 kHz mono.
-    pub fn open() -> Result<Self, String> {
+    /// The buffer keeps a hold of up to `longest_hold` whole and drops what comes after.
+    pub fn open(longest_hold: Duration) -> Result<Self, String> {
         let host = cpal::default_host();
         let device = host
             .default_input_device()
@@ -174,6 +183,7 @@ impl Capture {
         log::info!("voice capture opening: {rate} Hz, {channels} ch, {format}");
         let shared = Arc::new(Shared {
             samples: Mutex::new(Vec::new()),
+            max_samples: buffer_limit(longest_hold),
             level: AtomicU32::new(0),
             error: Mutex::new(None),
         });
@@ -241,7 +251,7 @@ impl Callback {
         }
         {
             let mut buf = lock(&self.shared.samples);
-            let room = MAX_SAMPLES.saturating_sub(buf.len());
+            let room = self.shared.max_samples.saturating_sub(buf.len());
             buf.extend(pcm.iter().copied().take(room));
         }
         self.pending.extend_from_slice(pcm);
@@ -355,6 +365,44 @@ mod tests {
         let quiet = level_of(&[0.1, -0.1, 0.1, -0.1]);
         assert!((quiet - 0.5).abs() < 1e-5, "{quiet}");
         assert_eq!(level_of(&[1.0, -1.0, 1.0]), 1.0);
+    }
+
+    fn callback_for(longest_hold: Duration) -> Callback {
+        Callback {
+            resampler: Resampler::new(TARGET_RATE),
+            channels: 1,
+            pending: Vec::new(),
+            shared: Arc::new(Shared {
+                samples: Mutex::new(Vec::new()),
+                max_samples: buffer_limit(longest_hold),
+                level: AtomicU32::new(0),
+                error: Mutex::new(None),
+            }),
+        }
+    }
+
+    #[test]
+    fn the_buffer_keeps_a_whole_hold_and_stops_just_past_its_cap() {
+        let second = vec![0.1; TARGET_RATE as usize];
+
+        // A ten minute dictation keeps every sample, well past a bar hold's half minute.
+        let mut dictation = callback_for(Duration::from_secs(600));
+        for _ in 0..45 {
+            dictation.push_pcm(&second);
+        }
+        assert_eq!(
+            lock(&dictation.shared.samples).len(),
+            45 * TARGET_RATE as usize
+        );
+        assert!(buffer_limit(Duration::from_secs(600)) >= 600 * TARGET_RATE as usize);
+
+        // A bar hold stops growing one second past its cap, and the meter keeps reading.
+        let mut hold = callback_for(Duration::from_secs(30));
+        for _ in 0..45 {
+            hold.push_pcm(&second);
+        }
+        assert_eq!(lock(&hold.shared.samples).len(), 31 * TARGET_RATE as usize);
+        assert!(f32::from_bits(hold.shared.level.load(Ordering::Relaxed)) > 0.0);
     }
 
     #[test]

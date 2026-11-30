@@ -746,12 +746,14 @@
   const DEFAULT_VOICE: VoiceSettings = {
     enabled: false,
     shortcut: 'ctrl+alt+space',
+    dictateShortcut: isMac ? 'control+alt+d' : 'ctrl+alt+d',
   };
   const voiceModel = ref<VoiceStatus | null>(null);
   const voiceSettings = computed(() => ({
     ...DEFAULT_VOICE,
     ...snapshot.value?.voice,
   }));
+  /** Dictate registers only while voice is on and the speech model is installed. */
   /** Null while the download hasn't reported a size, so the bar stays indeterminate. */
   function voicePercent(model: VoiceModelCard): number | null {
     if (!model.downloading || model.total <= 0) return null;
@@ -785,7 +787,7 @@
 
   async function setVoice(partial: Partial<VoiceSettings>) {
     const next = { ...voiceSettings.value, ...partial };
-    const saved = await save(saveVoiceSettings(next.enabled, next.shortcut));
+    const saved = await save(saveVoiceSettings(next.enabled, next.shortcut, next.dictateShortcut));
     if (!saved || !partial.enabled) return;
     await loadVoice();
     const model = voiceModel.value?.model;
@@ -1293,6 +1295,20 @@
             @invalid="formError = $event"
           />
         </div>
+        <div class="field" data-focus="dictate">
+          <span>Dictate into any app</span>
+          <ShortcutRecorder
+            :keys="voiceSettings.dictateShortcut"
+            clearable
+            :disabled="busy"
+            @record="setVoice({ dictateShortcut: $event })"
+            @invalid="formError = $event"
+          />
+          <p class="hint-text">
+            Hold to talk, or tap to keep listening. The words are pasted where you're typing.
+            {{ isMac ? 'Press it again to finish.' : 'Enter finishes and Esc cancels.' }}
+          </p>
+        </div>
         <h3>Model</h3>
         <p v-if="voiceModel" class="hint-text">{{ voiceModel.license }}</p>
         <p v-if="voiceModel?.error" class="notice">{{ voiceModel.error }}</p>
@@ -1333,8 +1349,8 @@
         <p v-if="voiceModel" class="hint-text">{{ voiceModel.loadedLabel }}</p>
         <p v-if="voiceModel?.loadError" class="notice">{{ voiceModel.loadError }}</p>
         <p class="hint-text">
-          Recording only happens while you hold the shortcut. Audio stays on this computer and is
-          never saved.
+          The mic is on only while you hold a shortcut, or between the two presses of a tapped
+          dictation. Audio stays on this computer and is never saved.
         </p>
       </section>
 
