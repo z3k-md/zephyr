@@ -14,6 +14,7 @@ beforeEach(() => {
 afterEach(() => {
   clearMocks();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 /** A stand-in app whose `update_waiting` command answers when the test says so. */
@@ -46,7 +47,7 @@ function view() {
 
 const settled = () => new Promise((resolve) => setTimeout(resolve));
 
-test('the fetched value shows, then each event replaces it', async () => {
+test('the fetched value shows, then each event replaces it until the view unmounts', async () => {
   const { answer, fetching } = app();
   const { waiting, unmount } = view();
   expect(waiting.value).toBeNull();
@@ -58,7 +59,12 @@ test('the fetched value shows, then each event replaces it', async () => {
 
   await emit('update-waiting', '2.12.0');
   expect(waiting.value).toBe('2.12.0');
+
   unmount();
+  // The stand-in app warns that nobody is listening any more.
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  await emit('update-waiting', '2.13.0');
+  expect(waiting.value).toBe('2.12.0');
 });
 
 test('an event that arrives while the fetch is out wins over its reply', async () => {
