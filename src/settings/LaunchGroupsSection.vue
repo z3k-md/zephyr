@@ -7,7 +7,8 @@ group: LaunchGroup, index: number) { if (event.key === 'Delete' || event.key ===
   import ShortcutRecorder from '../components/ShortcutRecorder.vue';
   import RowIcon from '../bar/RowIcon.vue';
   import AppPicker from './AppPicker.vue';
-  import type { Binding, GroupItem, LaunchGroup, Snapshot } from '../types';
+  import { snapshot } from '../snapshot';
+  import type { Binding, GroupItem, LaunchGroup } from '../types';
   import InfoTip from '../components/InfoTip.vue';
   import { saves } from './saves';
 
@@ -16,12 +17,12 @@ group: LaunchGroup, index: number) { if (event.key === 'Delete' || event.key ===
   // apps, added from a search that ranks them as the bar does. A group left with nothing in it
   // is dropped when the page is left.
   /** `shown`: the page is on screen; leaving it drops empty groups. */
-  const props = defineProps<{ snapshot: Snapshot; shown: boolean }>();
+  const props = defineProps<{ shown: boolean }>();
 
   const { busy, error, draft } = saves();
   // A hotkey saves without holding the page's buttons.
   const hotkeys = saves();
-  const groups = computed(() => props.snapshot.launchGroups ?? []);
+  const groups = computed(() => snapshot.value?.launchGroups ?? []);
 
   // Edits build on the last one sent, not the last one saved, and save in order, so a rename
   // followed at once by an added app keeps both. The page shows the saved ones.
@@ -118,7 +119,7 @@ group: LaunchGroup, index: number) { if (event.key === 'Delete' || event.key ===
     .catch(() => undefined);
 
   function bindingOf(group: LaunchGroup): Binding | undefined {
-    return props.snapshot.bindings?.find((binding) => binding.target === `group:${group.id}`);
+    return snapshot.value?.bindings?.find((binding) => binding.target === `group:${group.id}`);
   }
 
   function hotkeyOf(group: LaunchGroup): string {

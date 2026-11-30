@@ -3,14 +3,13 @@
   import { saveFocus } from '../api';
   import RowIcon from '../bar/RowIcon.vue';
   import InfoTip from '../components/InfoTip.vue';
-  import type { FocusApp, FocusSettings, Snapshot } from '../types';
+  import type { FocusApp, FocusSettings } from '../types';
   import AppPicker from './AppPicker.vue';
   import { saves } from './saves';
 
   // Settings › Focus: how long "focus deep work" runs, the break that starts when a session
   // ends, apps whose windows are minimized or hidden, and sites the browser extension blocks.
   // A break of 0 starts none. Without the extension, a session still runs.
-  defineProps<{ snapshot: Snapshot }>();
 
   const WEEK_MINUTES = 7 * 24 * 60;
   const FALLBACK: FocusSettings = {

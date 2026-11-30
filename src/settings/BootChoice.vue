@@ -1,14 +1,13 @@
 <script setup lang="ts">
   import { computed } from 'vue';
   import { saveInstantStartup, saveSettings } from '../api';
-  import type { Snapshot } from '../types';
+  import { snapshot } from '../snapshot';
   import InfoTip from '../components/InfoTip.vue';
   import { saves } from './saves';
 
   // Run at boot, as one choice: off, on, or (Windows) high-priority, which starts from a
   // Task Scheduler task instead of the startup list Windows holds back for a few seconds
   // after sign-in. Defender quarantined Zephyr for that task once, so it says so.
-  const props = defineProps<{ snapshot: Snapshot }>();
 
   type Mode = 'off' | 'on' | 'fast';
   const isWindows = navigator.userAgent.includes('Windows');
@@ -23,8 +22,8 @@
 
   const { busy, error, save } = saves();
   const mode = computed<Mode>(() => {
-    if (!props.snapshot.launchAtStartup) return 'off';
-    return isWindows && props.snapshot.instantStartup ? 'fast' : 'on';
+    if (!snapshot.value?.launchAtStartup) return 'off';
+    return isWindows && snapshot.value?.instantStartup ? 'fast' : 'on';
   });
 
   function choose(next: Mode) {

@@ -9,12 +9,12 @@
   } from '../api';
   import InfoTip from '../components/InfoTip.vue';
   import { pickedUnit, regionUnit, useWeather } from '../bar/weather';
-  import type { Place, Snapshot, WeatherUnit } from '../types';
+  import { snapshot } from '../snapshot';
+  import type { Place, WeatherUnit } from '../types';
   import { saves } from './saves';
 
   // Settings › Weather: where it's for, a city found as it's typed or automatic (where the
   // internet connection says the computer is), and Fahrenheit or Celsius.
-  const props = defineProps<{ snapshot: Snapshot }>();
   const { busy, error, save } = saves();
 
   const UNITS: { id: WeatherUnit; label: string }[] = [
@@ -27,10 +27,10 @@
   }
 
   const forecast = useWeather();
-  const chosen = computed(() => props.snapshot.weatherPlace);
+  const chosen = computed(() => snapshot.value?.weatherPlace ?? null);
   /** With no city picked, where the last forecast was for. */
   const automatic = computed(() => {
-    if (!props.snapshot.weatherByIp) return 'Search for a city';
+    if (!snapshot.value?.weatherByIp) return 'Search for a city';
     return !chosen.value && forecast.value?.place.name
       ? `Automatic · ${label(forecast.value.place)}`
       : 'Automatic';
@@ -139,7 +139,7 @@
           :disabled="busy"
           @click="choose(null)"
         >
-          {{ snapshot.weatherByIp ? 'Use my location' : 'Clear' }}
+          {{ snapshot?.weatherByIp ? 'Use my location' : 'Clear' }}
         </button>
         <ul v-if="open" class="select-menu place-list" role="listbox">
           <li
@@ -161,7 +161,7 @@
     <label class="check" data-focus="locate">
       <input
         type="checkbox"
-        :checked="snapshot.weatherByIp"
+        :checked="snapshot?.weatherByIp"
         :disabled="busy"
         @change="save((settings) => saveWeatherByIp(!settings.weatherByIp))"
       />

@@ -978,7 +978,7 @@
         </div>
         <div class="field" data-focus="startup">
           <span>Run at boot</span>
-          <BootChoice :snapshot="snapshot" />
+          <BootChoice />
         </div>
         <label class="field">
           <span>When Zephyr opens</span>
@@ -1322,7 +1322,6 @@
       <LaunchGroupsSection
         v-if="snapshot"
         v-show="!search && active === 'launchgroups'"
-        :snapshot="snapshot"
         :shown="!search && active === 'launchgroups'"
       />
       <section v-if="snapshot" v-show="!search && active === 'resources'" id="section-resources">
@@ -1444,22 +1443,10 @@
         <p v-else class="hint-text">Commands run in your login shell.</p>
       </section>
 
-      <WeatherSection
-        v-if="snapshot"
-        v-show="!search && active === 'weather'"
-        :snapshot="snapshot"
-      />
-      <FocusSection v-if="snapshot" v-show="!search && active === 'focus'" :snapshot="snapshot" />
-      <CalendarSection
-        v-if="snapshot"
-        v-show="!search && active === 'calendar'"
-        :snapshot="snapshot"
-      />
-      <ShortcutsSection
-        v-if="snapshot"
-        v-show="!search && active === 'shortcuts'"
-        :snapshot="snapshot"
-      />
+      <WeatherSection v-if="snapshot" v-show="!search && active === 'weather'" />
+      <FocusSection v-if="snapshot" v-show="!search && active === 'focus'" />
+      <CalendarSection v-if="snapshot" v-show="!search && active === 'calendar'" />
+      <ShortcutsSection v-if="snapshot" v-show="!search && active === 'shortcuts'" />
       <PermissionsSection
         v-if="snapshot && SECTIONS.some((section) => section.id === 'permissions')"
         v-show="!search && active === 'permissions'"

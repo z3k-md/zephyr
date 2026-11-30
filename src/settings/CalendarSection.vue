@@ -8,12 +8,12 @@
     calendarRenameFeed,
   } from '../api';
   import { useLive } from '../live';
-  import type { CalendarFeed, Snapshot } from '../types';
+  import { snapshot } from '../snapshot';
+  import type { CalendarFeed } from '../types';
   import { saves } from './saves';
 
   // Settings › Calendar: named iCal feeds. The link is a secret, so it goes to the keychain
   // and is not shown again. The name, color and order stay in settings.
-  const props = defineProps<{ snapshot: Snapshot }>();
   const { busy, error, save } = saves();
 
   const agenda = useLive('calendar', calendarAgenda);
@@ -23,7 +23,7 @@
   const editName = ref('');
 
   const feeds = computed(() =>
-    [...(props.snapshot.calendarFeeds ?? [])].sort(
+    [...(snapshot.value?.calendarFeeds ?? [])].sort(
       (a, b) => a.order - b.order || a.name.localeCompare(b.name)
     )
   );

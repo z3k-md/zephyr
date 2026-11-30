@@ -258,7 +258,7 @@
 
           <template v-else>
             <h1>Run at boot</h1>
-            <BootChoice :snapshot="snapshot" />
+            <BootChoice />
           </template>
 
           <p v-if="error" class="notice">{{ error }}</p>

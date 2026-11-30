@@ -5,21 +5,21 @@
   import { useEvent } from '../events';
   import { formatShortcut } from '../keys';
   import ShortcutRecorder from '../components/ShortcutRecorder.vue';
-  import type { Binding, Snapshot } from '../types';
+  import { snapshot } from '../snapshot';
+  import type { Binding } from '../types';
   import InfoTip from '../components/InfoTip.vue';
   import { saves } from './saves';
 
   // Settings › Shortcuts: a global hotkey and/or a typed alias for any command, app, bookmark
   // or settings page. Apps, bookmarks and pages are added from the bar (Ctrl+K, Set hotkey or
   // alias…); commands can be added here too.
-  const props = defineProps<{ snapshot: Snapshot }>();
   // The page takes edits while one saves, and a refusal shows at the shortcut it was for.
   const { error: refusal, save: send } = saves();
 
   // Views, searches and commands, plus each launch group.
   const COMMANDS = computed(() => [
     ...commandTargets(),
-    ...(props.snapshot.launchGroups ?? []).map((group) => ({
+    ...(snapshot.value?.launchGroups ?? []).map((group) => ({
       target: `group:${group.id}`,
       label: group.name,
     })),
@@ -31,7 +31,7 @@
   const adding = ref('');
 
   const rows = computed<Binding[]>(() => {
-    const saved = props.snapshot.bindings ?? [];
+    const saved = snapshot.value?.bindings ?? [];
     const pending = draft.value;
     if (pending && !saved.some((binding) => binding.target === pending.target)) {
       return [pending, ...saved];
@@ -46,7 +46,7 @@
   async function takePending() {
     const pending = await takePendingBinding().catch(() => null);
     if (!pending) return;
-    const saved = props.snapshot.bindings?.find((binding) => binding.target === pending.target);
+    const saved = snapshot.value?.bindings?.find((binding) => binding.target === pending.target);
     draft.value = saved ? null : blank(pending.target, pending.label);
     await nextTick();
     document
@@ -86,7 +86,7 @@
     const command = COMMANDS.value.find((item) => item.target === adding.value);
     adding.value = '';
     if (!command) return;
-    if (props.snapshot.bindings?.some((binding) => binding.target === command.target)) return;
+    if (snapshot.value?.bindings?.some((binding) => binding.target === command.target)) return;
     draft.value = blank(command.target, command.label);
   }
 
