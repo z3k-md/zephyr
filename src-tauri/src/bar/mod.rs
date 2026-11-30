@@ -2,8 +2,8 @@
 //! click elsewhere hides it, and a Ctrl+drag (⌘-drag) moves it.
 //!
 //! Everything that shows, hides or moves the bar, or asks whether it is open, comes through
-//! here: [`summon`] and [`toggle`] open it, [`hide`] and [`dismiss`] close it, and
-//! [`is_open`] is the one answer to whether it is up.
+//! here: [`summon`] and [`toggle`] open it, [`open_on`] opens it on a view, [`hide`] and
+//! [`dismiss`] close it, and [`is_open`] is the one answer to whether it is up.
 //!
 //! What happens when is decided in `lifecycle`, which its tests run against a made-up
 //! window: whether a summon shows the bar or only focuses it, and whether a focus loss hides
@@ -14,6 +14,7 @@ mod drag;
 mod lifecycle;
 mod native;
 mod placement;
+mod view;
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -29,6 +30,7 @@ pub use drag::{prepare_grid, start as start_drag};
 pub use native::set_height;
 #[cfg(target_os = "macos")]
 pub use native::{hide_on_space_change, make_panel};
+pub use view::View;
 
 /// The label of the bar's window.
 pub const LABEL: &str = "main";
@@ -78,13 +80,10 @@ pub fn toggle(app: &AppHandle) {
     feed(app, Event::Toggle { on_screen });
 }
 
-/// Opens the bar straight into clipboard history.
-pub fn show_clipboard(app: &AppHandle) {
-    use tauri::Emitter;
+/// Opens the bar on a view: summons it, then tells its page what to open, with what in it.
+pub fn open_on(app: &AppHandle, view: View) {
     summon(app);
-    if let Err(err) = app.emit("clipboard-shown", ()) {
-        log::error!("couldn't open clipboard history: {err}");
-    }
+    view::open(app, view);
 }
 
 /// Hides the bar. Hiding only pauses whatever the bar was doing; an answer keeps streaming

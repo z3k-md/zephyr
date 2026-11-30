@@ -7,16 +7,15 @@
 //! reach the shell: a search link only ever opens an http(s) page, and an open link only types
 //! text in for the user to act on.
 
-use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
+use crate::bar::View;
 use crate::query::{self, Decision};
 
 /// What the bar is handed: text to type in, or why a link was refused.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BarInput {
     pub query: String,
     pub notice: Option<String>,
@@ -104,11 +103,8 @@ pub fn handle(app: &AppHandle, url: &Url) {
                 log::error!("couldn't open a link's page: {err}");
             }
         }
-        Link::Show(input) => {
-            crate::window::show_bar(app);
-            if let Err(err) = app.emit("bar-input", &input) {
-                log::error!("couldn't hand the link to the bar: {err}");
-            }
+        Link::Show(BarInput { query, notice }) => {
+            crate::bar::open_on(app, View::Input { query, notice });
         }
     }
 }

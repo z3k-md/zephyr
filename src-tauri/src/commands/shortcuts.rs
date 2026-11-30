@@ -1,9 +1,10 @@
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::{blocking, publish};
+use crate::bar::{self, View};
 use crate::shortcut;
 use crate::state::{AppState, Persisted};
-use crate::{bar, window};
+use crate::window;
 
 /// While a shortcut is being recorded, Zephyr's own shortcuts are off, so pressing one of
 /// them records it instead of opening the bar.
@@ -79,19 +80,18 @@ pub fn run_binding(app: &AppHandle, target: &str) {
     let result = match (kind, value) {
         ("view", "notes") => crate::note_windows::show(app, None),
         ("view", "clip") => {
-            bar::show_clipboard(app);
+            bar::open_on(app, View::Clipboard);
             Ok(())
         }
         ("view", "pick-color") => crate::picker::start(app),
         ("view", _) | ("scope", _) => {
-            bar::summon(app);
             let opened = if kind == "scope" {
                 target.to_string()
             } else {
                 value.to_string()
             };
-            app.emit_to("main", "bar-open", opened)
-                .map_err(|err| err.to_string())
+            bar::open_on(app, View::Named(opened));
+            Ok(())
         }
         ("app", id) => super::apps::launch(app, &app.state::<AppState>(), id).map(|_| ()),
         ("bookmark", url) => super::search::open_url_now(app, url.to_string()),

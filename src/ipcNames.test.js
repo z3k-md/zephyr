@@ -14,6 +14,10 @@ const WEB = resolve('src');
  * send. An entry with no names is a call that isn't an event at all.
  */
 const PASSED_IN = {
+  'bar/view.rs': {
+    names: ['clipboard-shown', 'bar-open', 'bar-input', 'sound-open'],
+    why: 'open sends the event its view names',
+  },
   'voice/session.rs': {
     names: [
       'voice-state',

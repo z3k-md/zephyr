@@ -269,8 +269,7 @@ mod win {
         HOVERED.store(false, Ordering::SeqCst);
         OSD.hide(app);
         send(Press::Reset);
-        crate::window::show_bar(app);
-        let _ = app.emit_to("main", "sound-open", key);
+        crate::bar::open_on(app, crate::bar::View::Sound(key));
     }
 
     fn send(press: Press) {

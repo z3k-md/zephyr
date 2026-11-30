@@ -10,6 +10,8 @@ use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder,
 };
 
+use crate::bar::View;
+
 /// Enough for several 4K displays, not an unbounded allocation.
 const MAX_PIXELS: u64 = 64_000_000;
 
@@ -187,7 +189,7 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
         tell(app, &err);
         return Err(err);
     }
-    crate::window::hide_bar(app);
+    crate::bar::hide(app);
     // The bar is still in the frame until the compositor drops it.
     std::thread::sleep(Duration::from_millis(90));
     let frame = match capture_screen() {
@@ -221,12 +223,8 @@ pub fn choose(app: &AppHandle, hex: &str) -> Result<(), String> {
     end_session(app);
     match copied {
         Ok(hex) => {
-            crate::window::show_bar(app);
-            let _ = app.emit_to(
-                "main",
-                "bar-input",
-                serde_json::json!({ "query": hex, "notice": serde_json::Value::Null }),
-            );
+            let (query, notice) = (hex, None);
+            crate::bar::open_on(app, View::Input { query, notice });
             Ok(())
         }
         Err(err) => {
@@ -274,12 +272,8 @@ fn focus_picker(app: &AppHandle) {
 }
 
 fn tell(app: &AppHandle, message: &str) {
-    crate::window::show_bar(app);
-    let _ = app.emit_to(
-        "main",
-        "bar-input",
-        serde_json::json!({ "query": "", "notice": message }),
-    );
+    let (query, notice) = (String::new(), Some(message.to_string()));
+    crate::bar::open_on(app, View::Input { query, notice });
 }
 
 /// `#rrggbb`, the form clipboard history files as a color.
