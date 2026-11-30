@@ -40,8 +40,10 @@ pub(super) fn samples_for(duration: Duration) -> usize {
     (u128::from(SAMPLE_RATE) * duration.as_millis() / 1_000) as usize
 }
 
-/// A key the hold answers to.
+/// A key the hold answers to. Enter and Esc come from the keyboard hook, which only
+/// Windows has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(super) enum Key {
     BarDown,
     BarUp,
@@ -69,6 +71,8 @@ pub(super) enum Event {
     MicFailed(String),
     /// The answer to [`Out::CloseMic`] with `keep`: everything the microphone recorded.
     Captured(Vec<f32>),
+    /// The answer to [`Out::Resume`].
+    Resume,
     Speech(Reply),
     /// The model's thread has gone away; nothing will be answered.
     SpeechStopped(String),
@@ -109,6 +113,9 @@ pub(super) enum Out {
     CloseMic {
         keep: bool,
     },
+    /// Come back with [`Event::Resume`] from the thread that does the hold's work. The
+    /// key that closed the microphone arrived on a thread that should not be kept.
+    Resume,
     Ask(Ask),
     Effect(Effect),
 }
@@ -420,6 +427,7 @@ impl Hold {
             Event::MicOpened => self.on_mic_opened(),
             Event::MicFailed(message) => self.on_mic_failed(message),
             Event::Captured(samples) => self.on_captured(samples),
+            Event::Resume => self.pump_final(),
             Event::Speech(Reply::Loaded { generation, result }) => {
                 self.on_loaded(generation, result);
             }
@@ -891,7 +899,8 @@ impl Hold {
             samples,
             gated: None,
         });
-        self.pump_final();
+        // Trimming the audio and starting the final pass wait for the hold's own thread.
+        self.out.push(Out::Resume);
     }
 
     /// Moves a finishing hold along: ends it if the text is already known, or starts the

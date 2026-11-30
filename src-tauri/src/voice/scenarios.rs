@@ -163,6 +163,8 @@ struct Rig {
     paste: Placed,
     /// How a copy goes.
     copy: Placed,
+    /// Lands while the next paste is under way, as a key on another thread would.
+    while_pasting: Option<Event>,
     /// The model answers as soon as it is asked. Off, a test answers with [`Rig::answer`].
     model_answers: bool,
     load_fails: Option<String>,
@@ -194,6 +196,7 @@ impl Rig {
             front: Target::app(7),
             paste: Placed::Pasted,
             copy: Placed::Copied,
+            while_pasting: None,
             model_answers: true,
             load_fails: None,
             transcribe_fails: None,
@@ -232,6 +235,8 @@ impl Rig {
             };
             let front = self.front;
             let (paste, copy) = (self.paste.clone(), self.copy.clone());
+            let feeder = Rc::clone(&self.driver);
+            let while_pasting = &mut self.while_pasting;
             let seen = &mut self.seen;
             let levels = &mut self.levels;
             self.driver.drain(
@@ -244,7 +249,12 @@ impl Rig {
                             *levels += 1;
                             return None;
                         }
-                        Effect::Paste(_) => Some(Event::Placed(paste.clone())),
+                        Effect::Paste(_) => {
+                            if let Some(event) = while_pasting.take() {
+                                feeder.feed(event, clock.get());
+                            }
+                            Some(Event::Placed(paste.clone()))
+                        }
                         Effect::Copy(_) => Some(Event::Placed(copy.clone())),
                         _ => None,
                     };
@@ -1251,15 +1261,28 @@ fn a_paste_that_cannot_send_keys_or_fails_is_said_on_the_pill() {
 }
 
 #[test]
-fn a_press_right_after_the_release_starts_the_next_dictation_once_the_paste_is_done() {
+fn a_press_while_the_last_dictation_is_still_finishing_is_ignored() {
     let mut rig = Rig::dictating();
     rig.say("first", secs(1.0));
-    rig.quiet(secs(1.0));
     rig.take();
     // Up and straight down again, before the voice thread has done anything.
     rig.feed(Event::Key(Key::DictateUp));
     rig.feed(Event::Key(Key::DictateDown));
     rig.settle();
+    assert_eq!(
+        rig.take(),
+        finishing_with(paste("first"), Outcome::Pasted, false)
+    );
+    assert!(!rig.mic.is_open());
+}
+
+#[test]
+fn a_press_during_the_paste_starts_the_next_dictation_once_the_paste_is_done() {
+    let mut rig = Rig::dictating();
+    rig.say("first", secs(1.0));
+    rig.take();
+    rig.while_pasting = Some(Event::Key(Key::DictateDown));
+    rig.key(Key::DictateUp);
     let mut expected = finishing_with(paste("first"), Outcome::Pasted, false);
     expected.extend([
         Effect::TakeKeys(Taking::EscAndEnter),

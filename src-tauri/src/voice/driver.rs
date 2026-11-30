@@ -110,6 +110,7 @@ impl<M: Mic, S: Speech> Driver<M, S> {
                         self.step(answer, clock(), Place::Front);
                     }
                 }
+                Out::Resume => self.step(Event::Resume, clock(), Place::Front),
                 // Closes are applied when they are asked for and never wait here.
                 Out::CloseMic { .. } => {}
             }
