@@ -305,10 +305,11 @@ impl Reading<'_> {
             // Bookmarks, notes and the typing test open from their rows and the emoji grid
             // takes its own Enter; plain Enter has nothing else to do.
             Kind::Bookmarks(_) | Kind::Notes | Kind::Typing | Kind::Emoji => Decision::Empty,
+            Kind::Link => web(&self.text),
             // A port's rows are the bar's own, to show the process or quit it. With none of
             // them selected the text is searched, like the web row the bar shows when
             // nothing is using the port.
-            Kind::Link | Kind::Ports(_) => web(&self.text),
+            Kind::Ports(_) => web(&self.text),
             // The address card copies the first address; with no network there is no card
             // and the text is searched.
             Kind::Addresses(local) => match local.first() {
