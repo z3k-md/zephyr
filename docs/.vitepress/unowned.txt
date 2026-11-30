@@ -23,6 +23,7 @@ src/api.ts
 src/events*.ts
 src/ipcNames.test.js
 src/live*.ts
+src/snapshot*.ts
 src/types.ts
 src/log*.ts
 src/format*.ts

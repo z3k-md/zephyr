@@ -474,11 +474,6 @@ export type DispatchOutcome =
   | { kind: 'fileOpened'; path: string }
   | { kind: 'empty' };
 
-export function isSnapshot(value: unknown): value is Snapshot {
-  if (typeof value !== 'object' || value === null) return false;
-  return Array.isArray((value as Snapshot).history);
-}
-
 export type SyncPhase =
   | { kind: 'signedOut' }
   | { kind: 'browser' }

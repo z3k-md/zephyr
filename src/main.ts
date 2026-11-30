@@ -1,10 +1,10 @@
-import { createApp } from 'vue';
-import { listen } from '@tauri-apps/api/event';
+import { createApp, watch } from 'vue';
 import App from './App.vue';
-import { captureSnapshot, captureToggle, getSnapshot } from './api';
-import { isSnapshot, type Snapshot } from './types';
-import { pickedUnit } from './bar/weather';
+import { captureSnapshot, captureToggle } from './api';
+import { listen } from './events';
+import type { Snapshot } from './types';
 import { captureConsole } from './log';
+import { loadSnapshot, snapshot } from './snapshot';
 import { LIGHT_SCHEME, resolveMode } from './themes';
 import './styles.css';
 import './flavors.css';
@@ -51,9 +51,8 @@ window.addEventListener(
 // Windows: the webview hands Alt+Space to the window menu, so the page never sees it. While
 // a shortcut is being recorded, the window passes it on (window.rs) and it arrives here as
 // the keypress it was, for whichever recorder is listening.
-void listen<{ ctrl: boolean; shift: boolean; meta: boolean }>('alt-space', (event) => {
+listen('alt-space', ({ ctrl, shift, meta }) => {
   if (!document.querySelector('.recorder.listening')) return;
-  const { ctrl, shift, meta } = event.payload;
   window.dispatchEvent(
     new KeyboardEvent('keydown', {
       key: ' ',
@@ -68,8 +67,8 @@ void listen<{ ctrl: boolean; shift: boolean; meta: boolean }>('alt-space', (even
   );
 });
 
-// The palette, style and mode from Settings > Theme and the weather's unit, in every window,
-// switching live when they change. `data-mode` is always dark or light.
+// The palette, style and mode from Settings > Theme, in every window, switching live when
+// they change. `data-mode` is always dark or light.
 let mode = 'dark';
 function applyMode() {
   document.documentElement.dataset.mode = resolveMode(mode);
@@ -77,19 +76,15 @@ function applyMode() {
 window.matchMedia(LIGHT_SCHEME).addEventListener('change', () => {
   if (mode === 'system') applyMode();
 });
-function apply(snapshot: Snapshot) {
-  document.documentElement.dataset.theme = snapshot.theme || 'sidebar';
-  document.documentElement.dataset.style = snapshot.style || 'glass';
-  mode = snapshot.mode || 'dark';
+function apply(settings: Snapshot) {
+  document.documentElement.dataset.theme = settings.theme || 'sidebar';
+  document.documentElement.dataset.style = settings.style || 'glass';
+  mode = settings.mode || 'dark';
   applyMode();
-  bugCapture = snapshot.bugCapture;
-  pickedUnit.value = snapshot.weatherUnit;
+  bugCapture = settings.bugCapture;
 }
-void getSnapshot()
-  .then(apply)
-  .catch(() => undefined);
-void listen<unknown>('state-changed', (event) => {
-  if (isSnapshot(event.payload)) apply(event.payload);
-});
+// The window's settings load here, once, and every view reads the same copy.
+watch(snapshot, (settings) => settings && apply(settings), { flush: 'sync' });
+void loadSnapshot().catch(() => undefined);
 
 createApp(App).mount('#app');

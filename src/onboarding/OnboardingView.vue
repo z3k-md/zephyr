@@ -1,11 +1,9 @@
 <script setup lang="ts">
   import '../settings/settings.css';
-  import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-  import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+  import { computed, nextTick, onMounted, ref, watch } from 'vue';
   import {
     errorMessage,
     finishOnboarding,
-    getSnapshot,
     pageReady,
     pauseShortcuts,
     saveMode,
@@ -18,7 +16,8 @@
   import BootChoice from '../settings/BootChoice.vue';
   import Keys from '../components/Keys.vue';
   import { captureShortcut, heldModifiers, isModifierKey, SHORTCUT_HELP } from '../keys';
-  import { isSnapshot, type Snapshot } from '../types';
+  import { loadSnapshot, snapshot } from '../snapshot';
+  import type { Snapshot } from '../types';
   import { useWindowListener } from '../windowEvents';
 
   // First-run setup: three quick choices, each already set to a good default, so any step
@@ -28,7 +27,6 @@
   const step = ref(0);
   /** Which way the last move went, for the slide. */
   const direction = ref<'forward' | 'back'>('forward');
-  const snapshot = ref<Snapshot | null>(null);
   const error = ref<string | null>(null);
   const busy = ref(false);
   const listening = ref(false);
@@ -42,27 +40,21 @@
   /** Esc once asks; Esc again (or the button) skips. */
   const confirmSkip = ref(false);
   const nextButton = ref<HTMLButtonElement | null>(null);
-  let unlisten: UnlistenFn | null = null;
 
   useWindowListener('keydown', onKey, true);
   useWindowListener('keyup', onKeyUp, true);
 
   onMounted(async () => {
-    try {
-      snapshot.value = await getSnapshot();
-    } catch (err) {
-      error.value = errorMessage(err);
-    }
+    await loadSnapshot().catch((err) => (error.value = errorMessage(err)));
     pageReady();
-    unlisten = await listen<unknown>('state-changed', (event) => {
-      if (isSnapshot(event.payload)) snapshot.value = event.payload;
-    });
   });
-
-  onUnmounted(() => unlisten?.());
 
   function onKeyUp(event: KeyboardEvent) {
     if (listening.value) held.value = heldModifiers(event);
+  }
+
+  function apply(next: Snapshot) {
+    snapshot.value = next;
   }
 
   async function run(task: () => Promise<Snapshot | void>) {
@@ -286,7 +278,7 @@
 
           <template v-else>
             <h1>Run at boot</h1>
-            <BootChoice :snapshot="snapshot" @apply="(next) => (snapshot = next)" />
+            <BootChoice :snapshot="snapshot" @apply="apply" />
           </template>
 
           <p v-if="error" class="notice">{{ error }}</p>

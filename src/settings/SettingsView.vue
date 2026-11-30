@@ -2,7 +2,6 @@
   import './settings.css';
   import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
   import { getVersion } from '@tauri-apps/api/app';
-  import { listen, type UnlistenFn } from '@tauri-apps/api/event';
   import {
     checkForUpdates,
     saveUpdateChannel,
@@ -55,7 +54,9 @@
   import PermissionsSection from './PermissionsSection.vue';
   import LaunchGroupsSection from './LaunchGroupsSection.vue';
   import { LIGHT_SCHEME, MODES, STYLES, THEMES, resolveMode } from '../themes';
+  import { useEvent } from '../events';
   import { isMac } from '../keys';
+  import { loadSnapshot, snapshot } from '../snapshot';
   import { usePoll } from '../poll';
   import { useWindowListener } from '../windowEvents';
   import Keys from '../components/Keys.vue';
@@ -72,19 +73,17 @@
   import SelectMenu from '../components/SelectMenu.vue';
   import { GLYPHS } from '../bar/glyphs';
   import { lastTestLine } from '../bar/network';
-  import {
-    isSnapshot,
-    type ClipboardSettings,
-    type FileIndexStatus,
-    type ShellInfo,
-    type ShellProgram,
-    type Snapshot,
-    type VoiceModelCard,
-    type VoiceSettings,
-    type VoiceStatus,
+  import type {
+    ClipboardSettings,
+    FileIndexStatus,
+    ShellInfo,
+    ShellProgram,
+    Snapshot,
+    VoiceModelCard,
+    VoiceSettings,
+    VoiceStatus,
   } from '../types';
 
-  const snapshot = ref<Snapshot | null>(null);
   const appVersion = ref('');
   void getVersion()
     .then((version) => (appVersion.value = version))
@@ -111,7 +110,6 @@
     { days: 0, label: 'Until the 2,000 item limit' },
   ];
 
-  let unlistens: UnlistenFn[] = [];
   let statusTimer = 0;
 
   // Saved roots, or the default (home) the index reports when none are saved.
@@ -129,42 +127,30 @@
   useWindowListener('keydown', onEscape);
 
   onMounted(async () => {
-    await refresh();
-    pageReady();
-    void loadClip();
-    void loadShell();
-    unlistens.push(
-      await listen<unknown>('state-changed', (event) => {
-        if (isSnapshot(event.payload)) snapshot.value = event.payload;
-      })
-    );
     // The window is built ahead of time and only hidden on close, so opening it is just
     // showing it: jump to the asked-for section (the bar's !set names one; by URL when it
     // creates this window), then catch up on data.
-    unlistens.push(
-      await listen<string>('settings-shown', (event) => {
-        // Opened plainly, it starts at General; it never remembers the last page.
-        if (event.payload) void revealSection(event.payload);
-        else open('general');
-        window.setTimeout(() => void refresh(), 50);
-        void loadVoice();
-      })
-    );
+    void useEvent('settings-shown', (asked) => {
+      // Opened plainly, it starts at General; it never remembers the last page.
+      if (asked) void revealSection(asked);
+      else open('general');
+      window.setTimeout(() => void refresh(), 50);
+      void loadVoice();
+    });
+    void useEvent('voice-download', (model) => {
+      voiceModel.value = model;
+    });
+    await loadSnapshot().catch((error) => (formError.value = errorMessage(error)));
+    pageReady();
+    void loadClip();
+    void loadShell();
     const section = new URLSearchParams(window.location.search).get('section');
     if (section) void revealSection(section);
     void pollFileStatus();
     void loadVoice();
-    unlistens.push(
-      await listen<VoiceStatus>('voice-download', (event) => {
-        voiceModel.value = event.payload;
-      })
-    );
   });
 
-  onUnmounted(() => {
-    window.clearTimeout(statusTimer);
-    for (const unlisten of unlistens) unlisten();
-  });
+  onUnmounted(() => window.clearTimeout(statusTimer));
 
   // One page at a time, picked from the sidebar: the app's own settings, then its utilities
   // (each tool that has settings, A to Z, so a new one joins on its own), then About and Dev
@@ -264,8 +250,8 @@
   void captureRecording()
     .then((on) => (recording.value = on))
     .catch(() => undefined);
-  void listen<boolean>('capture-state', (event) => {
-    if (event.payload) {
+  void useEvent('capture-state', (on) => {
+    if (on) {
       captureStarted = Date.now();
       recording.value = true;
       return;
@@ -277,7 +263,7 @@
       window.clearTimeout(snappedTimer);
       snappedTimer = window.setTimeout(() => (snapped.value = false), 1800);
     }
-  }).then((unlisten) => unlistens.push(unlisten));
+  });
 
   // Below 640 px the sidebar is a rail of icons, and their names are tooltips.
   const narrowQuery = window.matchMedia('(max-width: 639px)');

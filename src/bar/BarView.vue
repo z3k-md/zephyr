@@ -11,12 +11,10 @@
     shallowRef,
     watch,
   } from 'vue';
-  import { listen, type UnlistenFn } from '@tauri-apps/api/event';
   import {
     dispatch,
     errorMessage,
     recordViewOpen,
-    getSnapshot,
     hideBar,
     launchApp,
     quickLook,
@@ -66,7 +64,9 @@
   import ActionMenu from '../components/ActionMenu.vue';
   import { useActionMenu, type MenuAction } from '../components/actionMenu';
   import { vTip } from '../tip';
+  import { useEvent } from '../events';
   import { isMac } from '../keys';
+  import { loadSnapshot, snapshot } from '../snapshot';
   import { barShown } from '../visibility';
   import { clock } from '../format';
   import { useLater } from '../poll';
@@ -101,14 +101,7 @@
   import { useTickerCard } from './useTickerCard';
   import { useWeatherCard } from './useWeatherCard';
   import { useColorCard } from './useColorCard';
-  import {
-    isSnapshot,
-    type Binding,
-    type Snapshot,
-    type SystemStats,
-    type SuggestResponse,
-    type VolumeShown,
-  } from '../types';
+  import type { Binding, SystemStats, SuggestResponse, VolumeShown } from '../types';
   // Views used now and then load on demand, and are fetched in the background on the first
   // summon, so startup parses less and opening one later doesn't wait.
   import type ClipboardViewComponent from './ClipboardView.vue';
@@ -141,8 +134,6 @@
   // measured by collapsing the textarea itself.
   const queryMeasureEl = ref<HTMLElement | null>(null);
   const queryGhostEl = ref<HTMLElement | null>(null);
-  // Replaced whole on every change, never edited in place, so neither needs deep tracking.
-  const snapshot = shallowRef<Snapshot | null>(null);
   const query = ref('');
   // A search narrowed to one kind of result (files, bookmarks, settings, apps). It shows as a
   // label before the text, and is sent to Rust as the bang it stands for, which still works
@@ -277,7 +268,6 @@
   watch(emojiOpen, (open) => {
     if (open) actionsOpen.value = false;
   });
-  let unlistens: UnlistenFn[] = [];
   // A list caught up a moment after a quit or close; dropped if the bar goes first.
   const later = useLater();
   let observer: ResizeObserver | null = null;
@@ -425,10 +415,10 @@
   void captureRecording()
     .then((on) => (capturing.value = on))
     .catch(() => undefined);
-  void listen<boolean>('capture-state', (event) => {
-    capturing.value = event.payload;
+  void useEvent('capture-state', (on) => {
+    capturing.value = on;
     // Everything a snapshot needs to explain its one frame, and where a recording begins.
-    if (event.payload) {
+    if (on) {
       trace('start', {
         text: query.value,
         completion: ghost.value,
@@ -444,7 +434,7 @@
         })),
       });
     }
-  }).then((unlisten) => unlistens.push(unlisten));
+  });
   watch(query, (text) => trace('text', { text }));
   watch(selected, (index) => trace('selected', { index, label: items.value[index]?.label }));
   watch(notice, (text) => text && trace('notice', { text }));
@@ -604,19 +594,18 @@
   onMounted(async () => {
     // Listened for all at once, while the settings load.
     const listening = Promise.all([
-      listen('bar-shown', onShown),
-      listen<string | null>('update-waiting', (event) => (updateReady.value = event.payload)),
+      useEvent('bar-shown', onShown),
+      useEvent('update-waiting', (version) => (updateReady.value = version)),
       // Startup's unseen draw, again once the apps are found, so the first summon has them.
-      listen('bar-redraw', () => {
+      useEvent('bar-redraw', () => {
         if (!query.value) scheduleSuggest();
       }),
-      listen('bar-hidden', onHidden),
-      listen<SystemStats>('stats', (event) => takeStats(event.payload)),
+      useEvent('bar-hidden', onHidden),
+      useEvent('stats', takeStats),
       // A zephyr:// link: text to type in, or why the link was refused. Links never run
       // anything from the bar (search links open their page from the app), and the app
       // refuses shell text.
-      listen<{ query: string; notice: string | null }>('bar-input', (event) => {
-        const { query: text, notice: refused } = event.payload;
+      useEvent('bar-input', ({ query: text, notice: refused }) => {
         if (refused) {
           notice.value = refused;
           return;
@@ -624,28 +613,22 @@
         query.value = text;
         void focusInput();
       }),
-      listen('clipboard-shown', () => openClip('')),
-      listen<VolumeShown>('sound-key', (event) => showVolume(event.payload)),
-      listen<string | null>('sound-open', (event) => void openSound(event.payload)),
+      useEvent('clipboard-shown', () => openClip('')),
+      useEvent('sound-key', showVolume),
+      useEvent('sound-open', (key) => void openSound(key)),
       // A hotkey the user gave a mode or scoped search (Settings > Shortcuts).
-      listen<string>('bar-open', (event) => {
+      useEvent('bar-open', (opened) => {
         query.value = '';
-        openView(event.payload);
+        openView(opened);
       }),
-      listen('bar-focus', () => {
+      useEvent('bar-focus', () => {
         void focusInput();
-      }),
-      listen<unknown>('state-changed', (event) => {
-        if (!isSnapshot(event.payload)) return;
-        snapshot.value = event.payload;
       }),
     ]);
     try {
-      const loaded = await getSnapshot();
-      // A change that arrived meanwhile is newer.
-      snapshot.value ??= loaded;
-      const remembered = snapshot.value.activeMode;
-      if (snapshot.value.returnToMode && MODE_NAMES[remembered]) {
+      const settings = await loadSnapshot();
+      const remembered = settings.activeMode;
+      if (settings.returnToMode && MODE_NAMES[remembered]) {
         parked.value = remembered;
         if (WORKSPACES.includes(remembered)) enter(remembered as View);
       }
@@ -653,7 +636,7 @@
       loadError.value = errorMessage(error);
     }
     void devices.loadDevices(true);
-    unlistens.push(...(await listening));
+    await listening;
 
     if (root.value) {
       applyQueryHeight();
@@ -694,10 +677,7 @@
     devices.resume();
     media.resume();
   }
-  onUnmounted(() => {
-    observer?.disconnect();
-    for (const unlisten of unlistens) unlisten();
-  });
+  onUnmounted(() => observer?.disconnect());
 
   watch(selected, () => {
     actionsOpen.value = false;

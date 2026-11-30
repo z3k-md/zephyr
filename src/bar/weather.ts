@@ -1,6 +1,7 @@
-import { ref } from 'vue';
+import { computed } from 'vue';
 import { weather } from '../api';
 import { useLive } from '../live';
+import { snapshot } from '../snapshot';
 import type { Forecast, WeatherUnit } from '../types';
 
 // Weather for the footer and the weather card. Rust fetches it in the background (every
@@ -26,8 +27,8 @@ function region(): string {
 /** The region's own unit, for when none is picked in Settings. */
 export const regionUnit: WeatherUnit = IMPERIAL_REGIONS.includes(region()) ? 'f' : 'c';
 
-/** The unit picked in Settings › Weather, if any; kept current from the settings (main.ts). */
-export const pickedUnit = ref<WeatherUnit | null>(null);
+/** The unit picked in Settings › Weather, if any, from this window's settings. */
+export const pickedUnit = computed(() => snapshot.value?.weatherUnit ?? null);
 
 /** Fahrenheit and mph, picked or the region's way. */
 function imperial(): boolean {

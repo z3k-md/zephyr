@@ -195,6 +195,27 @@ test('every command Rust handles is one the page calls, and the other way round'
   ).toEqual([]);
 });
 
+test('commands leave the page through api.ts and events reach it through events.ts', async () => {
+  // The two lists above are only whole while nothing calls Tauri around them. log.ts sends
+  // its own command, so that a failure to log isn't logged again.
+  const doors = {
+    '@tauri-apps/api/core': ['api.ts', 'log.ts'],
+    '@tauri-apps/api/event': ['events.ts'],
+  };
+  const strays = [];
+  for (const file of await filesUnder(WEB, ['.ts', '.vue'])) {
+    const path = slashed(WEB, file);
+    if (path.includes('.test.')) continue;
+    const text = await readFile(file, 'utf8');
+    for (const [module, allowed] of Object.entries(doors)) {
+      if (text.includes(`'${module}'`) && !allowed.includes(path)) {
+        strays.push(`${path} imports ${module}`);
+      }
+    }
+  }
+  expect(strays).toEqual([]);
+});
+
 test('every event Rust emits is in Events, and the other way round', async () => {
   const rust = await rustEvents();
   const page = await pageEvents();
