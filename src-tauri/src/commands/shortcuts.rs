@@ -54,10 +54,10 @@ fn pending_binding() -> &'static std::sync::Mutex<Option<PendingBinding>> {
 }
 
 /// From the bar's actions ("Set hotkey…"): opens Settings > Shortcuts on this target.
-// Async: it may build the settings webview, which deadlocks a sync command on Windows (see
-// open_settings).
+// Sync, like `open_settings`: Settings is usually built already, and shows straight from the
+// main thread with no thread hop.
 #[tauri::command]
-pub async fn edit_binding(app: AppHandle, target: String, label: String) -> Result<(), String> {
+pub fn edit_binding(app: AppHandle, target: String, label: String) -> Result<(), String> {
     if let Ok(mut pending) = pending_binding().lock() {
         *pending = Some(PendingBinding { target, label });
     }

@@ -77,8 +77,8 @@ fn catalog<'a>(installed: &'a [apps::App], snapshot: &'a Persisted) -> Catalog<'
     }
 }
 
-// Async: opening an app setting may build the settings webview, which deadlocks a sync
-// command on Windows (see open_settings).
+// Async, to stay off the main thread: it records the open, which is a write to disk, and a
+// system setting starts another program.
 #[tauri::command]
 pub async fn open_setting(app: AppHandle, setting_id: String) -> Result<DispatchOutcome, String> {
     open_setting_page(&app, &setting_id)
