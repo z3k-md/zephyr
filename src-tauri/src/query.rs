@@ -128,6 +128,15 @@ pub fn decide(input: &str, interpret: bool, catalog: Catalog<'_>) -> Decision {
         return web(&parsed.query);
     }
 
+    // A port or address question is answered in the bar's own rows. With none of them
+    // selected the text is searched, like the web row the bar shows when nothing answers.
+    if crate::net::ports::asked_port(&parsed.query).is_some()
+        || crate::net::ports::asks_for_list(&parsed.query)
+        || crate::net::ip::is_query(&parsed.query)
+    {
+        return web(&parsed.query);
+    }
+
     // A bare "settings" opens the system's settings app (the app's own Settings when there's none).
     if settings::is_bare(&parsed.query) {
         return match catalog.system_settings_app() {
@@ -363,6 +372,30 @@ mod tests {
                 setting_id: "zephyr.settings".into()
             }
         );
+    }
+
+    #[test]
+    fn a_port_or_address_question_never_launches_an_app() {
+        let apps = [
+            App {
+                id: "ports".into(),
+                name: "Ports Monitor".into(),
+            },
+            App {
+                id: "scanner".into(),
+                name: "IP Scanner".into(),
+            },
+        ];
+        let catalog = installed(&apps, &[]);
+        assert_eq!(
+            decide("ip sc", true, catalog),
+            Decision::Launch {
+                app_id: "scanner".into()
+            }
+        );
+        for text in ["ip", "my ip", "ports", "port 3000", ":3000"] {
+            assert_eq!(decide(text, true, catalog), search(text), "{text}");
+        }
     }
 
     #[test]
