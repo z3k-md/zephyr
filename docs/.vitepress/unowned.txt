@@ -40,6 +40,7 @@ src/*.css
 src/vite-env.d.ts
 src/components/{InfoTip,Keys,Marquee,SelectMenu}.vue
 src/settings/SettingsView.vue
+src/settings/saves*.ts
 src/settings/settings.css
 src/bar/bar.css
 src/bar/glyphs.ts
