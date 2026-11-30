@@ -9,7 +9,8 @@ const KINDS: &[&str] = &["view:", "scope:", "app:", "bookmark:", "group:", "sett
 
 /// Checks a binding against the others and the shortcuts already in use, and returns
 /// the list with it in place (or removed, when it has neither a hotkey nor an alias).
-/// `taken` pairs each reserved shortcut with what it does, for the error message.
+/// `taken` pairs each reserved shortcut with what it does ("opens notes"), for the error
+/// message; `shortcut::taken` lists Zephyr's own.
 pub fn upsert(
     bindings: &[Binding],
     candidate: Binding,
@@ -30,13 +31,13 @@ pub fn upsert(
             .iter()
             .find(|(used, _)| crate::shortcut::clashes(used, &hotkey))
         {
-            return Err(format!("That shortcut already opens {what}"));
+            return Err(crate::shortcut::in_use(what));
         }
         if let Some(other) = others
             .iter()
             .find(|other| crate::shortcut::clashes(&other.hotkey, &hotkey))
         {
-            return Err(format!("That shortcut already runs {}", other.label));
+            return Err(crate::shortcut::in_use(&format!("runs {}", other.label)));
         }
     }
 
@@ -91,9 +92,9 @@ mod tests {
     }
 
     const TAKEN: &[(&str, &str)] = &[
-        ("alt+space", "the bar"),
-        ("ctrl+alt+r", "bug recording"),
-        ("", "clipboard history"),
+        ("alt+space", "opens the bar"),
+        ("ctrl+alt+r", "starts a bug recording"),
+        ("", "opens clipboard history"),
     ];
 
     #[test]

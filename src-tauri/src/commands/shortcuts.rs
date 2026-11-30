@@ -34,29 +34,7 @@ pub async fn save_binding(
 fn save_binding_now(app: &AppHandle, binding: crate::state::Binding) -> Result<Persisted, String> {
     let state = app.state::<AppState>();
     let current = state.snapshot()?;
-    let clipboard = if current.clipboard.enabled {
-        current.clipboard.shortcut.as_str()
-    } else {
-        ""
-    };
-    let voice = if current.voice.enabled {
-        current.voice.shortcut.as_str()
-    } else {
-        ""
-    };
-    let dictate = if current.voice.enabled {
-        current.voice.dictate_shortcut.as_str()
-    } else {
-        ""
-    };
-    let taken = [
-        (current.summon_shortcut.as_str(), "the bar"),
-        (clipboard, "clipboard history"),
-        (current.notes_shortcut.as_str(), "notes"),
-        (voice, "voice input"),
-        (dictate, "dictation"),
-    ];
-    let updated = crate::bindings::upsert(&current.bindings, binding, &taken)?;
+    let updated = crate::bindings::upsert(&current.bindings, binding, &shortcut::taken(&current))?;
     let snapshot = state.update(|persisted| {
         persisted.bindings = updated;
         Ok(())

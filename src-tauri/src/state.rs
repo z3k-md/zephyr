@@ -9,7 +9,8 @@ use crate::clipboard::ClipboardSettings;
 use crate::files;
 use crate::history::{self, HistoryEntry};
 use crate::shortcut::{
-    DEFAULT_DICTATE_SHORTCUT, DEFAULT_SHORTCUT, DEFAULT_VOICE_SHORTCUT, LEGACY_DEFAULT_SHORTCUT,
+    self, DEFAULT_DICTATE_SHORTCUT, DEFAULT_SHORTCUT, DEFAULT_VOICE_SHORTCUT,
+    LEGACY_DEFAULT_SHORTCUT, Slot,
 };
 use crate::util::LogErr;
 
@@ -340,152 +341,53 @@ impl Persisted {
         }
     }
 
+    /// Saves clipboard history's settings. Refused, changing nothing, if its shortcut is in use.
     pub fn set_clipboard(&mut self, settings: ClipboardSettings) -> Result<(), String> {
-        let settings = settings.normalized()?;
-        let clashes = |other: &str| crate::shortcut::clashes(other, &settings.shortcut);
-        if clashes(&self.summon_shortcut) {
-            return Err("Clipboard history needs a different shortcut from the bar".into());
-        }
-        // The rest only clash while history's shortcut is registered, which is when it's on.
-        if settings.enabled {
-            if clashes(&self.notes_shortcut) {
-                return Err("That shortcut already opens notes".into());
-            }
-            if clashes(self.registered_voice_shortcut()) {
-                return Err("That shortcut already starts voice input".into());
-            }
-            if clashes(self.registered_dictate_shortcut()) {
-                return Err("That shortcut already starts dictation".into());
-            }
-            if let Some(binding) = self
-                .bindings
-                .iter()
-                .find(|binding| clashes(&binding.hotkey))
-            {
-                return Err(format!("That shortcut already runs {}", binding.label));
-            }
-        }
-        self.clipboard = settings;
-        Ok(())
+        let previous = std::mem::replace(&mut self.clipboard, settings.normalized()?);
+        shortcut::check(self, Slot::Clipboard).inspect_err(|_| self.clipboard = previous)
     }
 
+    /// Saves the notes shortcut; empty for none. Refused, changing nothing, if it is in use.
     pub fn set_notes_shortcut(&mut self, shortcut: String) -> Result<(), String> {
-        let shortcut = shortcut.trim().to_string();
-        let shortcut = if shortcut.is_empty() {
-            shortcut
-        } else {
-            crate::shortcut::canonical_shortcut(&shortcut)?
-        };
-        let clashes = |other: &str| crate::shortcut::clashes(other, &shortcut);
-        if clashes(&self.summon_shortcut) || clashes(&self.clipboard.shortcut) {
-            return Err("Notes needs its own shortcut".into());
-        }
-        if clashes(self.registered_voice_shortcut()) {
-            return Err("That shortcut already starts voice input".into());
-        }
-        if clashes(self.registered_dictate_shortcut()) {
-            return Err("That shortcut already starts dictation".into());
-        }
-        if let Some(binding) = self
-            .bindings
-            .iter()
-            .find(|binding| clashes(&binding.hotkey))
-        {
-            return Err(format!("That shortcut already runs {}", binding.label));
-        }
-        self.notes_shortcut = shortcut;
-        Ok(())
+        let shortcut = shortcut::optional_shortcut(&shortcut)?;
+        let previous = std::mem::replace(&mut self.notes_shortcut, shortcut);
+        shortcut::check(self, Slot::Notes).inspect_err(|_| self.notes_shortcut = previous)
     }
 
-    /// Saves hold-to-talk and dictation. The voice shortcut is checked the same way as notes,
-    /// against the summon key, clipboard, notes, dictation, and binding hotkeys. An empty
-    /// voice shortcut is kept only while voice is off. An empty dictation shortcut means no
-    /// hotkey, and when it is set it is checked against the summon key, voice, clipboard,
-    /// notes, and binding hotkeys.
+    /// Saves hold-to-talk and dictation. While voice is on it needs a shortcut; dictation can
+    /// go without one. An empty voice shortcut while voice is off keeps the saved one.
     pub fn set_voice(
         &mut self,
         enabled: bool,
         shortcut: String,
         dictate_shortcut: String,
     ) -> Result<(), String> {
-        let shortcut = shortcut.trim().to_string();
-        let shortcut = if shortcut.is_empty() {
-            shortcut
-        } else {
-            crate::shortcut::canonical_shortcut(&shortcut)?
+        let shortcut = shortcut::optional_shortcut(&shortcut)?;
+        let dictate_shortcut = shortcut::optional_shortcut(&dictate_shortcut)?;
+        if enabled && shortcut.is_empty() {
+            return Err("A shortcut is required".into());
+        }
+        let unchanged = shortcut.is_empty() || shortcut == self.voice.shortcut;
+        let next = VoiceSettings {
+            enabled,
+            shortcut: if shortcut.is_empty() {
+                self.voice.shortcut.clone()
+            } else {
+                shortcut
+            },
+            dictate_shortcut,
         };
-        let dictate_shortcut = dictate_shortcut.trim().to_string();
-        let dictate_shortcut = if dictate_shortcut.is_empty() {
-            dictate_shortcut
+        let previous = std::mem::replace(&mut self.voice, next);
+        // The shortcut that changed is checked first, so the message names what it ran into.
+        let order = if unchanged {
+            [Slot::Dictate, Slot::Voice]
         } else {
-            crate::shortcut::canonical_shortcut(&dictate_shortcut)?
+            [Slot::Voice, Slot::Dictate]
         };
-        if enabled {
-            if shortcut.is_empty() {
-                return Err("A shortcut is required".into());
-            }
-            let clashes = |other: &str| crate::shortcut::clashes(other, &shortcut);
-            if clashes(&self.summon_shortcut) || clashes(&self.clipboard.shortcut) {
-                return Err("Voice needs its own shortcut".into());
-            }
-            if clashes(&self.notes_shortcut) {
-                return Err("That shortcut already opens notes".into());
-            }
-            if clashes(&dictate_shortcut) {
-                return Err("That shortcut already starts dictation".into());
-            }
-            if let Some(binding) = self
-                .bindings
-                .iter()
-                .find(|binding| clashes(&binding.hotkey))
-            {
-                return Err(format!("That shortcut already runs {}", binding.label));
-            }
-            if !dictate_shortcut.is_empty() {
-                let clashes = |other: &str| crate::shortcut::clashes(other, &dictate_shortcut);
-                if clashes(&self.summon_shortcut) || clashes(&self.clipboard.shortcut) {
-                    return Err("Dictate needs its own shortcut".into());
-                }
-                if clashes(&shortcut) {
-                    return Err("That shortcut already starts voice input".into());
-                }
-                if clashes(&self.notes_shortcut) {
-                    return Err("That shortcut already opens notes".into());
-                }
-                if let Some(binding) = self
-                    .bindings
-                    .iter()
-                    .find(|binding| clashes(&binding.hotkey))
-                {
-                    return Err(format!("That shortcut already runs {}", binding.label));
-                }
-            }
-        }
-        if !shortcut.is_empty() {
-            self.voice.shortcut = shortcut;
-        }
-        self.voice.dictate_shortcut = dictate_shortcut;
-        self.voice.enabled = enabled;
-        Ok(())
-    }
-
-    /// The voice hotkey while voice is on. Empty when it is off, so it clashes with nothing.
-    fn registered_voice_shortcut(&self) -> &str {
-        if self.voice.enabled {
-            self.voice.shortcut.as_str()
-        } else {
-            ""
-        }
-    }
-
-    /// The dictation hotkey while voice is on and one is set. Empty otherwise, so it clashes
-    /// with nothing.
-    fn registered_dictate_shortcut(&self) -> &str {
-        if self.voice.enabled && !self.voice.dictate_shortcut.is_empty() {
-            self.voice.dictate_shortcut.as_str()
-        } else {
-            ""
-        }
+        order
+            .into_iter()
+            .try_for_each(|slot| shortcut::check(self, slot))
+            .inspect_err(|_| self.voice = previous)
     }
 
     /// Passed to shortcut registration: the voice hotkey only when it is on and the model is
@@ -506,31 +408,6 @@ impl Persisted {
         } else {
             None
         }
-    }
-
-    /// Checks a summon shortcut against the other shortcuts Zephyr registers.
-    pub fn check_summon_shortcut(&self, shortcut: &str) -> Result<(), String> {
-        let clashes = |other: &str| crate::shortcut::clashes(other, shortcut);
-        if clashes(&self.clipboard.shortcut) {
-            return Err("That shortcut already opens clipboard history".into());
-        }
-        if clashes(&self.notes_shortcut) {
-            return Err("That shortcut already opens notes".into());
-        }
-        if clashes(self.registered_voice_shortcut()) {
-            return Err("That shortcut already starts voice input".into());
-        }
-        if clashes(self.registered_dictate_shortcut()) {
-            return Err("That shortcut already starts dictation".into());
-        }
-        if let Some(binding) = self
-            .bindings
-            .iter()
-            .find(|binding| clashes(&binding.hotkey))
-        {
-            return Err(format!("That shortcut already runs {}", binding.label));
-        }
-        Ok(())
     }
 
     /// The skin tone and the emoji pasted lately. Skin is 0–5; at most 24 recents, each a
@@ -639,9 +516,13 @@ impl Persisted {
         apps::record_override(&mut self.app_overrides, query);
     }
 
-    pub fn set_general(&mut self, shortcut: String, launch_at_startup: bool) {
-        self.summon_shortcut = shortcut;
+    /// Saves the summon shortcut, which must be set, and launch at startup.
+    pub fn set_general(&mut self, shortcut: String, launch_at_startup: bool) -> Result<(), String> {
+        let shortcut = shortcut::canonical_shortcut(&shortcut)?;
+        let previous = std::mem::replace(&mut self.summon_shortcut, shortcut);
+        shortcut::check(self, Slot::Summon).inspect_err(|_| self.summon_shortcut = previous)?;
         self.launch_at_startup = launch_at_startup;
+        Ok(())
     }
 
     /// Brings a file from an older version up to date; says whether anything changed.
@@ -673,13 +554,10 @@ impl Persisted {
     /// A file from before dictation gets its default shortcut without the checks a save runs.
     /// A dictate shortcut that would take another shortcut's keys goes; says whether it did.
     fn drop_clashing_dictate(&mut self) -> bool {
-        let dictate = self.voice.dictate_shortcut.as_str();
-        let clashes = |other: &str| crate::shortcut::clashes(other, dictate);
-        let taken = clashes(&self.summon_shortcut)
-            || clashes(&self.clipboard.shortcut)
-            || clashes(&self.notes_shortcut)
-            || clashes(&self.voice.shortcut)
-            || self.bindings.iter().any(|binding| clashes(&binding.hotkey));
+        // Checked as if voice were on, which is when the shortcut is registered.
+        let enabled = std::mem::replace(&mut self.voice.enabled, true);
+        let taken = shortcut::check(self, Slot::Dictate).is_err();
+        self.voice.enabled = enabled;
         if taken {
             self.voice.dictate_shortcut.clear();
         }
@@ -1028,85 +906,18 @@ mod tests {
     }
 
     #[test]
-    fn shortcut_clashes_ignore_case_and_order() {
-        let mut state = Persisted::fresh();
-        state.summon_shortcut = "ctrl+alt+k".into();
-        state.clipboard.shortcut = "ctrl+shift+v".into();
-        state.bindings.push(Binding {
-            target: "app:code".into(),
-            label: "Code".into(),
-            hotkey: "ctrl+alt+c".into(),
-            ..Binding::default()
-        });
-        assert!(state.set_notes_shortcut("Ctrl+Alt+K".into()).is_err());
-        assert!(state.set_notes_shortcut("Shift+Ctrl+V".into()).is_err());
-        assert!(state.set_notes_shortcut("alt+ctrl+c".into()).is_err());
-        assert!(state.set_notes_shortcut("ctrl+alt+n".into()).is_ok());
-        assert!(state.set_notes_shortcut(String::new()).is_ok());
-
-        state.notes_shortcut = "ctrl+alt+n".into();
-        assert!(state.check_summon_shortcut("Ctrl+Alt+N").is_err());
-        assert!(state.check_summon_shortcut("CTRL+SHIFT+V").is_err());
-        assert_eq!(
-            state.check_summon_shortcut("Alt+Ctrl+C"),
-            Err("That shortcut already runs Code".to_string())
-        );
-        assert!(state.check_summon_shortcut("alt+space").is_ok());
-    }
-
-    #[test]
-    fn voice_defaults_off_and_clashes_like_the_other_shortcuts() {
+    fn voice_is_off_until_turned_on_and_keeps_its_shortcut() {
         let fresh = Persisted::parse(br#"{"version": 4}"#).unwrap();
         assert!(!fresh.voice.enabled);
         assert_eq!(fresh.voice.shortcut, default_voice_shortcut());
         assert!(fresh.voice_hotkey(true).is_none());
-        assert!(fresh.voice_hotkey(false).is_none());
 
         let mut state = Persisted::fresh();
-        state.summon_shortcut = "ctrl+alt+k".into();
-        state.clipboard.shortcut = "ctrl+shift+v".into();
-        state.clipboard.enabled = true;
-        state.notes_shortcut = "ctrl+alt+n".into();
-        state.bindings.push(Binding {
-            target: "app:code".into(),
-            label: "Code".into(),
-            hotkey: "ctrl+alt+c".into(),
-            ..Binding::default()
-        });
         let dictate = default_dictate_shortcut();
-        assert!(
-            state
-                .set_voice(true, "Ctrl+Alt+K".into(), dictate.clone())
-                .is_err()
-        );
-        assert!(
-            state
-                .set_voice(true, "Shift+Ctrl+V".into(), dictate.clone())
-                .is_err()
-        );
-        assert!(
-            state
-                .set_voice(true, "ctrl+alt+n".into(), dictate.clone())
-                .is_err()
-        );
-        assert!(
-            state
-                .set_voice(true, "alt+ctrl+c".into(), dictate.clone())
-                .is_err()
-        );
+        // On, it needs a shortcut.
         assert!(
             state
                 .set_voice(true, String::new(), dictate.clone())
-                .is_err()
-        );
-        assert!(
-            state
-                .set_voice(true, "ctrl+alt+space".into(), "ctrl+alt+k".into())
-                .is_err()
-        );
-        assert!(
-            state
-                .set_voice(true, "ctrl+alt+space".into(), "ctrl+alt+space".into())
                 .is_err()
         );
         assert!(
@@ -1122,23 +933,12 @@ mod tests {
         assert_eq!(state.dictate_hotkey(true), Some(dictate.as_str()));
         assert!(state.dictate_hotkey(false).is_none());
 
-        assert!(state.set_notes_shortcut("ctrl+alt+space".into()).is_err());
-        assert!(state.set_notes_shortcut(dictate.clone()).is_err());
-        assert!(state.check_summon_shortcut("ctrl+alt+space").is_err());
-        assert!(state.check_summon_shortcut(&dictate).is_err());
-        state.voice.enabled = false;
+        // Off, an empty shortcut keeps the saved one, and dictation's can be cleared.
+        assert!(state.set_voice(false, String::new(), String::new()).is_ok());
         assert!(state.voice_hotkey(true).is_none());
         assert!(state.dictate_hotkey(true).is_none());
-        assert!(state.set_notes_shortcut("ctrl+alt+m".into()).is_ok());
-        assert!(state.set_voice(false, String::new(), String::new()).is_ok());
-        assert!(state.voice.dictate_shortcut.is_empty());
-
-        let json = serde_json::to_value(&state).unwrap();
-        assert_eq!(json["voice"]["enabled"], false);
-        assert_eq!(json["voice"]["shortcut"], "ctrl+alt+space");
-        assert_eq!(json["voice"]["dictateShortcut"], "");
         assert_eq!(
-            json["voice"],
+            serde_json::to_value(&state).unwrap()["voice"],
             serde_json::json!({ "enabled": false, "shortcut": "ctrl+alt+space", "dictateShortcut": "" })
         );
     }

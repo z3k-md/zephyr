@@ -123,10 +123,12 @@ pub async fn save_settings(
 ) -> Result<Persisted, String> {
     blocking(move || {
         let state = app.state::<AppState>();
-        let shortcut = shortcut::canonical_shortcut(&summon_shortcut)?;
         let previous = state.snapshot()?;
+        // Checked on a copy first, so a refused shortcut registers nothing.
+        let mut wanted = Persisted::clone(&previous);
+        wanted.set_general(summon_shortcut, launch_at_startup)?;
+        let shortcut = wanted.summon_shortcut;
         let shortcut_changed = shortcut != previous.summon_shortcut;
-        previous.check_summon_shortcut(&shortcut)?;
         let clip = previous.extra_shortcuts();
 
         // Registering unregisters the old shortcut first, so every failure path has to put it back.
@@ -147,10 +149,7 @@ pub async fn save_settings(
             return Err(err);
         }
 
-        match state.update(|persisted| {
-            persisted.set_general(shortcut.clone(), launch_at_startup);
-            Ok(())
-        }) {
+        match state.update(|persisted| persisted.set_general(shortcut.clone(), launch_at_startup)) {
             Ok(snapshot) => publish(&app, snapshot),
             Err(err) => {
                 restore_shortcut();

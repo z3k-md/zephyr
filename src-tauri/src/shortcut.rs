@@ -4,6 +4,8 @@ use std::sync::{Mutex, OnceLock};
 use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
+use crate::state::Persisted;
+
 /// Previous default, kept so existing installs pick up the new one.
 pub const LEGACY_DEFAULT_SHORTCUT: &str = "ctrl+shift+space";
 
@@ -35,6 +37,125 @@ pub fn canonical_shortcut(input: &str) -> Result<String, String> {
     }
     parse(trimmed)?;
     Ok(trimmed.to_string())
+}
+
+/// A shortcut that may be left unset: empty for none, otherwise checked like
+/// [`canonical_shortcut`].
+pub fn optional_shortcut(input: &str) -> Result<String, String> {
+    if input.trim().is_empty() {
+        Ok(String::new())
+    } else {
+        canonical_shortcut(input)
+    }
+}
+
+/// One of Zephyr's own shortcuts. A new one needs a variant here, a place in [`Slot::ALL`]
+/// and a row in [`Slot::spec`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slot {
+    /// Opens or closes the bar. The only one that must be set.
+    Summon,
+    Clipboard,
+    Notes,
+    /// Hold-to-talk into the bar.
+    Voice,
+    /// Hold or tap to dictate into the app in front.
+    Dictate,
+}
+
+/// What everything else here needs to know about a slot.
+struct Spec {
+    /// Finishes "That shortcut already …" when something else asks for its keys.
+    does: &'static str,
+    /// Its keys as saved; empty for none.
+    keys: fn(&Persisted) -> &str,
+    /// Whether what it belongs to is switched on.
+    on: fn(&Persisted) -> bool,
+}
+
+impl Slot {
+    /// In the order they are checked.
+    const ALL: [Slot; 5] = [
+        Slot::Summon,
+        Slot::Clipboard,
+        Slot::Notes,
+        Slot::Voice,
+        Slot::Dictate,
+    ];
+
+    fn spec(self) -> Spec {
+        match self {
+            Slot::Summon => Spec {
+                does: "opens the bar",
+                keys: |state| state.summon_shortcut.as_str(),
+                on: |_| true,
+            },
+            Slot::Clipboard => Spec {
+                does: "opens clipboard history",
+                keys: |state| state.clipboard.shortcut.as_str(),
+                on: |state| state.clipboard.enabled,
+            },
+            Slot::Notes => Spec {
+                does: "opens notes",
+                keys: |state| state.notes_shortcut.as_str(),
+                on: |_| true,
+            },
+            Slot::Voice => Spec {
+                does: "starts voice input",
+                keys: |state| state.voice.shortcut.as_str(),
+                on: |state| state.voice.enabled,
+            },
+            Slot::Dictate => Spec {
+                does: "starts dictation",
+                keys: |state| state.voice.dictate_shortcut.as_str(),
+                on: |state| state.voice.enabled,
+            },
+        }
+    }
+
+    /// Its keys while what it belongs to is switched on and a shortcut is set. Nothing else
+    /// may take these, whether or not the OS has them yet.
+    fn taken(self, state: &Persisted) -> Option<&str> {
+        let spec = self.spec();
+        let keys = (spec.keys)(state).trim();
+        ((spec.on)(state) && !keys.is_empty()).then_some(keys)
+    }
+}
+
+/// The one message for keys already in use. `does` finishes it: "opens notes", "runs Spotify".
+pub fn in_use(does: &str) -> String {
+    format!("That shortcut already {does}")
+}
+
+/// Checks a slot's keys, as `state` has them, against everything else that takes keys: the
+/// other slots that are switched on, and the bindings' hotkeys. A slot that is switched off
+/// or has no shortcut takes no keys, so it clashes with nothing.
+pub fn check(state: &Persisted, slot: Slot) -> Result<(), String> {
+    let Some(keys) = slot.taken(state) else {
+        return Ok(());
+    };
+    for other in Slot::ALL {
+        if other != slot && other.taken(state).is_some_and(|held| clashes(held, keys)) {
+            return Err(in_use(other.spec().does));
+        }
+    }
+    match state
+        .bindings
+        .iter()
+        .find(|binding| clashes(&binding.hotkey, keys))
+    {
+        Some(binding) => Err(in_use(&format!("runs {}", binding.label))),
+        None => Ok(()),
+    }
+}
+
+/// The keys Zephyr's own shortcuts take, each with how [`in_use`] ends for it. A binding's
+/// hotkey is checked against these.
+pub fn taken(state: &Persisted) -> Vec<(&str, &'static str)> {
+    Slot::ALL
+        .into_iter()
+        .filter_map(|slot| Some((slot.taken(state)?, slot.spec().does)))
+        .collect()
 }
 
 static CLIPBOARD_ID: AtomicU32 = AtomicU32::new(0);
@@ -91,7 +212,7 @@ pub fn same(a: &str, b: &str) -> bool {
 }
 
 /// Whether two shortcuts would take the same keys; an empty one (none set) clashes with
-/// nothing. Every check between Zephyr's own shortcuts goes through this.
+/// nothing. [`check`] and the bindings compare keys through this.
 pub fn clashes(a: &str, b: &str) -> bool {
     !a.trim().is_empty() && !b.trim().is_empty() && same(a.trim(), b.trim())
 }
@@ -209,6 +330,8 @@ fn parse(shortcut: &str) -> Result<Shortcut, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clipboard::ClipboardSettings;
+    use crate::state::{Binding, VoiceSettings};
 
     #[test]
     fn the_default_summon_shortcut_parses() {
@@ -232,5 +355,185 @@ mod tests {
         assert!(!clashes("ctrl+alt+n", "ctrl+alt+m"));
         assert!(!clashes("", ""));
         assert!(!clashes("ctrl+alt+n", ""));
+    }
+
+    fn binding(target: &str, label: &str, hotkey: &str) -> Binding {
+        Binding {
+            target: target.into(),
+            label: label.into(),
+            hotkey: hotkey.into(),
+            ..Binding::default()
+        }
+    }
+
+    /// Every slot switched on with keys of its own, and one binding.
+    fn settings() -> Persisted {
+        let mut state = Persisted::fresh();
+        state.summon_shortcut = "ctrl+alt+k".into();
+        state.clipboard.enabled = true;
+        state.clipboard.shortcut = "ctrl+shift+v".into();
+        state.notes_shortcut = "ctrl+alt+n".into();
+        state.voice = VoiceSettings {
+            enabled: true,
+            shortcut: "ctrl+alt+space".into(),
+            dictate_shortcut: "ctrl+alt+d".into(),
+        };
+        state.bindings = vec![binding("app:code", "Code", "ctrl+alt+c")];
+        state
+    }
+
+    /// Who is asking for keys: a slot, or a binding by its target.
+    #[derive(Debug, Clone, Copy)]
+    enum Asker {
+        Slot(Slot),
+        Binding(&'static str),
+    }
+
+    /// Asks for `keys` the way a save from Settings does, leaving `state` as it was.
+    fn ask(state: &Persisted, asker: Asker, keys: &str) -> Result<(), String> {
+        let mut next = state.clone();
+        let voice = next.voice.clone();
+        let keys = keys.to_string();
+        match asker {
+            Asker::Slot(Slot::Summon) => next.set_general(keys, false),
+            Asker::Slot(Slot::Clipboard) => {
+                let clipboard = ClipboardSettings {
+                    shortcut: keys,
+                    ..next.clipboard.clone()
+                };
+                next.set_clipboard(clipboard)
+            }
+            Asker::Slot(Slot::Notes) => next.set_notes_shortcut(keys),
+            Asker::Slot(Slot::Voice) => next.set_voice(voice.enabled, keys, voice.dictate_shortcut),
+            Asker::Slot(Slot::Dictate) => next.set_voice(voice.enabled, voice.shortcut, keys),
+            Asker::Binding(target) => {
+                let asking = binding(target, "New", &keys);
+                crate::bindings::upsert(&next.bindings, asking, &taken(&next)).map(|_| ())
+            }
+        }
+    }
+
+    #[test]
+    fn keys_in_use_are_refused_whoever_asks() {
+        let state = settings();
+        // Who has which keys, written another way than they are saved, and what asking for
+        // them says.
+        let holders = [
+            (
+                Asker::Slot(Slot::Summon),
+                "Alt+Ctrl+K",
+                "That shortcut already opens the bar",
+            ),
+            (
+                Asker::Slot(Slot::Clipboard),
+                "Shift+Ctrl+V",
+                "That shortcut already opens clipboard history",
+            ),
+            (
+                Asker::Slot(Slot::Notes),
+                "CTRL+ALT+N",
+                "That shortcut already opens notes",
+            ),
+            (
+                Asker::Slot(Slot::Voice),
+                "alt+ctrl+space",
+                "That shortcut already starts voice input",
+            ),
+            (
+                Asker::Slot(Slot::Dictate),
+                "Alt+Ctrl+D",
+                "That shortcut already starts dictation",
+            ),
+            (
+                Asker::Binding("app:code"),
+                " alt+ctrl+c ",
+                "That shortcut already runs Code",
+            ),
+        ];
+        for (asking, (asker, ..)) in holders.iter().enumerate() {
+            for (holding, (_, keys, message)) in holders.iter().enumerate() {
+                let expected = if asking == holding {
+                    Ok(())
+                } else {
+                    Err(message.to_string())
+                };
+                assert_eq!(
+                    ask(&state, *asker, keys),
+                    expected,
+                    "{asker:?} asks for {keys}"
+                );
+            }
+            assert_eq!(ask(&state, *asker, "ctrl+alt+f9"), Ok(()), "{asker:?}");
+        }
+    }
+
+    #[test]
+    fn a_shortcut_that_is_off_or_unset_takes_no_keys() {
+        let mut state = settings();
+        state.clipboard.enabled = false;
+        state.voice.enabled = false;
+        let others = [
+            Asker::Slot(Slot::Summon),
+            Asker::Slot(Slot::Notes),
+            Asker::Binding("app:new"),
+        ];
+        for asker in others {
+            for keys in ["ctrl+shift+v", "ctrl+alt+space", "ctrl+alt+d"] {
+                assert_eq!(
+                    ask(&state, asker, keys),
+                    Ok(()),
+                    "{asker:?} asks for {keys}"
+                );
+            }
+        }
+
+        // While it is off it can be saved with keys something else has. Switching it on is
+        // what gets refused.
+        assert_eq!(
+            ask(&state, Asker::Slot(Slot::Clipboard), "ctrl+alt+n"),
+            Ok(())
+        );
+        assert_eq!(ask(&state, Asker::Slot(Slot::Voice), "ctrl+alt+k"), Ok(()));
+        state.clipboard.shortcut = "ctrl+alt+n".into();
+        let on = ClipboardSettings {
+            enabled: true,
+            ..state.clipboard.clone()
+        };
+        assert_eq!(
+            state.clone().set_clipboard(on),
+            Err("That shortcut already opens notes".to_string())
+        );
+        assert_eq!(
+            state
+                .clone()
+                .set_voice(true, "ctrl+alt+k".into(), String::new()),
+            Err("That shortcut already opens the bar".to_string())
+        );
+
+        // No shortcut clashes with nothing, however many are unset.
+        let mut unset = settings();
+        unset.voice.dictate_shortcut.clear();
+        assert_eq!(ask(&unset, Asker::Slot(Slot::Notes), ""), Ok(()));
+        assert_eq!(ask(&unset, Asker::Slot(Slot::Clipboard), " "), Ok(()));
+        assert!(taken(&unset).iter().all(|(keys, _)| !keys.is_empty()));
+    }
+
+    #[test]
+    fn a_refused_shortcut_leaves_the_settings_alone() {
+        let mut state = settings();
+        let before = serde_json::to_value(&state).unwrap();
+        assert!(state.set_general("ctrl+alt+n".into(), true).is_err());
+        assert!(state.set_notes_shortcut("ctrl+alt+k".into()).is_err());
+        assert!(
+            state
+                .set_voice(true, "ctrl+alt+n".into(), "ctrl+alt+k".into())
+                .is_err()
+        );
+        let clipboard = ClipboardSettings {
+            shortcut: "ctrl+alt+c".into(),
+            ..state.clipboard.clone()
+        };
+        assert!(state.set_clipboard(clipboard).is_err());
+        assert_eq!(serde_json::to_value(&state).unwrap(), before);
     }
 }
