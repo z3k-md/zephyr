@@ -14,8 +14,14 @@ pub mod model;
 mod capture;
 pub(crate) mod dictation_text;
 pub(crate) mod download;
+#[cfg(test)]
+mod driver;
 mod engine;
+#[cfg(test)]
+mod hold;
 mod ports;
+#[cfg(test)]
+mod scenarios;
 pub(crate) mod session;
 mod target;
 pub mod vad;

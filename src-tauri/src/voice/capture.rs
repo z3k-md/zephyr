@@ -22,7 +22,7 @@ const LEVEL_GAIN: f32 = 5.0;
 const CAP_SLACK: Duration = Duration::from_secs(1);
 
 /// The most samples a capture keeps for a hold that may run this long.
-fn buffer_limit(longest_hold: Duration) -> usize {
+pub(super) fn buffer_limit(longest_hold: Duration) -> usize {
     let millis = (longest_hold + CAP_SLACK).as_millis() as usize;
     millis * TARGET_RATE as usize / 1000
 }
