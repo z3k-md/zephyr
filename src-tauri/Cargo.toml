@@ -32,7 +32,7 @@ urlencoding = "2.1"
 log = "0.4"
 flexi_logger = "0.31"
 ignore = "0.4"
-notify = "8"
+notify = "9"
 keyring = { version = "3", features = ["apple-native", "windows-native"] }
 chrono = "0.4"
 fend-core = "1.5"
