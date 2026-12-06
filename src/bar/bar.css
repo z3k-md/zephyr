@@ -3602,6 +3602,99 @@ button.res-tile:hover {
   font-weight: 400;
 }
 
+/* ---- Accent card ("i accent", "accents e") ---- */
+.accent-card {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 8px 2px;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--stroke-faint);
+  border-radius: 12px;
+}
+
+.accent-row {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  opacity: 0.55;
+}
+
+.accent-row.on {
+  opacity: 1;
+}
+
+.accent-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  width: 100%;
+  padding: 4px 2px 3px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.accent-tile:hover {
+  background: color-mix(in srgb, var(--select) 50%, transparent);
+}
+
+.accent-tile.on {
+  background: var(--select);
+}
+
+.accent-char {
+  font-size: 22px;
+  line-height: 1.2;
+}
+
+.accent-tile code {
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.accent-key {
+  position: absolute;
+  top: 2px;
+  left: 5px;
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 600;
+}
+
+.accent-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.accent-detail {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.accent-foot .key-hints {
+  flex: none;
+  font-weight: 400;
+}
+
 /* Emoji and symbols. The grid scrolls inside the bar; the bar stays its fixed height. */
 .emoji-panel {
   display: flex;

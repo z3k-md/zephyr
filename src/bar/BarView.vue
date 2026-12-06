@@ -60,6 +60,7 @@
   import FooterWeather from './FooterWeather.vue';
   import TickerCard from './TickerCard.vue';
   import WeatherCard from './WeatherCard.vue';
+  import AccentCard from './AccentCard.vue';
   import ColorCard from './ColorCard.vue';
   import ActionMenu from '../components/ActionMenu.vue';
   import { useActionMenu, type MenuAction } from '../components/actionMenu';
@@ -101,6 +102,7 @@
   import { pastAnswers, rememberAnswer } from './answerHistory';
   import { useTickerCard } from './useTickerCard';
   import { useWeatherCard } from './useWeatherCard';
+  import { useAccentCard } from './useAccentCard';
   import { useColorCard } from './useColorCard';
   import type { Binding, SystemStats, SuggestResponse, VolumeShown } from '../types';
   // Views used now and then load on demand, and are fetched in the background on the first
@@ -1222,15 +1224,27 @@
     }
 
     // Tab would only move focus out of the search box. On the color card it steps the shades,
-    // on the ticker card the chart's spans, and on the weather card the hours.
+    // on the accent card the letters, on the ticker card the chart's spans, and on the weather
+    // card the hours.
     if (event.key === 'Tab') {
       event.preventDefault();
       if (!modifier && !event.altKey) {
         if (colorCard.value) stepShade(event.shiftKey ? -1 : 1);
+        else if (accentCard.value) stepAccent(event.shiftKey ? -1 : 1);
         else if (cardQuote.value) stepRange(event.shiftKey ? -1 : 1);
         else if (cardForecast.value) stepHour(event.shiftKey ? -1 : 1);
       }
       return;
+    }
+
+    // A bare digit on the accent card copies that letter; the text never wants one there.
+    if (accentCard.value && !modifier && !event.altKey && !event.shiftKey) {
+      const place = placeAccent(event.key);
+      if (place !== null) {
+        event.preventDefault();
+        if (!event.repeat) void copyAccent(place);
+        return;
+      }
     }
 
     // Alt+1..9 (⌘1..9 on a Mac) runs the Nth row, as Enter on it would.
@@ -1250,6 +1264,10 @@
         stepFormat(event.key === 'ArrowDown' ? 1 : -1);
         return;
       }
+      if (accentCard.value && !modifier && !event.altKey && !event.shiftKey) {
+        stepCase(event.key === 'ArrowDown' ? 1 : -1);
+        return;
+      }
       lineup.move(event.key === 'ArrowDown' ? 1 : -1);
       return;
     }
@@ -1258,6 +1276,19 @@
     if (colorCard.value && !modifier && !event.altKey && !event.shiftKey && event.key === 'Enter') {
       event.preventDefault();
       if (!event.repeat) void copyColor();
+      return;
+    }
+
+    // Enter on the accent card copies the letter picked.
+    if (
+      accentCard.value &&
+      !modifier &&
+      !event.altKey &&
+      !event.shiftKey &&
+      event.key === 'Enter'
+    ) {
+      event.preventDefault();
+      if (!event.repeat) void copyAccent();
       return;
     }
 
@@ -1333,6 +1364,20 @@
     pickShade,
     copyFormat: copyColor,
   } = useColorCard({
+    query,
+    shown: () => !scope.value && view.value === 'root',
+    menuOpen: actionsOpen,
+    notice,
+  });
+
+  // The accent card: "i accent", "accents e".
+  const {
+    card: accentCard,
+    stepAccent,
+    stepCase,
+    placeFor: placeAccent,
+    copyAccent,
+  } = useAccentCard({
     query,
     shown: () => !scope.value && view.value === 'root',
     menuOpen: actionsOpen,
@@ -1876,6 +1921,11 @@
         />
         <template v-else>
           <ColorCard v-if="colorCard" :color="colorCard" @format="pickFormat" @shade="pickShade" />
+          <AccentCard
+            v-if="accentCard"
+            :accents="accentCard"
+            @copy="(index, row) => copyAccent(index, row)"
+          />
           <WeatherCard
             v-if="cardForecast"
             :forecast="cardForecast"
