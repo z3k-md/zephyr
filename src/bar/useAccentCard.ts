@@ -86,13 +86,16 @@ export function useAccentCard(ctx: {
     return at >= 0 && at < (rows.value[rowIndex.value]?.length ?? 0) ? at : null;
   }
 
-  /** Copies the variant at `at` in `row` (the chosen one by default) and closes the bar. */
+  /** Copies the variant at `at` in `row` (the chosen one by default) and closes the bar. The
+   *  text stays, so reopening within the resume time (Settings > General) finds the card
+   *  again with the copied letter picked. */
   async function copyAccent(at = index.value, row = rowIndex.value) {
     const accent = rows.value[row]?.[at];
     if (!accent) return;
     try {
       await navigator.clipboard.writeText(accent.char);
-      query.value = '';
+      rowIndex.value = row;
+      index.value = at;
       await hideBar();
     } catch {
       notice.value = "Couldn't copy it";

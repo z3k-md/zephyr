@@ -11,7 +11,7 @@ code:
   - src/bar/useAccentCard.ts
 ---
 
-`i accent`, `e accents`, `o accent marks` or `accents for u` show an accent card with every accented form of that letter, lowercase and uppercase. Under each one is how to type it: the Alt code on Windows (numpad, `Alt 0233` for é) or the Option sequence on a Mac (`⌥E e`), or its Unicode code point when there's neither. The line underneath names the one picked. Typing the letter uppercase (`E accent`) puts the uppercase row first.
+`i accent`, `e accents`, `o accent marks` or `accents for u` show an accent card with every accented form of that letter, lowercase and uppercase. Under each one is how to type it: the Alt code on Windows (numpad, `Alt 0233` for é) or the Option sequence on a Mac (`⌥E e`), or its Unicode code point when there's neither. The line underneath names the one picked. Typing the letter uppercase (`E accent`) puts the uppercase row first. After a copy, reopening the bar within the resume time (Settings > General) brings the card back with that letter picked, so another is one key away.
 
 ## Keys
 
