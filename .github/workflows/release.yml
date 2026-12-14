@@ -1,7 +1,9 @@
 name: Release
-# Releases are cut on demand (Actions > Release > Run workflow), only from main, which moves
-# only when develop is promoted.
+# Promoting develop (fast-forwarding main) cuts a release. Run it by hand (Actions > Release >
+# Run workflow) on main to rebuild an existing tag, or to retry.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       tag:
