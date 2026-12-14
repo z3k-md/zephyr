@@ -13,8 +13,8 @@ A launcher bar for Windows and macOS. Summon it over any app and type to open an
 - **[Stable](https://github.com/z3k-md/zephyr/releases/latest)**: the latest release.
 - **[Nightly](https://github.com/z3k-md/zephyr/releases/tag/nightly)**: built from `develop` each night it changes. That page links the newest nightly build.
 
-Grab `-setup.exe` for Windows or `.dmg` for macOS (Apple silicon). First launch: [install guide](https://z3k-md.github.io/zephyr/guide/install).
+Grab `-setup.exe` for Windows or `.dmg` for macOS (Apple silicon). First launch: [install guide](https://zephyr.zee.md/guide/install).
 
 ## Docs
 
-[z3k-md.github.io/zephyr](https://z3k-md.github.io/zephyr/): every feature, [the bar](https://z3k-md.github.io/zephyr/guide/the-bar), the [roadmap](https://z3k-md.github.io/zephyr/roadmap), and [contributing](https://z3k-md.github.io/zephyr/contributing/develop).
+[zephyr.zee.md](https://zephyr.zee.md/): every feature, [the bar](https://zephyr.zee.md/guide/the-bar), the [roadmap](https://zephyr.zee.md/roadmap), and [contributing](https://zephyr.zee.md/contributing/develop).

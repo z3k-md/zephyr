@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "git": {
+    "deploymentEnabled": { "**": false, "main": true, "develop": true }
+  },
+  "framework": "vitepress",
+  "installCommand": "bun install --frozen-lockfile",
+  "buildCommand": "bun run docs:build",
+  "outputDirectory": "docs/.vitepress/dist"
+}

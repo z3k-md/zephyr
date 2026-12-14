@@ -117,7 +117,6 @@ const contributingSidebar: SidebarItem[] = [
 export default defineConfig({
   title: 'Zephyr',
   description: 'A launcher bar for Windows and macOS.',
-  base: '/zephyr/',
   cleanUrls: true,
   lastUpdated: true,
   themeConfig: {

@@ -82,6 +82,11 @@ It also runs in `bun run check` and in the Docs job on GitHub Actions. That job 
 
 `bun run docs:dev` serves the site locally.
 
-The Release workflow's last job builds the site from the release tag and deploys it to GitHub Pages, so the site matches the installed app. Actions > Docs > Run workflow redeploys by hand, at the latest release or a given ref.
+Vercel hosts the site (project `zephyr`, team z3k-md) and builds it from `vercel.json` on every push to `develop` or `main`:
 
-One-time setup: Pages source set to GitHub Actions, and the `github-pages` environment allowing `main`, since Release runs there.
+- `main` → [zephyr.zee.md](https://zephyr.zee.md). `main` only moves when a release is cut, so the site matches the installed app.
+- `develop` → [zephyr-develop.zee.md](https://zephyr-develop.zee.md), the preview.
+
+The Download links come from the latest published GitHub release at build time. Vercel builds `main` before the Release workflow publishes, so Release's last job calls a deploy hook (secret `VERCEL_DOCS_DEPLOY_HOOK`) to rebuild once the new version is out. To redeploy by hand, use Redeploy on the latest production deployment in Vercel.
+
+`VERCEL_DEEP_CLONE=true` is set on the project so the build sees full git history, which "Last updated" needs.

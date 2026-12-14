@@ -189,15 +189,20 @@ jobs:
           gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
             -f tag_name="$TAG" -F draft=false -f make_latest=true
 
-  # A release: published trigger would not run: releases created with GITHUB_TOKEN do not start
-  # other workflows. This job runs after publish, so a docs failure cannot affect the release.
+  # Vercel builds the docs site on the push to main, before this release is published, so its
+  # download links still name the previous version. Redeploy once it is out.
   docs:
     needs: [version, publish]
     if: needs.version.outputs.published == 'true'
-    uses: ./.github/workflows/docs.yml
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    with:
-      ref: ${{ needs.version.outputs.tag }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Redeploy zephyr.zee.md
+        env:
+          HOOK: ${{ secrets.VERCEL_DOCS_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::warning::VERCEL_DOCS_DEPLOY_HOOK is not set; the docs site keeps the previous download links until its next deploy"
+            exit 0
+          fi
+          curl --fail --silent --show-error --request POST "$HOOK"

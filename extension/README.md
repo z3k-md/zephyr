@@ -1,6 +1,6 @@
 # Zephyr browser extension
 
-Chromium extension that lets Zephyr focus an existing tab when you open a bookmark from the bar. Full details: [Browser extension](https://z3k-md.github.io/zephyr/features/browser-extension).
+Chromium extension that lets Zephyr focus an existing tab when you open a bookmark from the bar. Full details: [Browser extension](https://zephyr.zee.md/features/browser-extension).
 
 ## Install
 
