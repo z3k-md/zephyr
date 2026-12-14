@@ -1,6 +1,6 @@
 ---
 title: System resources
-summary: Live processes with fifteen-minute CPU, memory, GPU, and network.
+summary: See which apps are using your computer’s CPU, memory, GPU and network connection.
 status: shipped
 group: utilities
 platforms: [windows, macos]
@@ -16,21 +16,21 @@ code:
   - src/bar/ResourcesView.vue
 ---
 
-Type `top` or **System Resources** to open the live process list. Apps sit above background
-processes. Sparklines show CPU, memory, GPU, and network for about the last 15 minutes. The
-footer chip links here too.
+Type `top` or select **System Resources**. Apps appear above background processes. The small charts show roughly the last 15 minutes, with the most recent readings on the right.
 
 ## Keys
 
-| Windows     | macOS       | Does                      |
-| ----------- | ----------- | ------------------------- |
-| Delete      | ⌘⌫          | Quit the selected process |
-| Shift+Space | Shift+Space | Process info              |
-| Enter       | Enter       | Switch to the app         |
-| Tab         | Tab         | Change sort               |
-| ↑ / ↓       | ↑ / ↓       | Move the selection        |
-| Ctrl+K      | ⌘K          | Row actions               |
+| Windows       | macOS         | Action                    |
+| ------------- | ------------- | ------------------------- |
+| ↑ or ↓        | ↑ or ↓        | Select a process          |
+| Tab           | Tab           | Change the sort order     |
+| Shift + Space | Shift + Space | Inspect the process       |
+| Enter         | Enter         | Switch to the app         |
+| Ctrl + K      | ⌘ + K         | Show more actions         |
+| Delete        | ⌘ + Backspace | Quit the selected process |
 
 ## Settings
 
-No dedicated section. Ignored paths follow the same rules as file search where they overlap.
+In **Settings → Resources**, turn on **Show CPU, GPU and memory in the status bar**. Click those readings to return to the full process list.
+
+On Windows, **Show CPU temperature** installs the PawnIO driver and a Zephyr helper that runs as administrator. Windows asks for permission to set it up and again to remove the helper when you turn it off.

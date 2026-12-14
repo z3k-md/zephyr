@@ -1,6 +1,6 @@
 ---
 title: Browser extension
-summary: Switch to an open tab; block sites during focus sessions.
+summary: Reuse open tabs when you follow bookmarks and block distracting sites during focus sessions.
 status: shipped
 group: bar
 platforms: [windows, macos]
@@ -11,22 +11,26 @@ code:
   - src-tauri/src/loopback.rs
 ---
 
-The Chromium extension lets Zephyr switch to a tab you already have open instead of opening the page again. It also enforces site blocking during a focus session when [Timers and focus](/features/timers-and-focus) is configured. Works in Chrome, Edge, Brave and other Chromium browsers. Without the extension, bookmarks still open, always in a new tab.
+The extension works with Chrome, Edge, Brave and other Chromium browsers. Without it, [bookmarks](/features/bookmarks) still open in new tabs and [focus sessions](/features/timers-and-focus) still run, but Zephyr can’t block websites.
 
-Load the unpacked extension from the repo's `extension` folder (install steps live in `extension/README.md`).
+## Install the extension
 
-When you open a bookmark from the bar, Zephyr asks the extension whether a tab is already on that page: the same address, or for a bookmark to a site or section (no `?query`), any page under it, so a `music.youtube.com` bookmark matches a song that is playing. If so, the extension switches to that tab and nothing new opens.
+1. Download and extract the [Zephyr source](https://github.com/z3k-md/zephyr) or use a local checkout. Find the `extension` folder containing `manifest.json`.
+2. Open `chrome://extensions` in Chrome or `edge://extensions` in Edge.
+3. Turn on **Developer mode**, select **Load unpacked** and choose the `extension` folder.
 
-When the WebSocket is not up yet, Zephyr opens the page through `http://127.0.0.1:<port>/zephyr/open?u=<page>`, which redirects to the page. The extension catches that, switches to the open tab and closes the new one.
+If you update the files, click **Reload** on the extension page. If you installed an older version without the manifest key, remove it and load the folder again.
+
+## How tabs match
+
+Open a bookmark from the bar. If a tab already has that URL, Zephyr switches to it. A bookmark without a query string can also match a page under the same path. For example, a bookmark for `music.youtube.com` can take you back to the song that’s playing.
 
 ## Settings
 
-Focus blocking lists come from Settings > Focus (sites to block until the session ends). See [Timers and focus](/features/timers-and-focus).
+Add sites in **Settings → Focus**. During a session, the extension replaces matching pages with a countdown, including open tabs and subdomains. It stores the list and end time in browser session storage so the block survives an extension worker restart.
 
 ## How it works
 
-The extension keeps a local WebSocket open to Zephyr (`ws://127.0.0.1:47391`; Zephyr only accepts its own extension there). It needs the `tabs`, `webNavigation`, `alarms` and `storage` permissions, and talks only to Zephyr on this computer.
+The extension uses `tabs`, `webNavigation`, `alarms` and `storage`. It communicates with Zephyr on this computer over `ws://127.0.0.1:47391`. Zephyr accepts only the extension ID set by the manifest key, `akdgnalpenplabkcifocffknemieldni`.
 
-During a focus session Zephyr also sends the sites to block and when the session ends (`{type:"focusBlock", sites, until}`). Until then, a top-frame navigation to one of those sites, or any subdomain of it, opens a blocked page with the time left. Tabs already open on those sites are sent there too. The block is kept in the browser's session storage, so it still applies if the extension's worker restarts before the session ends. Without the extension the session still runs; those sites just stay open.
-
-The `key` in the manifest gives the extension a fixed id (`akdgnalpenplabkcifocffknemieldni`), the only one Zephyr accepts.
+If the connection isn’t ready, Zephyr uses a local redirect at `http://127.0.0.1:<port>/zephyr/open?u=<page>`. The extension can still switch to an existing tab and close the duplicate.

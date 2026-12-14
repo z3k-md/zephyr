@@ -1,6 +1,6 @@
 ---
 title: Now playing
-summary: Control the current song from the search row and footer.
+summary: Pause music, skip a track or change the player’s volume without switching apps.
 status: shipped
 group: utilities
 platforms: [windows, macos]
@@ -12,19 +12,14 @@ code:
   - src/bar/nowPlaying.ts
 ---
 
-What's playing appears at the end of the search row and in the footer when a supported app is
-active. Click the strip for previous, play/pause, and next. Scroll over it to change that app's
-volume (mixer level on Windows, app volume on macOS for supported players). Right-click switches
-focus to the playing app.
+When a supported player is active, the current track appears at the end of the search field and in the footer. Click the track for playback controls or right-click to bring the player to the front.
 
 ## Keys
 
-| Key              | Does                                    |
-| ---------------- | --------------------------------------- |
-| Ctrl+Space       | Play or pause (anywhere in the bar)     |
-| Ctrl+Shift+← / → | Previous or next track (empty bar only) |
-| Scroll wheel     | Volume over the strip                   |
+| Shortcut         | Action                                         |
+| ---------------- | ---------------------------------------------- |
+| Ctrl + Space     | Play or pause from anywhere in the bar         |
+| Ctrl + Shift + ← | Go to the previous track when the bar is empty |
+| Ctrl + Shift + → | Go to the next track when the bar is empty     |
 
-## Settings
-
-No dedicated section. Control depends on the playing app and OS media APIs.
+Scroll over the track to adjust the player’s volume. On Windows this changes the app’s [mixer level](/features/sound). On macOS it works with players that expose their own volume control.

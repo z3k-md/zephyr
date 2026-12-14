@@ -1,40 +1,29 @@
 ---
 title: Roadmap
+summary: Explore planned features and see what’s still missing from the tools you use today.
 ---
 
 <script setup>
-import { withBase } from 'vitepress'
-import { data } from './.vitepress/roadmap.data'
+import FeatureList from './.vitepress/theme/FeatureList.vue'
+import { data } from './.vitepress/features.data'
 </script>
 
-Built from the feature pages. No dates. Bugs go to [GitHub Issues](https://github.com/z3k-md/zephyr/issues).
+We haven’t set release dates for this work. If a feature behaves differently from its [documentation](/features), [report a bug on GitHub](https://github.com/z3k-md/zephyr/issues).
+
+<div v-if="data.some(feature => feature.status === 'in-progress')">
 
 ## In progress
 
-<p v-if="!data.inProgress.length">None.</p>
-<ul v-else>
-  <li v-for="item in data.inProgress" :key="item.url">
-    <a :href="withBase(item.url)">{{ item.title }}</a><span v-if="item.summary">: {{ item.summary }}</span>
-    <ul v-if="item.gaps.length">
-      <li v-for="(gap, i) in item.gaps" :key="i">{{ gap }}</li>
-    </ul>
-  </li>
-</ul>
+<FeatureList status="in-progress" />
+
+</div>
 
 ## Planned
 
-<p v-if="!data.planned.length">None.</p>
-<ul v-else>
-  <li v-for="item in data.planned" :key="item.url">
-    <a :href="withBase(item.url)">{{ item.title }}</a><span v-if="item.summary">: {{ item.summary }}</span>
-  </li>
-</ul>
+<FeatureList status="planned" />
 
-## Missing from shipped features
+## Current limitations {#missing-from-shipped-features}
 
-<p v-if="!data.gaps.length">None.</p>
-<ul v-else>
-  <li v-for="(gap, i) in data.gaps" :key="i">
-    <a :href="withBase(gap.pageUrl)">{{ gap.pageTitle }}</a>: {{ gap.text }}
-  </li>
-</ul>
+Each entry lists what you can’t do yet. Select a feature to see what’s available.
+
+<FeatureList gaps />

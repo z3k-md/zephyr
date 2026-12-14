@@ -1,6 +1,6 @@
 ---
 title: Stocks and crypto
-summary: Live Yahoo Finance quotes in a card for tickers and crypto.
+summary: Look up a stock or cryptocurrency and explore its price chart from Yahoo Finance.
 status: shipped
 group: bar
 platforms: [windows, macos]
@@ -14,12 +14,14 @@ code:
   - src/bar/useTickerCard.ts
 ---
 
-`TSLA`, `$aapl` or `aapl stock`, and `eth`, `btc` or `bitcoin` in any case show a price card with change and chart from Yahoo Finance. The card appears on the main bar when the text is clearly a ticker and nothing else is using the top row. Type a symbol on its own. The card refreshes about every thirty seconds while it stays on screen. Tab steps the chart through 1D, 5D, 1M and 1Y; a new symbol starts on 1D again.
+Type `TSLA` for a stock, or `eth`, `btc` or `bitcoin` for a cryptocurrency. If the symbol also matches something else, try `$aapl` or `aapl stock` to make the request explicit.
+
+The card shows the price, change and chart when no other answer takes the top row. It refreshes about every 30 seconds while visible. Each new symbol starts with a one-day chart.
 
 ## Keys
 
-| Key                 | Does                                    |
-| ------------------- | --------------------------------------- |
-| Tab / Shift+Tab     | Step the chart span forward or back     |
-| Ctrl+Enter (⌘Enter) | Open the full quote on Yahoo Finance    |
-| Enter               | Stays on the search row (does not copy) |
+| Key                             | Action                                                  |
+| ------------------------------- | ------------------------------------------------------- |
+| Tab or Shift + Tab              | Move between one day, five days, one month and one year |
+| Ctrl + Enter (⌘ + Enter on Mac) | Open the full quote on Yahoo Finance                    |
+| Enter                           | Run the selected search row, not a copy action          |

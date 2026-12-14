@@ -1,6 +1,6 @@
 ---
 title: Hotkeys and aliases
-summary: Global shortcuts and bar aliases for commands, apps and more.
+summary: Run a command from any app with a hotkey, or give it a short name to type in the bar.
 status: shipped
 group: bar
 platforms: [windows, macos]
@@ -13,16 +13,18 @@ code:
   - src/components/ShortcutRecorder.vue
 ---
 
-Any command, app, bookmark, setting or launch group can have a global hotkey or an alias typed in the bar. The bar's summon shortcut is also configured here.
+A **hotkey** works even when the bar is closed. An **alias** works inside the bar. For example, give a launch group called “Client projects” the alias `work` so you don’t have to type its full name.
 
-Set bindings in Settings > Shortcuts, or choose **Set hotkey or alias** from Ctrl+K on a row. Aliases are short words you type in the bar; hotkeys work even when the bar is closed.
+## Assign a shortcut
 
-## Keys
+1. Find an app, bookmark, setting, command or [launch group](/features/launch-groups) in the bar.
+2. Select the row and press **Ctrl + K** on Windows or **⌘ + K** on macOS.
+3. Choose **Set hotkey or alias**, then record a key combination or enter an alias.
 
-| Key                  | Does on a row                               |
-| -------------------- | ------------------------------------------- |
-| Ctrl+K (⌘K on macOS) | Open actions, including Set hotkey or alias |
+For a command that accepts text, type the alias followed by a space to start entering that text. A **direct** alias runs as soon as you type it.
 
 ## Settings
 
-Settings > Shortcuts: summon shortcut, aliases, hotkeys for utilities (clipboard, notes, color picker and others), and per-item bindings.
+Use **Settings → Shortcuts** to edit bindings or add commands for utilities such as [notes](/features/notes) and the [color picker](/features/color-picker).
+
+To change the key combination that summons the bar itself, go to **Settings → General → Summon shortcut**.

@@ -1,6 +1,6 @@
 ---
 title: Typing test
-summary: Monkeytype-style test with WPM, accuracy, and personal bests.
+summary: Measure typing speed and accuracy against your own best score.
 status: shipped
 group: utilities
 platforms: [windows, macos]
@@ -9,20 +9,10 @@ code:
   - src/typing/**
 ---
 
-`!type` opens the typing test in the bar. Choose 15/30/60 seconds or 10/25/50 words, then type
-the passage. Results show WPM, accuracy, consistency, and whether you beat your best for that mode.
-Click a mode before you start. The test begins on the first key. When time or word count is up,
-scores save automatically.
+Type `!type` to open the typing test. Before you start, choose a time limit of **15, 30 or 60 seconds** or a passage of **10, 25 or 50 words**. The first keystroke starts the test.
+
+When you finish, Zephyr shows words per minute (WPM), accuracy and consistency. It saves your best score for each mode in your settings file, so a short sprint won’t replace your best minute-long run.
 
 ## Keys
 
-| Key | Does                                    |
-| --- | --------------------------------------- |
-| Tab | Restart (after a run or from the modes) |
-| Esc | Back to the bar                         |
-
-All other keys type the test as usual.
-
-## Settings
-
-No dedicated section. Personal bests are kept in your settings file.
+Press **Tab** after a run or from the mode selector to restart. Press **Esc** to return to the bar.

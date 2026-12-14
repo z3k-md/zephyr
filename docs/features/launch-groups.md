@@ -1,6 +1,6 @@
 ---
 title: Launch groups
-summary: Open several apps, links and folders at once by name or hotkey.
+summary: Open a set of apps, links and folders together with one name or hotkey.
 status: shipped
 group: bar
 platforms: [windows, macos]
@@ -11,17 +11,14 @@ code:
   - src/settings/AppPicker.vue
 ---
 
-Launch groups open several apps, links and folders in one go ("Coding", "Gaming"). Apps already running come forward. Run a group by typing its name in the bar or pressing its global hotkey.
+For example, create a group called **Writing** with your editor, drafts folder and a link to your style guide. When you run it, Zephyr brings any apps that are already running to the front.
 
-Create groups in Settings > Launch groups. Each group has a name, an optional hotkey, and a list of apps (from the same search ranking as the bar), links and folders. An empty group is dropped when you leave the settings page.
+## Create a group {#settings}
 
-## Keys
+1. Go to **Settings → Launch groups** and name a new group.
+2. Search for an app or add a link or folder. Add at least one item before leaving the page. Zephyr discards empty groups.
+3. Optionally, record a global hotkey so you can run the group without summoning the bar.
 
-| Key    | Does                                     |
-| ------ | ---------------------------------------- |
-| Enter  | Run the launch group row you selected    |
-| Delete | In Settings, remove an item from a group |
+## Run or edit a group {#keys}
 
-## Settings
-
-Settings > Launch groups: add and edit groups, pick apps, set a hotkey per group.
+Type the group name in the bar and press **Enter**. To remove an item later, select it in the group’s settings and press **Delete**.

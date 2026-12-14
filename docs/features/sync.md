@@ -1,6 +1,6 @@
 ---
 title: Sync
-summary: Google sign-in, encryption keys, and device approval.
+summary: Sign in and approve your computers. Zephyr doesn’t transfer notes or clipboard history between them yet.
 status: partial
 group: account
 platforms: [windows, macos]
@@ -13,38 +13,33 @@ code:
   - src/bar/useDevices.ts
   - supabase/**
 gaps:
-  - Notes sync
-  - Clipboard sync
+  - Transferring notes between devices
+  - Sharing clipboard history between devices
 ---
 
-Settings > Sync signs in with Google in the browser, creates end-to-end encryption keys and a
-recovery key, and approves new computers from one you already use. Nothing syncs yet.
+In **Settings → Sync**, sign in with Google in your browser. Zephyr creates the keys for end-to-end encryption and a recovery key. Keep the recovery key somewhere safe.
 
-When another computer asks to join, a card with a short code appears in the bar. Allow or deny it
-there or in Settings > Sync.
+## Approve another computer
+
+Sign in on the new computer. A request with a short code appears on a computer you’ve already approved. Check the code and approve only requests you started. You can respond in the bar or in **Settings → Sync**.
 
 ## Keys
 
-| Key         | Does                              |
-| ----------- | --------------------------------- |
-| Ctrl+Y (⌘Y) | Allow a pending device (bar card) |
-| Ctrl+N (⌘N) | Deny a pending device (bar card)  |
+| Windows  | macOS | Action on the request |
+| -------- | ----- | --------------------- |
+| Ctrl + Y | ⌘ + Y | Approve the computer  |
+| Ctrl + N | ⌘ + N | Deny the request      |
 
 ## Settings
 
-Settings > Sync: sign in and out, the recovery key, the device list, and revoking a device.
+Use **Settings → Sync** to review approved devices, revoke a device, manage your recovery key or sign out.
 
 ## Sign-in
 
-Google sign-in goes through Supabase's own redirect: Google returns to the Supabase project's
-callback, which sends the browser on to a one-off listener on 127.0.0.1 with a sign-in code (PKCE).
-The zee.md web apps use the same Google OAuth client but return through
-[auth.zee.md](https://github.com/z3k-md/auth), which only forwards to zee.md and local dev servers.
-So Google's account screen here names the Supabase project, and the OAuth client has to keep
-Supabase's callback URL while Zephyr signs in this way.
+Google’s account screen may name the Supabase project. Google sends you to Supabase’s callback, which passes a one-time authorization code to Zephyr on `127.0.0.1` using PKCE.
+
+The other zee.md apps share the Google OAuth client but use [auth.zee.md](https://github.com/z3k-md/auth). That redirect only forwards to zee.md and local development servers. Keep the Supabase callback registered for Zephyr.
 
 ## Privacy
 
-The account key exists in the clear only on your computers. The server stores device public keys,
-metadata, and the account key encrypted to each approved device; never the account key or the
-recovery key in the clear. Sync requests run in Rust, so the webview never sees an access token.
+The server stores device public keys, metadata and a separate encrypted copy of the account key for each approved device. It doesn’t store the account key or recovery key in plain text. Zephyr handles sync requests in Rust so the webview never receives the access token.

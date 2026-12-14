@@ -1,6 +1,6 @@
 ---
-title: The bar
-summary: Open it over any app, type, and run a row.
+title: Using the bar
+summary: Summon the bar over any app, type what you need and press Enter to run the selected row.
 code:
   - src/bar/BarView.vue
   - src/bar/ResultList.vue
@@ -36,36 +36,44 @@ code:
   - src/onboarding/OnboardingView.vue
 ---
 
-`Alt+Space` (`⌘Space` on macOS) opens and closes the bar.
+The default shortcut is **Alt + Space** on Windows and **⌘ + Space** on macOS. Press it again to hide the bar. If you picked another shortcut during setup, use that instead.
 
-## Type
+## What to type {#type}
 
-- The start of an app's name (`chr`, `excel`) or its initials (`vsc`) selects the app. Enter opens it.
-- A link (`example.com/docs`) opens directly.
-- Other text searches Google. Picking the Google row for text that matched an app sends that text to the web from then on.
-- Shift+Enter on a search opens it in Google's AI Mode. On a browser, it opens a private window.
-- Faint type-ahead shows what Enter will run. → or End accepts it when the cursor is at the end. Scoped searches (`!file`, `>`) have none.
+| Try this                   | What happens                                                                                                                 |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `vsc`                      | Finds Visual Studio Code by its initials, if installed. You can also type part of an [app name](/features/apps-and-windows). |
+| `!f coast`                 | Searches [file and folder names](/features/files) for “coast”.                                                               |
+| `5 km to miles`            | Shows the conversion. Press **Enter** to copy the [answer](/features/answers).                                               |
+| `example.com/docs`         | Opens the address in your browser.                                                                                           |
+| `best time to visit Kyoto` | Searches Google.                                                                                                             |
 
-## Keys
+Watch the highlighted row before pressing **Enter**. If an app matches but you meant to search the web, select the Google row instead. Zephyr remembers that choice for the same text.
 
-| Key                | Does                                                                                   |
-| ------------------ | -------------------------------------------------------------------------------------- |
-| Enter              | Run the selected row                                                                   |
-| Alt+1..9 (⌘1..9)   | Run the Nth row; hold to show the numbers                                              |
-| Alt (Windows)      | Tap to show the row numbers                                                            |
-| Ctrl+K (⌘K)        | More actions: copy the link, text or path, show in folder, quit, set a hotkey or alias |
-| Ctrl+S (⌘S)        | Open Settings                                                                          |
-| Esc                | Back to the main bar; on the main bar, close it                                        |
-| Ctrl+drag (⌘-drag) | Move the bar; it snaps to a grid and reopens where you left it                         |
+Faint text previews a completion. With the cursor at the end, press **→** or **End** to accept it. Completions stay off in [scoped searches](/features/scopes). You can also [speak a query](/features/voice).
 
-## Empty bar
+## Keyboard shortcuts {#keys}
 
-Recent searches, recent apps, your most-used utilities and your IP address. Reopening the bar soon after closing it returns to the last view (Settings > General).
+| Windows     | macOS    | Action                                |
+| ----------- | -------- | ------------------------------------- |
+| ↑ or ↓      | ↑ or ↓   | Select a row                          |
+| Enter       | Enter    | Run the selected row                  |
+| Alt + 1–9   | ⌘ + 1–9  | Run a row by number                   |
+| Ctrl + K    | ⌘ + K    | Show actions for this row             |
+| Ctrl + S    | ⌘ + S    | Open Settings                         |
+| Ctrl + drag | ⌘ + drag | Move the bar on a grid                |
+| Esc         | Esc      | Return to the main bar, then close it |
 
-## Footer
+Hold **Alt** or **⌘** to see row numbers. On Windows, tapping **Alt** works too. **Shift + Enter** opens a Google search in AI Mode or launches a browser in a private window.
 
-CPU, GPU and memory, network trouble, the weather and the next meeting. Click one for details.
+The actions menu depends on the row. You can copy a path, show a file in its folder, quit an app or [assign a hotkey or alias](/features/hotkeys-and-aliases).
 
-## More
+## Before you type {#empty-bar}
 
-[Scopes](/features/scopes) narrow a search with `!words`. [Answers](/features/answers) appear as you type. [Voice](/features/voice) fills the bar by speech. [Apps and windows](/features/apps-and-windows) covers running apps. Utilities, such as [clipboard history](/features/clipboard), are in the sidebar.
+Before you type, the bar shows recent searches and apps, frequently used utilities and your IP address. An upcoming [meeting](/features/calendar) can appear first.
+
+In **Settings → General**, change **Summon shortcut** or use **When Zephyr opens** to choose whether to return to your last view. The bar remembers where you moved it.
+
+## Readings in the footer {#footer}
+
+Select a reading at the bottom of the bar to see [system resources](/features/resources), investigate a [connection problem](/features/network), check the [forecast](/features/weather) or join your next meeting.

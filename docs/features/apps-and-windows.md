@@ -1,6 +1,6 @@
 ---
 title: Apps and windows
-summary: Launch apps and Steam games; switch running apps and windows on Windows.
+summary: Launch an app or Steam game, or switch to one that’s already running.
 status: shipped
 group: bar
 platforms: [windows, macos]
@@ -13,16 +13,17 @@ code:
   - src-tauri/src/commands/apps.rs
   - src/bar/appIcons.ts
 gaps:
-  - List and switch to an app's open windows on macOS, as on Windows
+  - Switching between individual windows of the same app on macOS
 ---
 
-Type the start of an app's name (`chr`, `excel`) or its initials (`vsc`); Enter opens it. `!app` searches only apps and installed Steam games.
+Type the start of a name, like `chr` for Chrome, or initials, like `vsc` for Visual Studio Code. Press **Enter** to open the app. To exclude web searches and other matches, type `!app` before the name.
 
-On Windows, a running app's row switches to its window, and part of a window title finds that window. On macOS, Enter brings a running app forward.
+## Switch windows
 
-## Keys
+On **Windows**, type part of a window title to go straight to it. For example, if you have several documents open, search for the document title instead of the editor. On **macOS**, selecting a running app brings the app to the front.
 
-| Key         | Does                                                                                   |
-| ----------- | -------------------------------------------------------------------------------------- |
-| Enter       | Open the app, or switch to it                                                          |
-| Ctrl+K (⌘K) | Windows: switch to another window, open a new one, close it, quit. macOS: quit the app |
+## Window actions {#keys}
+
+Press **Ctrl + K** on Windows to choose another window, open a new one, close a window or quit the app. On macOS, press **⌘ + K** to quit the selected app.
+
+To open several apps together, create a [launch group](/features/launch-groups).

@@ -1,6 +1,6 @@
 ---
 title: Files
-summary: Search names under your home folder; open, preview and drag out.
+summary: Find a file by name, preview it or drag it into another app.
 status: shipped
 group: bar
 platforms: [windows, macos]
@@ -11,22 +11,26 @@ code:
   - src/bar/FilePreviewPane.vue
   - src/bar/dragOut.ts
 gaps:
-  - Search inside file contents
-  - Ranking by recently modified
+  - Searching inside files
+  - Sorting by modification date
 ---
 
-`!f budget` searches file and folder names under your home folder (or folders you add in Settings). Hidden folders, `.gitignore`d files, `node_modules` and build caches are skipped. Files you opened from Zephyr before can also appear in unscoped search, at most two rows below other results. Drag a file row out into another app to drop the file there.
+Type `!f coast` to search for files and folders with “coast” in the name. Press **Enter** to open a match. To attach a file to a message, drag its row into the message window.
+
+You can omit `!f` for files you’ve opened from Zephyr before. Up to two matches can appear below the other rows. Use the arrow keys to select one.
 
 ## Keys
 
-| Key                 | Does                             |
-| ------------------- | -------------------------------- |
-| Enter               | Open the selected file or folder |
-| Ctrl+Enter (⌘Enter) | Show it in Explorer or Finder    |
-| Ctrl+Shift+C        | Copy its path                    |
-| Shift+Space         | Preview beside the results       |
-| Esc                 | Close the file preview           |
+| Windows          | macOS         | Action                           |
+| ---------------- | ------------- | -------------------------------- |
+| Shift + Space    | Shift + Space | Preview the file next to the bar |
+| Esc              | Esc           | Close the preview                |
+| Ctrl + Enter     | ⌘ + Enter     | Show in Explorer or Finder       |
+| Ctrl + Shift + C | ⌘ + Shift + C | Copy the full path               |
+| Enter            | Enter         | Open the file or folder          |
 
 ## Settings
 
-Settings > Files: add folders to search, skip folders, rebuild the index, or return to indexing only your home folder.
+Zephyr indexes names in your home folder by default. It skips hidden folders, files excluded by `.gitignore`, `node_modules` and build caches.
+
+If something is missing, open **Settings → Files**. Check which folders Zephyr searches and skips, add a folder or rebuild the index. You can also return to searching just your home folder.

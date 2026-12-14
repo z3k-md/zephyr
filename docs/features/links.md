@@ -1,6 +1,6 @@
 ---
-title: Links
-summary: zephyr:// URLs to stage bar text or search the web from other apps.
+title: Zephyr links
+summary: Send a query to Zephyr from a shortcut, script or another app.
 status: shipped
 group: bar
 platforms: [windows, macos]
@@ -9,6 +9,14 @@ code:
   - src-tauri/src/deeplink.rs
 ---
 
-Other apps and scripts can drive Zephyr with links: `zephyr://open?q=text` shows the bar with text typed in, and `zephyr://search?q=crispr` searches the web for it (or opens it when it is a web address). Links never launch apps, open files or reach the shell.
+Install Zephyr to register the `zephyr://` scheme. On macOS, the installed app handles these links. Encode spaces and other special characters in the `q` parameter.
 
-Register the `zephyr://` scheme when you install Zephyr. On macOS the link scheme comes from the installed app. A search link only opens http(s) pages. An open link only stages text in the bar for you to confirm; it cannot run shell commands or open settings on its own.
+## Prepare a query
+
+`zephyr://open?q=5%20km%20to%20miles` summons the bar with `5 km to miles` already entered. You can edit the text or press **Enter** to copy the answer.
+
+## Search the web
+
+`zephyr://search?q=coastal%20trails` searches Google immediately. If the text is an HTTP or HTTPS address, Zephyr opens the page instead.
+
+Neither type of link can launch an app, open a local file, change settings or execute a shell command on its own.

@@ -17,13 +17,6 @@ const GROUP_LABELS: Record<string, string> = {
   account: 'Account',
 };
 
-function statusMarker(status: string | undefined): string {
-  if (status === 'planned') return ' (planned)';
-  if (status === 'in-progress') return ' (in progress)';
-  if (status === 'partial') return ' (partial)';
-  return '';
-}
-
 type Ranked = { title: string; item: SidebarItem };
 
 function buildFeaturesSidebar(): SidebarItem[] {
@@ -59,7 +52,7 @@ function buildFeaturesSidebar(): SidebarItem[] {
     }
 
     const item: SidebarItem = {
-      text: `${title}${statusMarker(status)}`,
+      text: status === 'in-progress' ? `${title} (in progress)` : title,
       link: `/features/${slug}`,
     };
 
@@ -77,21 +70,22 @@ function buildFeaturesSidebar(): SidebarItem[] {
   for (const key of ['bar', 'utilities', 'account'] as const) {
     const items = buckets[key].sort(sortByTitle).map((entry) => entry.item);
     if (items.length > 0) {
-      sidebar.push({ text: GROUP_LABELS[key], items });
+      sidebar.push({ text: GROUP_LABELS[key], collapsed: key !== 'account', items });
     }
   }
   const planned = buckets.planned.sort(sortByTitle).map((entry) => entry.item);
   if (planned.length > 0) {
-    sidebar.push({ text: 'Planned', items: planned });
+    sidebar.push({ text: 'Planned', collapsed: true, items: planned });
   }
   return sidebar;
 }
 
 const guideGroup: SidebarItem = {
-  text: 'Guide',
+  text: 'Getting started',
   items: [
-    { text: 'Install', link: '/guide/install' },
-    { text: 'The bar', link: '/guide/the-bar' },
+    { text: 'Install Zephyr', link: '/guide/install' },
+    { text: 'Using the bar', link: '/guide/the-bar' },
+    { text: 'All features', link: '/features' },
   ],
 };
 
@@ -99,27 +93,49 @@ const roadmapLink: SidebarItem = { text: 'Roadmap', link: '/roadmap' };
 
 const featureBlocks = buildFeaturesSidebar();
 
-const guideSidebar: SidebarItem[] = [guideGroup, roadmapLink];
 const featuresSidebar: SidebarItem[] = [guideGroup, ...featureBlocks, roadmapLink];
 
 const contributingSidebar: SidebarItem[] = [
   {
     text: 'Contributing',
     items: [
-      { text: 'Develop', link: '/contributing/develop' },
-      { text: 'Branches', link: '/contributing/branches' },
-      { text: 'Release', link: '/contributing/release' },
-      { text: 'How the docs work', link: '/contributing/docs' },
+      { text: 'Local development', link: '/contributing/develop' },
+      { text: 'Branches and checks', link: '/contributing/branches' },
+      { text: 'Releases', link: '/contributing/release' },
+      { text: 'Writing documentation', link: '/contributing/docs' },
     ],
   },
 ];
 
 export default defineConfig({
   title: 'Zephyr',
-  description: 'A launcher bar for Windows and macOS.',
+  description:
+    'Launch apps, search the web and find files from one search bar on Windows and macOS.',
+  head: [['link', { rel: 'icon', href: '/zephyr.svg', type: 'image/svg+xml' }]],
+  transformPageData(page) {
+    if (page.frontmatter.summary) page.description = page.frontmatter.summary;
+  },
+  markdown: {
+    config(markdown) {
+      markdown.core.ruler.before('block', 'zephyr-intro', (state) => {
+        const { title, summary } = state.env.frontmatter ?? {};
+        if (title && summary && !state.inlineMode) {
+          state.src = `# ${title}\n\n${summary}\n\n${state.src}`;
+        }
+      });
+    },
+  },
   cleanUrls: true,
   lastUpdated: true,
   themeConfig: {
+    logo: { src: '/zephyr.svg', alt: '' },
+    notFound: {
+      title: 'Page not found',
+      quote: 'Try searching the documentation or browse the list of Zephyr features.',
+      link: '/features',
+      linkText: 'Browse all features',
+      linkLabel: 'Browse all Zephyr features',
+    },
     search: {
       provider: 'local',
     },
@@ -128,8 +144,8 @@ export default defineConfig({
     },
     socialLinks: [{ icon: 'github', link: 'https://github.com/z3k-md/zephyr' }],
     nav: [
-      { text: 'Guide', link: '/guide/install', activeMatch: '/guide/' },
-      { text: 'Features', link: '/features/scopes', activeMatch: '/features/' },
+      { text: 'Guide', link: '/guide/install', activeMatch: '^/guide/' },
+      { text: 'Features', link: '/features', activeMatch: '^/features' },
       { text: 'Roadmap', link: '/roadmap' },
       { text: 'Contributing', link: '/contributing/develop', activeMatch: '/contributing/' },
       {
@@ -138,8 +154,8 @@ export default defineConfig({
       },
     ],
     sidebar: {
-      '/guide/': guideSidebar,
-      '/features/': featuresSidebar,
+      '/guide/': featuresSidebar,
+      '/features': featuresSidebar,
       '/roadmap': featuresSidebar,
       '/contributing/': contributingSidebar,
     },

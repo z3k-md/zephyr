@@ -1,6 +1,6 @@
 ---
 title: Weather
-summary: Open-Meteo forecast for your place or a named city.
+summary: Check current conditions, the next 48 hours and a four-day outlook from Open-Meteo.
 status: shipped
 group: utilities
 platforms: [windows, macos]
@@ -16,20 +16,12 @@ code:
   - src/settings/WeatherSection.vue
 ---
 
-Type `weather`, `weather raleigh nc`, or `stockholm sweden weather` to open the weather card.
-The footer chip shows the current place when forecast data is available. The card shows now, the
-next hours, and four days ahead.
+Type `weather` to see the forecast for your saved location. To check another city, put its name before or after the command: `weather raleigh nc` or `stockholm sweden weather`.
 
 ## Keys
 
-| Key                 | Does               |
-| ------------------- | ------------------ |
-| Tab                 | Next hour          |
-| Shift+Tab           | Previous hour      |
-| Ctrl+Enter (⌘Enter) | Open full forecast |
-
-Tab steps through the next 48 hours; each step shows that hour's chance of rain.
+Press **Tab** to step forward an hour or **Shift + Tab** to go back. Each hour shows the chance of rain. For the full forecast, press **Ctrl + Enter** on Windows or **⌘ + Enter** on macOS.
 
 ## Settings
 
-Settings > Weather picks a city, **Automatic** (by IP), and Fahrenheit or Celsius.
+In **Settings → Weather**, choose a city or select **Automatic** to estimate your location from your IP address. Choose Fahrenheit or Celsius. When a forecast is available, you can also open it from the footer.

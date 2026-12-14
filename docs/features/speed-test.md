@@ -1,6 +1,6 @@
 ---
 title: Speed test
-summary: Download, upload, and lag under load from Cloudflare.
+summary: Measure download and upload speeds and see how much your connection slows down when it’s busy.
 status: shipped
 group: utilities
 platforms: [windows, macos]
@@ -12,17 +12,16 @@ code:
   - src/components/speedPanel.css
 ---
 
-Type **Run speed test** or **speed test** in the bar, or run it from [Network](/features/network)
-or Settings > Network. The test takes about 15 seconds and measures download, upload, and how much
-slower the connection reacts under load (bufferbloat). Live numbers update in the panel while it
-runs. The last result is saved and shown in Settings and on the Network view timeline.
+Type `speed test` and select **Run speed test**, or start it from [Network](/features/network). The test uses Cloudflare and takes about 15 seconds. **One test can transfer up to 250 MB**, so check your data allowance on a metered connection.
 
-## Keys
+## Read the result
 
-| Key | Does                 |
-| --- | -------------------- |
-| Esc | Cancel while running |
+Download and upload speeds tell you how quickly you can receive and send data. The extra delay while the connection is busy is called **bufferbloat**. A large increase can help explain why a call stutters during a download even when the speed looks good.
+
+## Stop a test {#keys}
+
+Press **Esc** to cancel while the test is running.
 
 ## Settings
 
-Settings > Network runs the test and shows the latest result. **Watch connection** is separate.
+**Settings → Network** shows the last result and lets you start another test. Completed tests also appear on the Network timeline. **Watch connection** controls ongoing monitoring, not the speed test.

@@ -1,6 +1,6 @@
 ---
 title: Colors
-summary: Parse color syntax into HEX, RGB, HSL and OKLCH with shades and contrast.
+summary: Convert a color between formats, compare seven shades and check contrast against white and black.
 status: shipped
 group: bar
 platforms: [windows, macos]
@@ -11,12 +11,19 @@ code:
   - src/bar/useColorCard.ts
 ---
 
-`#c026d3`, `rgb(192 38 211)`, `hsl(296 70% 49%)`, `oklch(0.55 0.2 330)`, or `color coral` show a color card with HEX, RGB, HSL and OKLCH, seven shades, and contrast with white and black. A bare name (`red`, `orange`) still finds an app instead of opening the card. When the text matches a color, the card replaces other top-row answers.
+Type a color value in the bar. The color card takes the place of the usual first answer. For a named color, use `color coral`. Typing just `coral` leaves the name available for app search.
+
+## Supported formats
+
+| Format | Example               |
+| ------ | --------------------- |
+| Hex    | `#c026d3`             |
+| RGB    | `rgb(192 38 211)`     |
+| HSL    | `hsl(296 70% 49%)`    |
+| OKLCH  | `oklch(0.55 0.2 330)` |
 
 ## Keys
 
-| Key             | Does                                     |
-| --------------- | ---------------------------------------- |
-| ↑ ↓             | Pick a format (HEX, RGB, HSL, OKLCH)     |
-| Tab / Shift+Tab | Step through shades                      |
-| Enter           | Copy the chosen format and close the bar |
+Use **↑** or **↓** to select the output format. **Tab** and **Shift + Tab** move between shades. Press **Enter** to copy the selected value and close the bar.
+
+To start from a pixel on your screen, use the [color picker](/features/color-picker).

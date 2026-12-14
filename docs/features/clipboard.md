@@ -1,6 +1,6 @@
 ---
 title: Clipboard history
-summary: Search everything you've copied and paste it into the front app.
+summary: Find something you copied earlier and paste it into the app you’re using.
 status: shipped
 group: utilities
 platforms: [windows, macos]
@@ -16,41 +16,31 @@ gaps:
   - Clipboard sync
 ---
 
-Alt+Shift+V (⌘⇧V) or `!clip` opens it. It searches copied text, links, colors, images and files,
-and the text inside copied screenshots.
-
-On Windows, the clipboard cycler steps through earlier copies without opening the bar, in a small
-popup that previews each one.
+Press **Alt + Shift + V** on Windows or **⌘ + Shift + V** on macOS. You can also type `!clip` in the bar. Search text, links, colors, images and files, including words in screenshots if image text search is on.
 
 ## Keys
 
-| Key                 | Does                |
-| ------------------- | ------------------- |
-| ↑ / ↓               | Move the selection  |
-| Enter               | Paste               |
-| Ctrl+Enter (⌘Enter) | Copy                |
-| Shift+Enter         | Paste as plain text |
-| Tab                 | Cycle type filter   |
-| Ctrl+K (⌘K)         | Row actions         |
+| Windows       | macOS         | Action                    |
+| ------------- | ------------- | ------------------------- |
+| ↑ or ↓        | ↑ or ↓        | Select an item            |
+| Enter         | Enter         | Paste into the active app |
+| Ctrl + Enter  | ⌘ + Enter     | Copy without pasting      |
+| Shift + Enter | Shift + Enter | Paste as plain text       |
+| Tab           | Tab           | Switch the type filter    |
+| Ctrl + K      | ⌘ + K         | Show more actions         |
 
 ### Clipboard cycler (Windows)
 
-| Key                            | Does                                  |
-| ------------------------------ | ------------------------------------- |
-| Ctrl+C, then ↑ / ↓ (Ctrl held) | Step through earlier copies           |
-| Release Ctrl                   | Copy the selected item                |
-| V (while cycling)              | Paste it                              |
-| Esc                            | Cancel without changing the clipboard |
+To browse earlier copies without summoning the bar, turn on **Ctrl+C, then ↑ steps through history** in **Settings → Clipboard**.
+
+1. Copy with **Ctrl + C** and keep holding **Ctrl**.
+2. Press **↑** or **↓** to preview earlier copies in a small overlay.
+3. Release **Ctrl** to put the selection on the clipboard, or press **V** while holding **Ctrl** to paste it. Press **Esc** to cancel without changing the clipboard.
 
 ## Settings
 
-Settings > Clipboard turns history on or off, sets the global shortcut, retention, and whether
-to search text inside copied images. Windows can enable **Ctrl+C, then ↑ steps through history**.
-Add app names or bundle ids under **Never record from**; password managers are ignored by default.
-**Allow pasting** grants Accessibility so Zephyr can paste straight into other apps (macOS).
+In **Settings → Clipboard**, change the shortcut, choose how long to keep copies, enable text search in images or turn history off. On macOS, choose **Allow pasting** to grant the Accessibility permission Zephyr needs to paste into other apps.
 
 ## Privacy
 
-History stays on this computer. Items are encrypted at rest with a key in the system keychain
-(Credential Manager on Windows). Copies from password managers and other private clipboard flags
-are never recorded.
+History stays on this computer. Zephyr encrypts saved items and keeps the key in the system keychain (Credential Manager on Windows). It skips copies marked private and excludes known password managers by default. Add other app names or bundle IDs under **Never record from**.

@@ -1,6 +1,6 @@
 ---
 title: Emoji and symbols
-summary: Search emoji and symbols, then paste or copy from the bar.
+summary: Search by name or keyword and paste an emoji or symbol into your text.
 status: shipped
 group: utilities
 platforms: [windows, macos]
@@ -11,20 +11,16 @@ code:
   - scripts/emoji.mjs
 ---
 
-`:fire`, `:arrow`, or `!emoji` (for example `fire !emoji`) opens the emoji grid in the bar.
-Recents and your skin tone are remembered. Type to search names and keywords. Tab cycles skin tone
-on supported emoji.
+Type `:fire` or `:arrow` to search the grid. You can also type `!emoji` to browse, or add the scope after a word, as in `fire !emoji`.
 
 ## Keys
 
-| Key                 | Does               |
-| ------------------- | ------------------ |
-| ↑ / ↓ / ← / →       | Move the selection |
-| Page Up / Page Down | Jump by page       |
-| Enter               | Paste              |
-| Ctrl+Enter (⌘Enter) | Copy               |
-| Tab                 | Cycle skin tone    |
+| Key                             | Action                           |
+| ------------------------------- | -------------------------------- |
+| Arrow keys                      | Move around the grid             |
+| Page Up or Page Down            | Move one page                    |
+| Tab                             | Change skin tone where supported |
+| Enter                           | Paste into the active app        |
+| Ctrl + Enter (⌘ + Enter on Mac) | Copy without pasting             |
 
-## Settings
-
-No dedicated section. Skin tone and recents are stored in your settings file automatically.
+Zephyr remembers recent choices and your preferred skin tone in your settings file.

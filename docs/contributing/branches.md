@@ -1,9 +1,30 @@
-# Branches
+---
+title: Branches and checks
+summary: Changes land on develop. Maintainers promote a checked commit to main to start a release.
+---
 
-Work lands on `develop` by direct push, rebased onto `origin/develop` so its history stays linear. Checks run on Windows and macOS for every push to `develop` and every pull request to `develop` or `main`, next to the release script tests, a lint of the workflow files, and the [Docs](/contributing/docs#docs-check) job, which isn't required. A running check on `develop` always finishes; of the pushes that arrive meanwhile, only the newest is checked next, against the last commit whose checks passed, so nothing goes unchecked. Like `scripts/check.sh`, a push skips the Rust or frontend half when it doesn't touch it, and the platform-independent checks (formatting, vue-tsc, frontend tests) run on macOS only. Windows builds on a Dev Drive. CodeQL scans `develop` on each push (Rust weekly), and the Prune caches workflow keeps only the newest cargo cache per job and OS. Pushes to `main` aren't checked again: `main` moves only when `develop` is promoted, by fast-forwarding it once `develop`'s checks are green, and each push to `main` cuts a [release](/contributing/release):
+## Work on develop
+
+Rebase onto `origin/develop` before pushing directly to `develop` so the history stays linear. Run [the local checks](/contributing/develop#check-your-changes) first. Dependabot also targets `develop` with its update pull requests.
+
+## What CI runs
+
+The **Checks** workflow runs on every push to `develop` and on pull requests targeting `develop` or `main`.
+
+- Windows and macOS build and test the parts of the app that changed. Windows uses a Dev Drive for Rust builds.
+- Formatting, Vue type checks and frontend tests run on macOS to avoid repeating platform-independent work.
+- Other jobs test the release scripts, lint workflow files and [check the documentation](/contributing/docs#docs-check). The Docs job is advisory.
+
+A running check on `develop` finishes even if another push arrives. Only the newest waiting push runs next. CI compares it with the last successful commit so it checks changes from any skipped pushes too.
+
+CodeQL scans `develop` on push and scans Rust weekly. **Prune caches** keeps the latest Cargo cache for each job and operating system.
+
+## Promote a release
+
+Maintainers should confirm that local `develop` points to the checked commit and both required platform jobs passed. Fast-forward `main` to that commit:
 
 ```bash
 git push origin develop:main
 ```
 
-`main` requires both checks to pass and can't be deleted. Dependabot opens version updates as pull requests to `develop`.
+The protected `main` branch requires those checks and can’t be deleted. A push to `main` starts [Release](/contributing/release) without running the same checks again.

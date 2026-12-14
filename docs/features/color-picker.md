@@ -1,6 +1,6 @@
 ---
 title: Color picker
-summary: Freeze the screen and copy a pixel's color under the cursor.
+summary: Sample a pixel anywhere on the screen and copy its hex value.
 status: shipped
 group: utilities
 platforms: [windows, macos]
@@ -14,21 +14,19 @@ code:
   - src/settings/PermissionsSection.vue
 ---
 
-Type `pick color`, `color picker`, or `eyedropper` in the bar, or set a hotkey in Settings >
-Shortcuts. The screen freezes and a loupe magnifies the pixel under the cursor. Move the pointer
-or nudge with arrow keys (Shift for 10 pixels). The hex updates in the loupe. Parsed color strings
-in the bar still use [Colors](/features/colors). On macOS the picker reads the main display and
-needs Screen Recording permission.
+Type `pick color`, `color picker` or `eyedropper` and press **Enter**. Zephyr freezes the screen. Move the pointer to see a magnified view of the pixel and its hex value.
 
 ## Keys
 
-| Key                | Does                        |
-| ------------------ | --------------------------- |
-| ↑ / ↓ / ← / →      | Move one pixel (Shift: ten) |
-| Enter or click     | Copy hex                    |
-| Esc or right-click | Cancel                      |
+| Key or mouse action | Action             |
+| ------------------- | ------------------ |
+| Arrow keys          | Move one pixel     |
+| Shift + arrow key   | Move ten pixels    |
+| Enter or left-click | Copy the hex value |
+| Esc or right-click  | Cancel             |
 
 ## Settings
 
-Settings > Permissions (macOS) covers Screen Recording for the picker. Settings > Shortcuts can
-assign a global hotkey.
+Assign a hotkey in **Settings → Shortcuts**. On macOS, the picker samples the main display and needs **Screen Recording** permission. Check **Settings → Permissions** if it won’t start.
+
+Already have a color value? Use [Colors](/features/colors) to convert it or compare shades.

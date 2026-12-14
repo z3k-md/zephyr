@@ -1,6 +1,6 @@
 ---
 title: Scopes
-summary: Narrow bar search with a scope word before or after the query.
+summary: Limit a search to one source, such as files, bookmarks or settings.
 status: shipped
 group: bar
 platforms: [windows, macos]
@@ -10,23 +10,25 @@ code:
   - src-tauri/src/settings.rs
   - src-tauri/src/suggest.rs
 gaps:
-  - Installed macOS settings extensions in !set
+  - Third-party macOS settings extensions in !set
 ---
 
-A `!word` before or after the text narrows the search. Unknown `!words` stay as search text. Without a scope, a clear match for a setting, file or bookmark shows as at most two rows under the other results, and Enter never picks one unless you arrow to it. The one exception is a bookmark whose title is exactly what you typed, which takes Enter. Only files you've opened from Zephyr before appear unscoped.
+Type `!f coast` to find files named “coast”. Already typed `coast`? Add `!f` at the end instead. The label in front of your text shows which scope is active. Press **Enter** to open the first match, or use **↑** and **↓** to choose another.
 
-## Scopes
+## Search shortcuts
 
-| Scope         | Searches                                                                                                                |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `!app`        | Apps and installed Steam games                                                                                          |
-| `!set`        | Windows Settings and Control Panel, macOS System Settings, and Zephyr's own settings (`!set bluetooth`, `display !set`) |
-| `!f`, `!file` | File and folder names under your home folder                                                                            |
-| `!bm`         | Bookmarks from Chromium browsers                                                                                        |
-| `!note`       | Notes, or a new one                                                                                                     |
-| `!clip`       | Clipboard history                                                                                                       |
-| `!sh`, `>`    | The shell                                                                                                               |
-| `!type`       | The typing test                                                                                                         |
-| `!emoji`      | Emoji and symbols (`:fire`, `:arrow`, `fire !emoji`)                                                                    |
+| Type          | Search in                                                                     |
+| ------------- | ----------------------------------------------------------------------------- |
+| `!app`        | [Apps and installed Steam games](/features/apps-and-windows)                  |
+| `!f`, `!file` | [Files and folders](/features/files) by name                                  |
+| `!bm`         | [Chromium bookmarks](/features/bookmarks) by title or URL                     |
+| `!set`        | Zephyr settings, Windows Settings and Control Panel, or macOS System Settings |
+| `!emoji`      | [Emoji and symbols](/features/emoji) by name or keyword                       |
 
-In a scope with text typed, Enter opens the first row. An empty `!set` lists Zephyr's settings first, then the system settings you open most. Settings you open from the bar rank higher next time.
+Try `!set bluetooth` or `display !set`. Type `!set` alone to see Zephyr’s settings first, then the system settings you use most. Opening a setting moves it up the list for next time.
+
+You can also jump straight to [notes](/features/notes) with `!note`, [clipboard history](/features/clipboard) with `!clip`, the [shell](/features/shell) with `!sh` or `>`, and the [typing test](/features/typing-test) with `!type`.
+
+## Without a scope
+
+Zephyr treats unrecognized `!words` as ordinary text. A search can include up to two extra rows for settings, bookmarks or previously opened files. Use the arrow keys to select one. An exact bookmark title can take the first row unless an app also matches.

@@ -1,6 +1,6 @@
 ---
 title: Power
-summary: Shutdown, restart, sleep, lock, sign out and scheduled power from the bar.
+summary: Lock your computer, put it to sleep or schedule a shutdown or restart.
 status: shipped
 group: bar
 platforms: [windows, macos]
@@ -12,13 +12,17 @@ code:
   - src/bar/power.ts
 ---
 
-Type `shutdown`, `restart`, `sleep`, `lock`, `sign out`, and on Windows `bios` (restart to UEFI). Shutting down, restarting and signing out need a second Enter. `shutdown in 30m` or `restart at 11pm` schedules one, and `cancel shutdown` stops it. Sleep and lock run immediately without a second Enter.
+Type a command and check the first row before pressing **Enter**. Save your work before you shut down, restart or sign out.
 
-When the text matches a power command, a preview row appears at the top. Confirm destructive actions with Enter again, or press Esc to back out. Scheduled `bios` restarts to firmware are only offered for immediate use on Windows.
+| Command                             | What happens                                                                     |
+| ----------------------------------- | -------------------------------------------------------------------------------- |
+| `lock` or `sleep`                   | Locks the computer or puts it to sleep immediately                               |
+| `shutdown`, `restart` or `sign out` | Asks you to confirm before continuing                                            |
+| `shutdown in 30m`                   | Schedules a shutdown in 30 minutes                                               |
+| `restart at 11pm`                   | Schedules a restart for 11 PM                                                    |
+| `cancel shutdown`                   | Cancels a pending power action                                                   |
+| `bios`                              | Restarts into UEFI firmware settings on Windows. You can’t schedule this action. |
 
 ## Keys
 
-| Key   | Does                            |
-| ----- | ------------------------------- |
-| Enter | Run or confirm the power action |
-| Esc   | Cancel a pending confirmation   |
+If a confirmation appears, press **Enter** again to continue or **Esc** to back out. Lock and sleep don’t ask for a second keypress.

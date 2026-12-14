@@ -1,21 +1,34 @@
-# Release
+---
+title: Releases
+summary: A push to main starts the workflow that versions, builds and publishes Zephyr.
+---
 
-Promoting `develop` cuts a release: each push to `main` runs the **Release** workflow, and it can also be run by hand from the Actions tab on `main`, to rebuild an existing tag or retry. It has no checks of its own, since `main` only holds commits already checked on `develop`; run from any other branch, it fails. If [semantic-release](https://semantic-release.gitbook.io/) finds a `feat:` or `fix:` commit since the last tag, it tags the next version and creates a draft GitHub release with its notes. Nothing is committed back to `main`: the build stamps the version from the tag, and the notes on each [GitHub release](https://github.com/z3k-md/zephyr/releases) are the changelog. Windows and macOS (Apple silicon only) installers are then built, signed for the updater, and uploaded. A final job writes `latest.json` and publishes the release, and installed copies pick it up from there. Last, the [docs site](/contributing/docs#preview-and-publish) redeploys so its download links name the new version. With no `feat:` or `fix:` commit to release, the run ends with a warning and changes nothing.
+## Publish a release
+
+[Promote a checked commit](/contributing/branches#promote-a-release) from `develop`. The **Release** workflow runs only on `main` and relies on the checks that already passed on `develop`.
+
+1. [semantic-release](https://semantic-release.gitbook.io/) reads commits since the last tag. A `feat:` or `fix:` commit normally triggers a release. If no change qualifies, the workflow ends with a warning and publishes nothing.
+2. The workflow tags the version and creates a draft release. The notes on [GitHub Releases](https://github.com/z3k-md/zephyr/releases) serve as the changelog.
+3. The build stamps the version from the tag without committing changes to `main`. It builds the Windows x64 and Apple silicon installers, signs them for the updater and uploads them to the draft.
+4. The publish job writes `latest.json` and publishes the release. Installed copies can now find the update. A final job [rebuilds the site](/contributing/docs#preview-and-publish) with the new download links.
+
+## Retry or rebuild
+
+In GitHub Actions, select **Release → Run workflow** and choose `main`. Leave the tag blank to retry version selection. To rebuild an existing release, enter its tag. The workflow rejects tags whose commits aren’t on `main`.
 
 ## Repository secrets
 
-| Secret                                                                      | Purpose                                                                                                                                                                                                                                                                               |
-| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `TAURI_PRIVATE_KEY`, `TAURI_KEY_PASSWORD`                                   | Updater signing key. It must match the `pubkey` in [`src-tauri/tauri.conf.json`](https://github.com/z3k-md/zephyr/blob/develop/src-tauri/tauri.conf.json), or installed copies will reject updates.                                                                                   |
-| `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY` | Optional. A self-signed certificate for the macOS app, so it keeps the same identity and its permissions across updates. Without them it is ad-hoc signed and asks for permissions again after every update. Either way it isn't notarized, so first launch needs right-click > Open. |
+- **Updater:** `TAURI_PRIVATE_KEY` and `TAURI_KEY_PASSWORD` sign the update. The key must match `pubkey` in [`src-tauri/tauri.conf.json`](https://github.com/z3k-md/zephyr/blob/develop/src-tauri/tauri.conf.json) or installed copies will reject it.
+- **macOS:** `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD` and `APPLE_SIGNING_IDENTITY` are optional. A consistent signing identity preserves permissions across updates. Without it, the build uses ad hoc signing and macOS may ask again. Neither option notarizes the app.
+- **Documentation:** `VERCEL_DOCS_DEPLOY_HOOK` triggers the second production build after publication.
 
-For a local signed build, copy [`.env.example`](https://github.com/z3k-md/zephyr/blob/develop/.env.example) to `.env`, fill in the signing key, and run `bun run build`.
+For a local signed build, copy [`.env.example`](https://github.com/z3k-md/zephyr/blob/develop/.env.example) to `.env`, supply the signing credentials locally and run `bun run build`.
 
 ## Windows code signing
 
-Windows builds aren't Authenticode-signed yet, hence the SmartScreen warning; the updater signature above is separate and doesn't affect it. Signing needs a code signing certificate, and then one of:
+Windows installers don’t have an Authenticode signature yet. The updater signature doesn’t remove the SmartScreen prompt. Two possible configurations are:
 
-- A certificate in the build machine's store: set `bundle.windows.certificateThumbprint` (with `digestAlgorithm` and `timestampUrl`) in [`src-tauri/tauri.conf.json`](https://github.com/z3k-md/zephyr/blob/develop/src-tauri/tauri.conf.json), and import the `.pfx` from a secret in the Windows build job before `tauri-action` runs.
-- [Azure Trusted Signing](https://learn.microsoft.com/azure/trusted-signing/), which needs no certificate file: set `bundle.windows.signCommand` to a `trusted-signing-cli` command and give the job the Azure credentials as secrets.
+- Import a certificate into the build machine’s store from a `.pfx` secret before `tauri-action`. Configure `bundle.windows.certificateThumbprint`, `digestAlgorithm` and `timestampUrl` in `src-tauri/tauri.conf.json`.
+- Use [Azure Trusted Signing](https://learn.microsoft.com/azure/trusted-signing/) with `bundle.windows.signCommand` and `trusted-signing-cli`. Provide Azure credentials to the Windows build job.
 
-Neither is configured, since either one fails the build without its certificate or credentials. A new certificate still builds SmartScreen reputation over time; an EV certificate or Trusted Signing skips most of that.
+Configure the credentials before enabling either option. Missing credentials will fail the build.

@@ -1,6 +1,6 @@
 ---
 title: Shell
-summary: Run shell commands in the bar or open them in a terminal.
+summary: Run a command in the bar and watch its output, or send it to a terminal window.
 status: shipped
 group: utilities
 platforms: [windows, macos]
@@ -12,20 +12,18 @@ code:
   - src/shell/**
 ---
 
-`>` or `!sh` opens the shell in the bar. On Windows use Git Bash, PowerShell, or WSL; on macOS
-commands run in your login shell. Output streams in the bar. Recent commands appear while you type.
+Type `>` or `!sh` followed by a command. Try `> pwd` to print the current directory. Recent commands appear as you type. Review the command before pressing **Enter**: it runs on your computer.
 
 ## Keys
 
-| Key                 | Does                      |
-| ------------------- | ------------------------- |
-| Enter               | Run                       |
-| Ctrl+Enter (⌘Enter) | Open in terminal          |
-| Ctrl+C (⌘C)         | Stop a running command    |
-| Tab                 | Pick from recent commands |
-| Ctrl+K (⌘K)         | Actions                   |
+| Windows      | macOS     | Action                      |
+| ------------ | --------- | --------------------------- |
+| Enter        | Enter     | Run in the bar              |
+| Ctrl + Enter | ⌘ + Enter | Open in a terminal          |
+| Ctrl + C     | ⌘ + C     | Interrupt a running command |
+| Tab          | Tab       | Choose a recent command     |
+| Ctrl + K     | ⌘ + K     | Show more actions           |
 
 ## Settings
 
-Settings > Terminal chooses which shell program runs on Windows (Git Bash, PowerShell, or WSL).
-macOS always uses the login shell.
+On Windows, choose an available shell in **Settings → Terminal**: Git Bash, PowerShell or WSL. On macOS, Zephyr uses your login shell.

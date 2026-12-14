@@ -1,6 +1,6 @@
 ---
 title: Accented letters
-summary: A letter's accented variants, how to type each, and one key to copy it.
+summary: Find an accented letter, copy it or learn how to type it on your keyboard.
 status: shipped
 group: bar
 platforms: [windows, macos]
@@ -11,13 +11,17 @@ code:
   - src/bar/useAccentCard.ts
 ---
 
-`i accent`, `e accents`, `o accent marks` or `accents for u` show an accent card with every accented form of that letter, lowercase and uppercase. Under each one is how to type it: the Alt code on Windows (numpad, `Alt 0233` for é) or the Option sequence on a Mac (`⌥E e`), or its Unicode code point when there's neither. The line underneath names the one picked. Typing the letter uppercase (`E accent`) puts the uppercase row first. After a copy, reopening the bar within the resume time (Settings > General) brings the card back with that letter picked, so another is one key away.
+Type `e accent` to see variants such as **é**, **è** and **ê**. Start with a capital letter (`E accent`) to put uppercase variants first. You can also try `i accents`, `o accent marks` or `accents for u`.
+
+Under each character, Zephyr shows its Windows Alt code or Mac Option sequence. For **é**, hold **Alt** and type `0233` on the Windows numeric keypad, or press **⌥ + E** and then **E** on a Mac. If there’s no shortcut, you’ll see the Unicode code point.
 
 ## Keys
 
-| Key             | Does                                              |
-| --------------- | ------------------------------------------------- |
-| 1–9, 0          | Copy that letter from the chosen row (0 is tenth) |
-| Tab / Shift+Tab | Step through the letters                          |
-| ↑ ↓             | Switch between lowercase and uppercase            |
-| Enter           | Copy the letter picked and close the bar          |
+| Key                | Action                                                           |
+| ------------------ | ---------------------------------------------------------------- |
+| 1–9 or 0           | Copy by position in the current row. Use 0 for the tenth letter. |
+| Tab or Shift + Tab | Move forward or back one letter                                  |
+| ↑ or ↓             | Switch between lowercase and uppercase                           |
+| Enter              | Copy the selected letter and close the bar                       |
+
+If you summon the bar again within the resume interval set in **Settings → General**, the same letter stays selected.

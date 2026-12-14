@@ -1,6 +1,6 @@
 ---
 title: Updates
-summary: Automatic checks and signed installs from GitHub Releases.
+summary: Choose stable or nightly builds and decide when to install a downloaded update.
 status: shipped
 group: bar
 platforms: [windows, macos]
@@ -13,12 +13,17 @@ gaps:
   - Authenticode signing for the Windows installer
 ---
 
-Zephyr checks for updates 5 seconds after launch and when the bar opens, at most every 3 minutes, and installs them automatically. A card in the corner shows the download, then installs after a 5-second countdown. **Install now** skips the countdown; **Later** defers it to a button in the bar.
+Zephyr checks for updates five seconds after launch and when you summon the bar, at most once every three minutes. A notification shows the download progress. Installation starts after a five-second countdown unless you choose **Later**.
+
+- **Install now** skips the countdown.
+- **Later** leaves an update button in the bar. When you’re ready, select it to download the update again and install it.
 
 ## Settings
 
-Settings > General has **Check for updates** and the channel: **Stable** or **Nightly**. Nightly builds come from `develop`; a newer stable release replaces them. The tray menu also has **Check for updates**.
+Open **Settings → About** to see the installed version, select **Check for updates** or change **Update channel**. The tray menu also offers **Check for updates**.
+
+**Stable** follows published releases. **Nightly** includes changes from the `develop` branch on days it changes. Switching back to Stable keeps your nightly build until a newer stable version is available.
 
 ## How it works
 
-The updater reads `latest.json` from GitHub Releases, or the nightly manifest on that channel. Every download is verified against Zephyr's updater signing key, including a deferred install, which downloads again. This signature is separate from Authenticode, which the Windows installer doesn't have yet.
+Zephyr reads `latest.json` from GitHub Releases or the equivalent nightly manifest. It verifies every download against the updater signing key, including downloads you deferred. This signature is separate from the Windows installer signature that [SmartScreen checks on first install](/guide/install#windows).

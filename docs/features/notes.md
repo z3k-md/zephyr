@@ -1,6 +1,6 @@
 ---
 title: Notes
-summary: Rich-text notes in windows, searchable from the bar.
+summary: Write a rich-text note over your work and find it again from the bar.
 status: shipped
 group: utilities
 platforms: [windows, macos]
@@ -12,20 +12,12 @@ code:
   - src/notes/**
 ---
 
-⌥⌘N (Ctrl+Alt+N on Windows) or `!note` opens a note or finds one in the bar. Notes are HTML
-files in Zephyr's settings folder; open notes return after a restart. Pick a note or start a new
-one with Enter from the bar. The global shortcut opens a small note window over your work. Each
-note saves as you type.
+Press **Ctrl + Alt + N** on Windows or **⌥ + ⌘ + N** on macOS to bring up a small note window. Zephyr saves as you type and reopens any notes you left open when it restarts.
 
-## Keys
+## Find a note
 
-| Windows    | macOS | Does                             |
-| ---------- | ----- | -------------------------------- |
-| Ctrl+Alt+N | ⌥⌘N   | Open the notes shortcut (global) |
-
-In the bar, ↑ / ↓ and Enter work like other result lists.
+Type `!note` in the bar, then enter a few words. Use **↑** and **↓** to select an existing note or the option to create one. Press **Enter** to open it.
 
 ## Settings
 
-Settings > Notes sets the global shortcut, opens the notes list, and reveals the notes folder on
-disk.
+Go to **Settings → Notes** to change the shortcut, browse your notes or choose **Show notes folder**. Each note is an HTML file in Zephyr’s settings folder. Notes [don’t sync across devices](/features/sync).

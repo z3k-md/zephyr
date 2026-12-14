@@ -1,6 +1,6 @@
 ---
 title: Voice
-summary: Hold a shortcut and speak into the bar, or dictate into any app.
+summary: Speak a query into the bar or dictate text directly into the app you’re using.
 status: shipped
 group: bar
 platforms: [windows, macos]
@@ -17,35 +17,38 @@ code:
   - src/dictate/**
 ---
 
-Turn it on in Settings > Voice, which downloads the speech model (about 750 MB). Hold the voice shortcut and speak; letting go leaves the words in the bar for Enter unless you lead or trail with `search`, `ask`, `open` or `cancel`. A spoken scope word first, like `file` or `note`, narrows the query the same as typing `!` prefixes.
-
-Spoken scope words (`app`, `files`, `bookmark`, `setting`, `clipboard`, `note`, `emoji`, `shell`) become the same `!` prefixes as typing. Trailing `go` and `enter` run on release; they are recognized only at the end. The hotkey works only once the model is installed.
-
-## Dictation
-
-The dictate shortcut types into whatever app you're in, without opening the bar. Hold it and speak, then let go to insert the words. For longer dictation, tap it once to keep listening, then press the shortcut again (or Enter, on Windows) when you're done. A pill at the bottom of the screen shows the words so far, growing to six lines before older ones scroll away, and never takes focus or blocks clicks.
-
-- Say `new line` or `new paragraph` for line breaks. Command words like `search` are ignored here.
-- The words are pasted, and what was on the clipboard is put back right after. Each dictation is also kept in clipboard history when history is on.
-- If another window is in front when you finish, the words are copied instead of pasted.
-- A dictation can run up to 10 minutes. Tapped dictation stops by itself after a minute without speech.
-- Apps running as administrator don't accept the paste unless Zephyr runs as administrator too.
+Turn on **Voice input** in **Settings → Voice**. Zephyr downloads the speech model (661 MB) and any required runtime files. Wait for the download to finish before using either shortcut.
 
 ## Keys
 
-| Windows        | macOS               | Does                                         |
-| -------------- | ------------------- | -------------------------------------------- |
-| Ctrl+Alt+Space | Control+Shift+Space | Hold to talk into the bar; release to finish |
-| Ctrl+Alt+D     | Control+Option+D    | Hold to dictate, or tap to keep listening    |
-| Enter          |                     | Inserts a dictation (Windows)                |
-| Esc            |                     | Cancels a dictation (Windows)                |
+| Windows            | macOS                   | Action                                    |
+| ------------------ | ----------------------- | ----------------------------------------- |
+| Ctrl + Alt + Space | Control + Shift + Space | Hold to speak into the bar                |
+| Ctrl + Alt + D     | Control + Option + D    | Hold to dictate, or tap to keep listening |
 
-While holding the voice shortcut, the bar shows the transcription.
+## Speak into the bar
+
+Hold the voice shortcut while you talk. The bar shows the words as you speak. Normally, releasing the keys leaves the text ready to edit. Press **Enter** when you’re satisfied.
+
+- Say **“files budget”** to search file names. Other spoken [scopes](/features/scopes) include **app**, **bookmark**, **setting**, **clipboard**, **note**, **emoji** and **shell**.
+- Say **“open Calculator”** or **“Calculator go”** to run the first row on release. **Go** and **enter** work only at the end.
+- Say **“search hiking trails”** for Google or **“ask how tides work”** for Google’s AI Mode. **Search**, **google**, **ask** and **open** also work at the end of a phrase.
+- Say **“cancel”** on its own or at the end to discard the query.
+
+## Dictation
+
+Place the cursor where you want the text. Hold the dictation shortcut, speak and release to insert it. For longer passages, tap once to start and again to finish. On Windows, **Enter** finishes and **Esc** cancels.
+
+A small overlay previews up to six lines without taking focus. Say **“new line”** or **“new paragraph”** for line breaks. Bar commands such as “search” are ordinary words in dictation.
+
+Each recording can last up to ten minutes. Hands-free dictation stops after a minute of silence. If you switch windows before finishing, Zephyr copies the text instead of pasting it. Windows also prevents pasting into an elevated app unless Zephyr has the same privileges.
 
 ## Settings
 
-Settings > Voice: enable voice input, record the bar and dictate shortcuts, download or remove the model.
+In **Settings → Voice**, change either shortcut, turn voice input off or remove the model.
 
 ## Privacy
 
-The mic is on only while a shortcut is held, or between the two presses of a tapped dictation. Speech is recognized on this computer, and audio is never saved or sent anywhere.
+Zephyr listens only during an active voice session. It recognizes speech on your computer without saving or uploading the audio. A spoken web search still sends the resulting text to Google.
+
+After pasting a dictation, Zephyr restores your previous clipboard contents. If [clipboard history](/features/clipboard) is on, it also keeps the dictated text there.

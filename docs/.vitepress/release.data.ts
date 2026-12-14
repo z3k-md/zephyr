@@ -7,6 +7,8 @@ export interface ReleaseData {
   macos: string | null;
 }
 
+export declare const data: ReleaseData;
+
 const FALLBACK_URL = 'https://github.com/z3k-md/zephyr/releases/latest';
 
 const emptyRelease: ReleaseData = {

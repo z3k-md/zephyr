@@ -1,92 +1,78 @@
 ---
-title: How the docs work
+title: Writing documentation
+summary: Write one page per feature. Its metadata feeds the sidebar, feature directory, search and roadmap.
 ---
-
-The site describes what Zephyr does today, one page per feature, and what each feature still lacks. It changes with the code.
 
 ## Layout
 
-| Path                 | Holds                                                             |
-| -------------------- | ----------------------------------------------------------------- |
-| `docs/index.md`      | Home page                                                         |
-| `docs/guide/`        | Install and the bar                                               |
-| `docs/features/`     | One page per feature                                              |
-| `docs/roadmap.md`    | Built from feature frontmatter                                    |
-| `docs/contributing/` | Develop, branches, release, this page                             |
-| `docs/.vitepress/`   | Config, theme, and `unowned.txt` (source that belongs to no page) |
+| Path                 | Contents                                                  |
+| -------------------- | --------------------------------------------------------- |
+| `docs/index.md`      | Homepage and product preview                              |
+| `docs/guide/`        | Installation and first steps                              |
+| `docs/features.md`   | Directory of available features                           |
+| `docs/features/`     | One Markdown page per feature                             |
+| `docs/roadmap.md`    | Planned work and current limitations                      |
+| `docs/contributing/` | Development, checks, releases and documentation           |
+| `docs/.vitepress/`   | Site configuration, theme, data loaders and `unowned.txt` |
 
 ## Feature pages
+
+Create a file in `docs/features/` with a short, stable filename. Use the frontmatter to describe what the reader can do, where it works and which source files implement it.
 
 ```yaml
 ---
 title: Clipboard history
-summary: Search everything you've copied and paste it into the app in front.
-status: shipped # shipped | partial | in-progress | planned
-group: utilities # bar | utilities | account
-platforms: [windows, macos] # windows | macos | linux; omit on planned pages
-since: 2.4.0 # first release with it; shipped and partial only
-code: # globs for the source the page describes
+summary: Find an earlier copy and paste it into the active app.
+status: shipped
+group: utilities
+platforms: [windows, macos]
+since: 2.4.0
+code:
   - src-tauri/src/clipboard/**
   - src-tauri/src/commands/clipboard.rs
   - src/bar/ClipboardView.vue
-gaps: # missing pieces, not bugs
+gaps:
   - Clipboard sync
 ---
 ```
 
-| Status        | Means                              |
-| ------------- | ---------------------------------- |
-| `shipped`     | On `develop` and usable            |
-| `partial`     | Usable, with gaps                  |
-| `in-progress` | Being built; may be off by default |
-| `planned`     | Not started                        |
+| Status        | When to use it                                               |
+| ------------- | ------------------------------------------------------------ |
+| `planned`     | Work hasn’t started. Omit platforms and version.             |
+| `in-progress` | Development has started. The feature may be disabled.        |
+| `partial`     | People can use part of the feature. Describe what’s missing. |
+| `shipped`     | The feature works on `develop`.                              |
 
-`group` picks the sidebar section. The theme draws the title, summary, status, platforms, `since` and the "Not yet" box from frontmatter, so the body has no H1 and no component tags.
+Use `bar`, `utilities` or `account` for `group`. List supported platforms as `windows`, `macos` or `linux`. For a shipped or partial feature, set `since` to the first release containing its main commit, without the `v`.
 
-Body, in order, all but the first optional:
+The site generates the heading and introduction from `title` and `summary`. Don’t repeat them in the body. Start with a command the reader can try, then explain what happens. Use descriptive headings for longer tasks. Put shortcuts in a **Keys** table and give exact settings paths. Include privacy details when a feature handles personal data.
 
-1. An opening paragraph: what it does and how to open it.
-2. `## Use it`: flows the opening doesn't cover.
-3. `## Keys`: a table, `Key | Does` or `Windows | macOS | Does`.
-4. `## Settings`: what changes where (`Settings > Section`).
-5. `## Privacy` or `## How it works`: only when it matters.
-
-Guide pages take `title`, `summary` and `code` only.
+Guide pages use `title`, `summary` and optional `code` patterns. They don’t need a status or a feature group.
 
 ## Rules
 
-- A change to what the app does updates its page in the same commit.
-- A new feature starts as a page with `status: in-progress` and becomes `shipped` once it's usable on `develop`.
-- `since` is filled in once a release includes the feature: the first tag containing its main commit, without the `v`.
-- A refactor with no visible change adds a `Docs: none` trailer to the commit message.
-- Bugs go to [GitHub Issues](https://github.com/z3k-md/zephyr/issues), not `gaps`.
-- Owners, dates and priorities belong to the task tracker, not the docs.
+- Update the page in the same commit as a change in behavior. Start new work as `in-progress` and change it to `shipped` when it’s usable on `develop`.
+- For a refactor with no visible change, add a `Docs: none` trailer to the commit message.
+- Use `gaps` for missing capabilities. Report bugs in [GitHub Issues](https://github.com/z3k-md/zephyr/issues). Keep owners, dates and priorities in the tracker.
 
 ## docs-check
 
-`scripts/docs-check.mjs` warns and always exits 0. It reports:
-
-- source matching a page's `code` changed, but the page didn't (skipped when a commit in the range has `Docs: none`)
-- a `code` glob that matches no file
-- a source file under `src/` or `src-tauri/src/` on no page and not in `unowned.txt`
-- invalid feature frontmatter
-
 ```bash
-bun run docs:check                 # changes since the merge base with origin/develop
-node scripts/docs-check.mjs --all  # the whole tree
+bun run docs:check
+node scripts/docs-check.mjs --all
 ```
 
-It also runs in `bun run check` and in the Docs job on GitHub Actions. That job isn't a required check, so it never blocks promotion.
+The first command compares changes with the merge base of `origin/develop`. The second checks the full tree. Both report invalid feature metadata, stale source patterns and files in `src/` or `src-tauri/src/` that no page covers. List intentionally unmapped files in `docs/.vitepress/unowned.txt`.
+
+The change check also warns if a page’s source files changed without a page edit, unless a commit in the range includes `Docs: none`. These warnings don’t fail the command. Review them in `bun run check` or the advisory **Docs** job in GitHub Actions.
 
 ## Preview and publish
 
-`bun run docs:dev` serves the site locally.
+Run `bun run docs:dev` for a local preview and `bun run docs:build` to check the production build. Vercel uses `vercel.json` and builds two sites:
 
-Vercel hosts the site (project `zephyr`, team z3k-md) and builds it from `vercel.json` on every push to `develop` or `main`:
+- `develop` publishes the [development preview](https://zephyr-develop.zee.md).
+- `main` publishes [zephyr.zee.md](https://zephyr.zee.md).
 
-- `main` → [zephyr.zee.md](https://zephyr.zee.md). `main` only moves when a release is cut, so the site matches the installed app.
-- `develop` → [zephyr-develop.zee.md](https://zephyr-develop.zee.md), the preview.
+The homepage reads the latest published GitHub release at build time. If the installer URLs aren’t available, the buttons point to the release page. The first production build can finish before the installers are published, so [Release](/contributing/release) calls `VERCEL_DOCS_DEPLOY_HOOK` after publication to refresh the links.
 
-The Download links come from the latest published GitHub release at build time. Vercel builds `main` before the Release workflow publishes, so Release's last job calls a deploy hook (secret `VERCEL_DOCS_DEPLOY_HOOK`) to rebuild once the new version is out. To redeploy by hand, use Redeploy on the latest production deployment in Vercel.
-
-`VERCEL_DEEP_CLONE=true` is set on the project so the build sees full git history, which "Last updated" needs.
+To rebuild manually, open the **zephyr** project in the **z3k-md** Vercel team and redeploy the latest production deployment. Keep `VERCEL_DEEP_CLONE=true` so **Last updated** can use the full Git history.

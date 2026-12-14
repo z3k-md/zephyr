@@ -1,9 +1,10 @@
 ---
 title: Snippets
-summary: Named text with placeholders, pasted from the bar.
+summary: Save reusable text with placeholders and paste it by name.
 status: planned
 group: utilities
 ---
 
-Named snippets with placeholders, pasted from the bar, are planned. Nothing in the app implements
-them yet.
+A snippet could hold a standard reply with room to fill in a name or date. Named snippets and placeholders aren’t available yet.
+
+For now, use [clipboard history](/features/clipboard) to paste text you’ve copied before, or keep longer templates in [notes](/features/notes).

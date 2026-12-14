@@ -1,6 +1,6 @@
 ---
 title: Calendar
-summary: Today's and tomorrow's meetings from your iCal feeds.
+summary: See today’s and tomorrow’s meetings in the bar and open a call with Enter.
 status: shipped
 group: utilities
 platforms: [windows, macos]
@@ -13,27 +13,18 @@ code:
   - src/settings/CalendarSection.vue
 ---
 
-`agenda` or `cal today` lists today; `cal tomorrow` lists tomorrow. A bare `cal` or `calendar`
-lists today under other results so Calculator and the Calendar app stay on top. Enter joins a
-meeting or copies details when there is no link. A meeting starting within 10 minutes (or one that
-started less than 5 minutes ago) can lead the empty bar; the footer names the next one within 15
-minutes. Add feeds in Settings > Calendar. With a join URL, Enter opens it; otherwise Enter copies
-the event text.
+Connect an iCal feed in **Settings → Calendar**, then type `agenda` or `cal today`. Use **↑** and **↓** to select a meeting. **Enter** opens its join link. If the event has no link, Zephyr copies the event details instead.
 
-## Keys
+## Find a meeting
 
-| Key   | Does               |
-| ----- | ------------------ |
-| ↑ / ↓ | Move the selection |
-| Enter | Join or copy       |
+- Type `cal tomorrow` to plan the next day.
+- Type `cal` or `calendar` to see today’s events below matches such as Calculator or the Calendar app.
+- Check the footer for the next meeting within 15 minutes. A meeting can appear first in the empty bar from 10 minutes before it starts until 5 minutes after.
 
 ## Settings
 
-Settings > Calendar adds named iCal feeds: Google Calendar's secret address in iCal format,
-Outlook's published ICS link, or iCloud's public link. The URL is stored in the system keychain
-and is not shown again. Rename, reorder, and remove feeds there.
+Add a name and a feed URL for each calendar. Use Google Calendar’s **Secret address in iCal format**, an Outlook published ICS link or an iCloud public calendar link. You can rename, reorder or remove feeds in **Settings → Calendar**.
 
 ## Privacy
 
-Each feed URL is a secret link kept in the keychain (Credential Manager on Windows). Names,
-colors, and order stay in your settings file.
+Treat the feed URL like a password. Zephyr stores it in the system keychain (Credential Manager on Windows) and doesn’t display it again. Only the name, color and order go in your settings file.
