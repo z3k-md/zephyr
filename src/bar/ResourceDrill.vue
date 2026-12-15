@@ -1,6 +1,6 @@
 <script setup lang="ts">
   import { computed } from 'vue';
-  import { bytes } from '../format';
+  import { bytes, elapsed } from '../format';
   import type { CoreHeat, MemoryBreakdown } from '../types';
 
   // The CPU and Memory tiles' drill-ins, in place of the list: each logical processor over
@@ -17,16 +17,20 @@
     const heat = props.heat;
     if (!heat || !heat.cores) return null;
     // Rows shrink to fit every processor in the space the list had.
-    const rowHeight = Math.max(6, Math.min(16, Math.floor(232 / heat.cores)));
-    const columnWidth = W / Math.max(1, heat.columns.length);
+    const rowHeight = Math.max(6, Math.min(16, Math.floor(196 / heat.cores)));
+    const first = heat.columns.findIndex((column) => column !== null);
+    if (first < 0) return null;
+    const columns = heat.columns.slice(first);
+    const columnWidth = W / columns.length;
     const cells: { x: number; y: number; load: number }[] = [];
-    heat.columns.forEach((column, index) => {
+    columns.forEach((column, index) => {
       column?.forEach((load, core) => {
         cells.push({ x: index * columnWidth, y: core * rowHeight, load });
       });
     });
     return {
       cells,
+      seconds: columns.length * 10,
       rowHeight,
       columnWidth,
       height: heat.cores * rowHeight,
@@ -72,7 +76,7 @@
     <template v-if="kind === 'cpu'">
       <div class="res-drill-head">
         <b>Processors</b>
-        <span v-if="heat">{{ heat.cores }} logical · last 15 minutes</span>
+        <span v-if="heat && grid">{{ heat.cores }} logical · last {{ elapsed(grid.seconds) }}</span>
       </div>
       <div v-if="grid" class="res-heat-wrap" :style="{ height: `${grid.height}px` }">
         <div class="res-heat-labels" aria-hidden="true">
@@ -101,6 +105,7 @@
           />
         </svg>
       </div>
+      <p v-else class="res-drill-note">Waiting for samples…</p>
       <div v-if="heat?.now.length" class="res-drill-now">
         Now:
         <span v-for="(load, core) in heat.now" :key="core" :class="{ hot: load >= 90 }">{{

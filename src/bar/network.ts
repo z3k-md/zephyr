@@ -5,7 +5,7 @@ import { ref, type Ref } from 'vue';
 import { networkSummary } from '../api';
 import { usePoll } from '../poll';
 import { ago } from '../format';
-import type { NetworkGrade, NetworkSummary, SpeedResult } from '../types';
+import type { NetworkBucket, NetworkGrade, NetworkSummary, SpeedResult } from '../types';
 
 export const GRADE_NAMES: Record<NetworkGrade, string> = {
   good: 'Good',
@@ -118,4 +118,16 @@ export function useNetworkSummary(active: Ref<boolean>) {
   // Paused with the bar: hidden, nothing shows it.
   usePoll(load, 1000, active);
   return summary;
+}
+
+/** Omit only the empty lead-in. A failed probe, a network event or traffic is still history. */
+export function networkWindow(history: NetworkBucket[]) {
+  const first = history.findIndex((b) => b.sent || b.flags || b.down || b.up || b.median !== null);
+  return first < 0 ? [] : history.slice(first);
+}
+
+/** Keep a single lag spike from flattening the rest of the plot. */
+export function latencyCeiling(history: NetworkBucket[]) {
+  const peak = Math.max(0, ...history.map((b) => b.p95 ?? b.median ?? 0));
+  return [50, 100, 200, 500].find((value) => value >= peak) ?? 1000;
 }

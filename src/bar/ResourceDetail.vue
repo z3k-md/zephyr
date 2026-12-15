@@ -1,7 +1,8 @@
 <script setup lang="ts">
   import { computed } from 'vue';
   import RowIcon from './RowIcon.vue';
-  import Keys from '../components/Keys.vue';
+  import ResourceSpark from './ResourceSpark.vue';
+  import { vTip } from '../tip';
   import { ago, bytes, elapsed } from '../format';
   import { isMac } from '../keys';
   import type { ResourceDetail, ResourceRow } from '../types';
@@ -16,34 +17,24 @@
     close: [];
   }>();
 
-  const W = 620;
-  const H = 96;
-  /** As far back as the tiles go. */
-  const WINDOW = 900;
-
-  const chart = computed(() => {
-    const points = props.detail?.history ?? [];
-    if (points.length < 2) return null;
-    const x = (age: number) => W - (Math.min(age, WINDOW) / WINDOW) * W;
-    // CPU on a fixed scale (a full core, or the whole machine on Windows); memory on its own.
-    const cpuTop = Math.max(100, ...points.map((point) => point[1]));
-    const memoryTop = Math.max(1, ...points.map((point) => point[2])) * 1.1;
-    const line = (value: (point: [number, number, number]) => number, top: number) =>
-      points
-        .map(
-          (point, index) =>
-            `${index ? 'L' : 'M'}${x(point[0]).toFixed(1)} ${(H - 2 - (value(point) / top) * (H - 6)).toFixed(1)}`
-        )
-        .join('');
-    const cpu = line((point) => point[1], cpuTop);
-    const first = x(points[0][0]).toFixed(1);
-    return {
-      cpu,
-      cpuArea: `${cpu}L${W} ${H}L${first} ${H}Z`,
-      memory: line((point) => point[2], memoryTop),
-      since: points[0][0],
-    };
-  });
+  const history = computed(() => props.detail?.history ?? []);
+  const metrics = computed(() => [
+    {
+      label: 'CPU',
+      className: 'tile-cpu',
+      value: props.row.cpu === null ? '—' : `${props.row.cpu.toFixed(1)}%`,
+      points: history.value.map(([age, value]) => ({ age, value })),
+    },
+    {
+      label: 'Memory',
+      className: 'tile-memory',
+      value: props.row.memory === null ? '—' : bytes(props.row.memory),
+      points: history.value.map(([age, , value]) => ({ age, value })),
+    },
+  ]);
+  const path = computed(
+    () => props.row.path || props.detail?.command || 'Path needs administrator rights'
+  );
 
   const started = computed(() => {
     const at = props.detail?.started;
@@ -74,35 +65,44 @@
     <div class="res-detail-head">
       <RowIcon :icon="row.icon" :label="row.label" :size="32" />
       <div class="res-detail-title">
-        <b>{{ row.label }}</b>
-        <span>{{ row.path || detail?.command || 'Path needs administrator rights' }}</span>
+        <b v-tip="row.label">{{ row.label }}</b>
+        <span v-tip="path">{{ path }}</span>
       </div>
-      <button type="button" class="chip" @mousedown.prevent @click="emit('close')">
-        <Keys keys="shift+space" small /> Close
+      <button
+        type="button"
+        class="res-close"
+        aria-label="Close inspector"
+        @mousedown.prevent
+        @click="emit('close')"
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="m5 5 14 14M19 5 5 19" stroke="currentColor" stroke-width="2" />
+        </svg>
       </button>
     </div>
-    <svg
-      v-if="chart"
-      class="res-detail-chart"
-      :viewBox="`0 0 ${W} ${H}`"
-      preserveAspectRatio="none"
-      aria-label="CPU and memory while Resources has been open"
+    <div
+      v-for="metric in metrics"
+      :key="metric.label"
+      class="res-detail-plot"
+      :class="metric.className"
     >
-      <line class="grid" x1="0" :x2="W" :y1="H / 2" :y2="H / 2" />
-      <path class="cpu-area" :d="chart.cpuArea" />
-      <path class="cpu" :d="chart.cpu" />
-      <path class="memory" :d="chart.memory" />
-    </svg>
-    <p v-else class="res-detail-empty">The graph fills in as Resources stays open.</p>
-    <div class="res-detail-legend">
-      <span><i class="cpu" />CPU {{ row.cpu === null ? '—' : `${row.cpu.toFixed(1)}%` }}</span>
-      <span><i class="memory" />Memory {{ row.memory === null ? '—' : bytes(row.memory) }}</span>
-      <span v-if="chart" class="since">last {{ elapsed(chart.since) }}</span>
+      <div>
+        <span>{{ metric.label }}</span
+        ><b>{{ metric.value }}</b>
+      </div>
+      <ResourceSpark v-if="history.length > 1" :points="metric.points" />
+    </div>
+    <div v-if="history.length > 1" class="res-detail-time">
+      <span>−{{ elapsed(history[0][0]) }}</span
+      ><span>Now</span>
+    </div>
+    <div v-else class="res-detail-time">
+      {{ row.locked ? 'Usage unavailable' : 'Waiting for samples…' }}
     </div>
     <dl class="res-detail-facts">
       <div v-for="[label, value] in facts" :key="label">
         <dt>{{ label }}</dt>
-        <dd>{{ value }}</dd>
+        <dd v-tip="value">{{ value }}</dd>
       </div>
     </dl>
     <div class="res-detail-actions">

@@ -13,10 +13,12 @@ code:
   - src-tauri/src/stats.rs
   - src-tauri/src/commands/resources.rs
   - src/bar/Resource*.vue
-  - src/bar/ResourcesView.vue
+  - src/bar/resourceHistory*.ts
 ---
 
-Type `top` or select **System Resources**. Apps appear above background processes. The small charts show roughly the last 15 minutes, with the most recent readings on the right.
+Type `top` or select **System Resources**. Apps appear above background processes. The overview charts fill as readings arrive and show up to 15 minutes of history. Select CPU, Memory or GPU for a closer look, or Network to check your connection.
+
+App rows show up to a minute of recent CPU activity while Resources is open. Sort by Memory to see memory trends instead. Press **Shift + Space** or click **Info** to inspect the selected app beside the list. Use the arrow keys to compare apps, then press **Esc** to close the inspector.
 
 ## Keys
 

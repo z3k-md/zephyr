@@ -15,7 +15,7 @@ code:
   - src/bar/network.ts
 ---
 
-Type `ping` or `network` and press **Enter**. You can also select a connection warning in the footer. Charts refresh every second while the view is open. Hover over a point or focus it with the keyboard to see exact readings.
+Type `ping` or `network` and press **Enter**. You can also select a connection warning in the footer. Charts refresh every second while the view is open. Hover over the chart or use **←** and **→** to see exact readings. The chart grows to show up to 15 minutes of activity.
 
 ## Read the charts
 
@@ -23,7 +23,7 @@ Type `ping` or `network` and press **Enter**. You can also select a connection w
 - **Internet** shows how long a round trip to an external address takes.
 - **DNS** shows how long it takes to look up a domain name.
 
-The median is the middle reading. The 95th percentile (p95) shows how slow the longer waits get: 95% of readings were at or below that value. Packet loss counts requests that didn’t get a response.
+The solid line shows the median, or middle reading. The dashed line shows the 95th percentile (P95). That means 95% of readings were at or below that value. The traffic chart uses the same timeline so you can check whether delays coincided with downloads or uploads. Packet loss counts requests that didn’t get a response.
 
 To measure download and upload speeds, run a [speed test](/features/speed-test).
 

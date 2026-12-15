@@ -282,7 +282,7 @@ fn home_short(path: &str) -> String {
     }
 }
 
-/// The current tick: totals, the minute of history, and up to `limit` rows.
+/// The current tick: totals, up to 15 minutes of history, and up to `limit` rows.
 pub fn snapshot(sort: &str, filter: &str, limit: usize) -> Snapshot {
     let totals = stats::totals();
     let mut guard = TABLE
@@ -781,13 +781,20 @@ fn role(command: &str) -> String {
 /// A row's history in `count` stretches over the window, each the highest CPU and memory in
 /// it at its newest reading's age; empty stretches are left out.
 fn buckets(history: &VecDeque<(Instant, f32, u64)>, count: usize) -> Vec<(f32, f32, u64)> {
+    // Use the full resolution even when the process table was just opened.
+    let now = Instant::now();
+    let span = history.front().map_or(1.0, |(at, _, _)| {
+        now.duration_since(*at)
+            .as_secs_f32()
+            .clamp(1.0, HISTORY.as_secs_f32())
+    });
     let readings = history.iter().map(|(at, cpu, memory)| {
-        let age = at.elapsed().as_secs_f32();
+        let age = now.duration_since(*at).as_secs_f32();
         (age, (age, *cpu, *memory))
     });
     stats::buckets(
         readings,
-        HISTORY.as_secs_f32(),
+        span,
         count,
         |(kept_age, kept_cpu, kept_memory), (age, cpu, memory)| {
             (
@@ -1214,6 +1221,19 @@ mod tests {
             locked: false,
             windowed,
         }
+    }
+
+    #[test]
+    fn a_new_process_keeps_its_first_seconds_of_history() {
+        let now = Instant::now();
+        let history = VecDeque::from([
+            (now - std::time::Duration::from_secs(2), 1.0, 20),
+            (now - std::time::Duration::from_secs(1), 3.0, 25),
+            (now, 2.0, 30),
+        ]);
+        let points = buckets(&history, 120);
+        assert_eq!(points.len(), 3);
+        assert_eq!(points[1].1, 3.0);
     }
 
     #[test]

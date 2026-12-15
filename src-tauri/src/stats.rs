@@ -121,8 +121,10 @@ pub fn history() -> Vec<Point> {
 /// out, so the gap shows. 120 of them draw the same sparkline as 900 points, for an eighth of
 /// what crosses to the page.
 pub fn history_buckets(count: usize) -> Vec<Point> {
-    let points = history().into_iter().map(|point| (point.age, point));
-    buckets(points, WINDOW.as_secs_f32(), count, |kept, point| Point {
+    let history = history();
+    let span = history.first().map_or(1.0, |point| point.age.max(1.0));
+    let points = history.into_iter().map(|point| (point.age, point));
+    buckets(points, span, count, |kept, point| Point {
         age: kept.age.min(point.age),
         cpu: kept.cpu.max(point.cpu),
         memory: kept.memory.max(point.memory),

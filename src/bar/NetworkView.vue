@@ -10,14 +10,17 @@
   import SpeedPanel from '../components/SpeedPanel.vue';
   import { MENU_HINTS, useActionMenu, type MenuAction } from '../components/actionMenu';
   import { errorMessage, networkAddresses, networkHistory, networkPublicIp, openUrl } from '../api';
-  import type {
-    HopStats,
-    NetworkAddress,
-    NetworkBucket,
-    NetworkHistory,
-    SpeedResult,
-  } from '../types';
-  import { GRADE_NAMES, lastTestLine, lossText, ms, speedLine } from './network';
+  import type { HopStats, NetworkAddress, NetworkHistory, SpeedResult } from '../types';
+  import {
+    GRADE_NAMES,
+    lastTestLine,
+    latencyCeiling,
+    lossText,
+    ms,
+    networkWindow,
+    note,
+    speedLine,
+  } from './network';
   import { useSpeedTest } from '../speedTest';
 
   // The Network view: how the connection has been over the last 15 minutes. A verdict, this
@@ -86,8 +89,8 @@
 
   const tone = computed(() => {
     const now = summary.value;
-    if (!now || !now.watching || now.median === null) return '';
-    return now.offline ? 'poor' : now.grade;
+    if (!now?.watching) return '';
+    return now.offline ? 'poor' : now.median === null ? '' : now.grade;
   });
   const pill = computed(() => {
     const now = summary.value;
@@ -99,7 +102,17 @@
     const now = summary.value;
     if (!now) return 'Starting…';
     if (!now.watching) return 'Not watching the connection. Turn it on in Settings › Network.';
-    return now.verdict;
+    if (now.offline) return 'No route to the internet.';
+    return note(now);
+  });
+
+  const diagnosis = computed(() => {
+    const now = summary.value;
+    if (!now?.watching || now.offline || now.median === null) return '';
+    if (data.value?.drops.length) return 'Connection drops';
+    if (lossTone(now.loss)) return 'Packet loss';
+    if (jitterTone(now.jitter)) return 'High jitter';
+    return now.grade === 'good' ? 'Connection stable' : 'Latency spikes';
   });
 
   /** The chips: the main local address, the public one, then the rest. */
@@ -115,26 +128,32 @@
   });
   const chipsShown = computed(() => chips.value.slice(0, 3));
 
-  // The chart: latency over the top, throughput in a strip beneath, 180 stretches of five
-  // seconds across, now at the right.
-  const W = 664;
-  const H = 196;
-  const PL = 8;
+  // The latency and traffic plots share a five-second time grid.
+  const W = 624;
+  const H = 151;
+  const PL = 2;
   const PR = 54;
-  const LT = 12;
-  const LH = 112;
-  const TT = 146;
-  const TH = 32;
+  const LT = 11;
+  const LH = 71;
+  const TT = 105;
+  const TH = 26;
   const IW = W - PL - PR;
-  const MAX_MS = 100;
-
-  const buckets = computed<NetworkBucket[]>(() => data.value?.buckets ?? []);
+  const buckets = computed(() => networkWindow(data.value?.buckets ?? []));
+  const seconds = computed(() => buckets.value.length * 5);
+  function axisTime(seconds: number) {
+    const whole = Math.round(seconds);
+    const mins = Math.floor(whole / 60);
+    const remainder = whole % 60;
+    return [mins && mins + 'm', remainder && remainder + 's'].filter(Boolean).join(' ');
+  }
+  const ceiling = computed(() => latencyCeiling(buckets.value));
   const bw = computed(() => IW / Math.max(1, buckets.value.length));
   const x = (index: number) => PL + index * bw.value;
   const cx = (index: number) => x(index) + bw.value / 2;
-  const y = (value: number) => LT + LH - (Math.min(value, MAX_MS) / MAX_MS) * LH;
-
-  const grid = [0, 50, 100].map((value) => ({ value, y: y(value) }));
+  const y = (value: number) => LT + LH * (1 - Math.min(1, value / ceiling.value));
+  const grid = computed(() =>
+    [0, ceiling.value / 2, ceiling.value].map((value) => ({ value, y: y(value) }))
+  );
 
   type Point = [number, number];
 
@@ -178,14 +197,14 @@
     const base = (LT + LH).toFixed(1);
     let line = '';
     let area = '';
-    let band = '';
+    let p95Line = '';
     for (const { median, p95 } of runs) {
       const curve = smooth(median);
       line += curve;
       const first = median[0][0].toFixed(1);
       const last = median[median.length - 1][0].toFixed(1);
       area += `M${first} ${base}${smooth(median, false)}L${last} ${base}Z`;
-      band += `${smooth(p95)}${smooth([...median].reverse(), false)}Z`;
+      p95Line += smooth(p95);
     }
     const lastRun = runs[runs.length - 1];
     const tail = lastRun?.median[lastRun.median.length - 1];
@@ -205,7 +224,7 @@
     list.forEach((bucket, index) => {
       if (bucket.flags & 8 && !(list[index - 1]?.flags & 8)) tests.push(cx(index));
     });
-    return { line, area, band, now, ticks, gaps, marks, tests };
+    return { line, area, p95Line, now, ticks, gaps, marks, tests };
   });
 
   const strip = computed(() => {
@@ -228,27 +247,27 @@
   const used = computed(() => {
     const now = data.value;
     if (!now) return '';
-    return `Used ↓ ${bytes(now.usedDown)}  ↑ ${bytes(now.usedUp)}  ·  peak ${bytes(Math.max(now.peakDown, now.peakUp))}/s`;
+    return `↓ ${bytes(now.usedDown)}  ↑ ${bytes(now.usedUp)}  ·  peak ${bytes(Math.max(now.peakDown, now.peakUp))}/s`;
   });
 
   // Hovering the chart reads out one stretch.
   const svgEl = ref<SVGSVGElement | null>(null);
-  const hovered = ref(-1);
+  const hovered = ref<number | null>(null);
   function hoverChart(event: MouseEvent) {
     const svg = svgEl.value;
     if (!svg) return;
     const rect = svg.getBoundingClientRect();
     const scale = W / rect.width;
     const px = (event.clientX - rect.left) * scale;
-    const index = Math.floor((px - PL) / bw.value);
-    hovered.value = index >= 0 && index < buckets.value.length ? index : -1;
+    hovered.value = px >= PL && px < W - PR ? px : null;
   }
   const tip = computed(() => {
-    const index = hovered.value;
+    if (hovered.value === null) return null;
+    const index = Math.floor((hovered.value - PL) / bw.value);
     const bucket = buckets.value[index];
     if (!bucket) return null;
-    const seconds = (buckets.value.length - index) * 5;
-    const parts = [`${elapsed(seconds)} ago`];
+    const seconds = (buckets.value.length - index - 1) * 5;
+    const parts = [seconds ? `${axisTime(seconds)} ago` : 'Now'];
     if (bucket.median === null) {
       parts.push(bucket.flags & 16 ? 'offline' : bucket.sent ? 'no replies' : 'not measured');
     } else {
@@ -260,13 +279,21 @@
     if (bucket.flags & 8) parts.push('speed test');
     const at = cx(index);
     // Kept inside the chart, as a share of its width.
-    const left = Math.min(Math.max(at / W, 0.16), 0.84) * 100;
+    const left = Math.min(Math.max(at / W, 0.3), 0.7) * 100;
     return { text: parts.join(' · '), left: `${left}%`, x: at };
   });
 
   /** Slow answers: amber past 100 ms, red past 300. */
   function slowness(value: number | null): string {
     return (value ?? 0) >= 300 ? 'bad' : (value ?? 0) >= 100 ? 'warn' : '';
+  }
+
+  function jitterTone(value: number | null) {
+    return (value ?? 0) >= 30 ? 'bad' : (value ?? 0) >= 10 ? 'warn' : '';
+  }
+
+  function lossTone(value: number) {
+    return value >= 0.02 ? 'bad' : value >= 0.005 ? 'warn' : '';
   }
 
   const hops = computed(() => {
@@ -278,12 +305,12 @@
       link,
       now: stats.lastLost ? 'lost' : stats.last !== null ? `${ms(stats.last)} ms` : '—',
       nowTone: stats.lastLost ? 'bad' : slowness(stats.last),
-      median: stats.sent ? `${ms(stats.median)} ms` : '—',
-      p95: stats.sent ? `${ms(stats.p95)} ms` : '—',
-      jitter: stats.sent ? `${ms(stats.jitter)} ms` : '—',
-      jitterTone: (stats.jitter ?? 0) >= 30 ? 'bad' : (stats.jitter ?? 0) >= 10 ? 'warn' : '',
+      median: stats.median !== null ? `${ms(stats.median)} ms` : '—',
+      p95: stats.p95 !== null ? `${ms(stats.p95)} ms` : '—',
+      jitter: stats.jitter !== null ? `${ms(stats.jitter)} ms` : '—',
+      jitterTone: jitterTone(stats.jitter),
       loss: stats.sent ? `${lossText(stats.loss)}%` : '—',
-      lossTone: stats.loss >= 0.02 ? 'bad' : stats.loss >= 0.005 ? 'warn' : '',
+      lossTone: lossTone(stats.loss),
       slowTone: slowness(stats.p95),
       medianTone: slowness(stats.median),
     });
@@ -327,7 +354,7 @@
     const hop = (name: string, stats: HopStats) =>
       `${name}: median ${ms(stats.median)} ms, p95 ${ms(stats.p95)} ms, jitter ${ms(stats.jitter)} ms, ${lossText(stats.loss)}% loss`;
     const lines = [
-      `Connection, last 15 minutes (${new Date().toLocaleString()})`,
+      `Connection, last ${elapsed(seconds.value)} (${new Date().toLocaleString()})`,
       now.summary.verdict,
       hop(`Internet (1.1.1.1)`, now.internet),
       hop(`Router (${now.summary.gateway ?? 'none'})`, now.router),
@@ -369,6 +396,16 @@
   /** Called by the bar for every key while the Network view shows. */
   function onKey(event: KeyboardEvent) {
     if (menu.onKey(event)) return;
+    if (buckets.value.length && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      event.preventDefault();
+      const last = buckets.value.length - 1;
+      const index =
+        hovered.value === null
+          ? last
+          : Math.floor((hovered.value - PL) / bw.value) + (event.key === 'ArrowLeft' ? -1 : 1);
+      hovered.value = cx(Math.max(0, Math.min(last, index)));
+      return;
+    }
     if (event.key === 'Escape' || (event.key === 'Backspace' && !event.repeat)) {
       event.preventDefault();
       if (testRunning.value) cancelSpeedTest();
@@ -388,14 +425,23 @@
   <div class="network">
     <div class="input-row">
       <BackButton @back="emit('exit')" />
-      <span class="chip scope-label">Network</span>
-      <span class="net-title">Last 15 minutes</span>
-      <span
-        class="res-live"
-        :class="{ on: live && summary?.watching }"
-        v-tip="summary?.watching ? 'Live, every second' : 'Not watching'"
-        aria-hidden="true"
-      />
+      <strong>Network</strong>
+      <div class="net-addr">
+        <button
+          v-for="chip in chipsShown"
+          :key="chip.value"
+          type="button"
+          class="net-chip"
+          v-tip="`Copy ${chip.value}`"
+          @mousedown.prevent
+          @click="copy(chip.value, chip.value)"
+        >
+          {{ chip.label }} <b>{{ chip.value }}</b>
+        </button>
+        <span v-if="chips.length > chipsShown.length" class="net-chip more"
+          >+{{ chips.length - chipsShown.length }}</span
+        >
+      </div>
       <button
         type="button"
         class="chip"
@@ -410,25 +456,26 @@
     </div>
 
     <div class="net-head">
-      <span class="net-pill" :class="tone">{{ pill }}</span>
-      <span class="net-verdict">{{ verdict }}</span>
-    </div>
-
-    <div v-if="chips.length" class="net-addr">
-      <button
-        v-for="chip in chipsShown"
-        :key="chip.value"
-        type="button"
-        class="net-chip"
-        v-tip="'Copy'"
-        @mousedown.prevent
-        @click="copy(chip.value, chip.value)"
-      >
-        {{ chip.label }} <b>{{ chip.value }}</b>
-      </button>
-      <span v-if="chips.length > chipsShown.length" class="net-chip more"
-        >+{{ chips.length - chipsShown.length }} more</span
-      >
+      <div class="net-status">
+        <div>
+          <span class="net-pill" :class="tone">{{ pill }}</span
+          ><strong>{{ diagnosis }}</strong>
+        </div>
+        <div class="net-verdict" v-tip="verdict">{{ verdict }}</div>
+      </div>
+      <template v-if="summary?.watching && summary.measured && !summary.offline">
+        <div class="net-stat">
+          Median<b>{{ summary.median === null ? '—' : ms(summary.median) + ' ms' }}</b>
+        </div>
+        <div class="net-stat">
+          Jitter<b :class="jitterTone(summary.jitter)">{{
+            summary.jitter === null ? '—' : ms(summary.jitter) + ' ms'
+          }}</b>
+        </div>
+        <div class="net-stat">
+          Loss<b :class="lossTone(summary.loss)">{{ lossText(summary.loss) }}%</b>
+        </div>
+      </template>
     </div>
 
     <p v-if="notice" class="notice">{{ notice }}</p>
@@ -445,12 +492,19 @@
     />
 
     <template v-else>
-      <div class="net-chart" @mousemove="hoverChart" @mouseleave="hovered = -1">
+      <div class="net-chart">
+        <div class="net-legend">
+          <strong>Internet latency</strong>
+          <span>Median</span>
+          <span class="slow" v-tip="'95% of replies arrived within this time'">P95</span>
+        </div>
         <svg
           ref="svgEl"
           :viewBox="`0 0 ${W} ${H}`"
           role="img"
-          aria-label="Latency, loss and throughput over the last 15 minutes"
+          @mousemove="hoverChart"
+          @mouseleave="hovered = null"
+          :aria-label="`Latency, loss and throughput over ${elapsed(seconds)}`"
         >
           <defs>
             <linearGradient id="net-fill" x1="0" y1="0" x2="0" y2="1">
@@ -458,8 +512,8 @@
               <stop offset="1" class="net-stop" stop-opacity="0" />
             </linearGradient>
             <linearGradient id="net-down-fill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" class="net-stop" stop-opacity="0.05" />
-              <stop offset="1" class="net-stop" stop-opacity="0.5" />
+              <stop offset="0" class="net-stop-down" stop-opacity="0.8" />
+              <stop offset="1" class="net-stop-down" stop-opacity="0.24" />
             </linearGradient>
             <linearGradient id="net-up-fill" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0" class="net-stop-up" stop-opacity="0.5" />
@@ -478,7 +532,7 @@
           <g v-for="line in grid" :key="line.value">
             <line class="net-grid" :x1="PL" :x2="W - PR" :y1="line.y" :y2="line.y" />
             <text class="net-axis" :x="W - PR + 6" :y="line.y + 3.5">
-              {{ line.value }}{{ line.value === MAX_MS ? '+' : '' }} ms
+              {{ line.value }}{{ line.value === 1000 ? '+' : '' }} ms
             </text>
           </g>
           <template v-for="tick in chart.ticks" :key="`loss-${tick.x}`">
@@ -518,23 +572,34 @@
             :y2="TT + TH"
           />
           <path class="net-area" :d="chart.area" />
-          <path class="net-band" :d="chart.band" />
+          <path class="net-p95" :d="chart.p95Line" />
           <path class="net-line" :d="chart.line" />
           <template v-if="chart.now">
             <circle class="net-now-halo" :cx="chart.now.x" :cy="chart.now.y" r="6" />
             <circle class="net-now" :cx="chart.now.x" :cy="chart.now.y" r="3" />
           </template>
-          <text class="net-axis" :x="PL" :y="TT - 4">{{ used }}</text>
+          <text class="net-traffic" :x="PL" :y="TT - 6">Traffic</text>
+          <text class="net-axis" :x="PL + 44" :y="TT - 6">{{ used }}</text>
+          <text
+            v-if="!buckets.length"
+            class="net-axis"
+            :x="PL + IW / 2"
+            :y="LT + LH / 2 - 8"
+            text-anchor="middle"
+          >
+            {{ summary?.watching ? 'Waiting for samples…' : 'No measurements' }}
+          </text>
           <path class="net-down" :d="strip.down" />
           <path class="net-up" :d="strip.up" />
           <line class="net-grid" :x1="PL" :x2="W - PR" :y1="strip.mid" :y2="strip.mid" />
           <text class="net-axis" :x="W - PR + 6" :y="TT + 8">{{ bytes(strip.top) }}/s</text>
-          <text class="net-axis faint" :x="PL" :y="H - 1">−15m</text>
-          <text class="net-axis faint" :x="PL + IW / 3" :y="H - 1" text-anchor="middle">−10m</text>
-          <text class="net-axis faint" :x="PL + (IW * 2) / 3" :y="H - 1" text-anchor="middle">
-            −5m
-          </text>
-          <text class="net-axis faint" :x="W - PR" :y="H - 1" text-anchor="end">now</text>
+          <g v-if="seconds" class="net-axis">
+            <text :x="PL" :y="H - 3">−{{ axisTime(seconds) }}</text>
+            <text v-if="seconds >= 20" :x="PL + IW / 2" :y="H - 3" text-anchor="middle">
+              −{{ axisTime(seconds / 2) }}
+            </text>
+            <text :x="W - PR" :y="H - 3" text-anchor="end">Now</text>
+          </g>
           <line v-if="tip" class="net-cursor" :x1="tip.x" :x2="tip.x" :y1="LT" :y2="TT + TH" />
         </svg>
         <div v-if="tip" class="net-tip" :style="{ left: tip.left }">{{ tip.text }}</div>
@@ -545,7 +610,7 @@
         <div class="h" role="columnheader">Hop</div>
         <div class="h num" role="columnheader">Now</div>
         <div class="h num" role="columnheader">Median</div>
-        <div class="h num" role="columnheader">p95</div>
+        <div class="h num" role="columnheader">P95</div>
         <div class="h num" role="columnheader">Jitter</div>
         <div class="h num" role="columnheader">Loss</div>
         <template v-for="hop in hops" :key="hop.name">
