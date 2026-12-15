@@ -24,7 +24,10 @@ pub fn app_icon(app_id: &str, size: u32) -> Option<String> {
         return crate::steam::icon(game);
     }
     let size = size.clamp(16, 256);
-    let key = hex(&Sha256::digest(format!("{app_id}\n{size}").as_bytes()));
+    let stamp = stamp(app_id);
+    let key = hex(&Sha256::digest(
+        format!("{app_id}\n{size}\n{stamp}").as_bytes(),
+    ));
     let cached = DIR.get().map(|dir| dir.join(format!("{key}.png")));
     let png = match cached.as_ref().and_then(|path| std::fs::read(path).ok()) {
         Some(png) => png,
@@ -37,6 +40,24 @@ pub fn app_icon(app_id: &str, size: u32) -> Option<String> {
         }
     };
     Some(format!("data:image/png;base64,{}", STANDARD.encode(png)))
+}
+
+/// When the app on disk last changed, so an update that brings a new icon misses the cache
+/// instead of showing the old one forever. A macOS bundle's Info.plist is rewritten by every
+/// install; a lone program is its own file. Ids with no file behind them (Windows Start menu
+/// apps) give an empty stamp and keep their first icon.
+fn stamp(app_id: &str) -> String {
+    let path = Path::new(app_id.strip_prefix("exe:").unwrap_or(app_id));
+    [path.join("Contents/Info.plist"), path.to_path_buf()]
+        .iter()
+        .find_map(|file| {
+            std::fs::metadata(file)
+                .and_then(|meta| meta.modified())
+                .ok()
+        })
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|age| age.as_nanos().to_string())
+        .unwrap_or_default()
 }
 
 /// The site icon for a page (`https://www.google.com/search?q=x` gives Google's) as a `data:`
@@ -249,6 +270,26 @@ mod tests {
         assert_eq!(unpremultiply(vec![0, 0, 128, 128]), vec![255, 0, 0, 128]);
         assert_eq!(unpremultiply(vec![10, 20, 30, 0]), vec![0, 0, 0, 0]);
         assert_eq!(unpremultiply(vec![10, 20, 30, 255]), vec![30, 20, 10, 255]);
+    }
+
+    #[test]
+    fn an_updated_app_gets_a_new_stamp() {
+        let app = std::env::temp_dir().join(format!("zephyr-icons-{}.app", std::process::id()));
+        let plist = app.join("Contents/Info.plist");
+        std::fs::create_dir_all(plist.parent().unwrap()).unwrap();
+        std::fs::write(&plist, "old").unwrap();
+        let file = std::fs::File::options().write(true).open(&plist).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1))
+            .unwrap();
+        let before = stamp(app.to_str().unwrap());
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(2))
+            .unwrap();
+        let after = stamp(app.to_str().unwrap());
+        std::fs::remove_dir_all(&app).unwrap();
+
+        assert_ne!(before, "");
+        assert_ne!(before, after);
+        assert_eq!(stamp("Microsoft.Windows.Explorer"), "");
     }
 
     #[cfg(windows)]
