@@ -49,7 +49,7 @@ The **Overlay** that shows a **Channel**'s level when a volume key is pressed.
 _Avoid_: OSD, flyout
 
 **Channel**:
-A fixed, numbered slot in the Sound **View** that one level moves: Master (the output device), a set of apps, or Other (every app no channel names). Channel n keeps digit n, and would be knob n on a hardware mixer.
+A fixed, numbered slot in the Sound **View** that one level moves: Master (the output device), a set of apps, or Other (every app no channel names). Channel n keeps digit n and its column of keys (Q/A/Z for the first), and would be knob n on a hardware mixer.
 _Avoid_: group, session, slot, bus
 
 **Clipboard cycler**:

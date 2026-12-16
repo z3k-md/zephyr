@@ -1,5 +1,5 @@
 <script setup lang="ts">
-  import { computed, onMounted, onUnmounted, ref } from 'vue';
+  import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
   import { vTip } from '../tip';
   import { usePoll } from '../poll';
   import KeyHints from '../components/KeyHints.vue';
@@ -20,34 +20,47 @@
     soundSnapshot,
   } from '../api';
   import { STEP, percent, useMixer } from './mixer';
+  import { COLUMN_ACTIONS, columnKey, columnLabel, type ColumnAction } from './columns';
   import type { MediaControl, NowPlaying, Sound, SoundApp, SoundChannel } from '../types';
 
   // The Sound view: a mixing desk of channels, fixed slots that keep their place and their
-  // digit (and someday a knob) whatever is playing. Master is the output device; each other
-  // channel is a set of apps, and Other takes the rest. Left and right pick a channel, up and
-  // down move it, 1–9 jump to one. Enter picks up the channel's apps: then the arrows or a
-  // digit carry the app picked to another channel, and N gives it a channel of its own. With
-  // the mouse, faders drag, the wheel turns them, and an app drags onto another channel.
+  // number (and someday a knob) whatever is playing. Master is the output device; each other
+  // channel is a set of apps, and Other takes the rest. Each channel owns a column of keys
+  // (columns.ts): Q/A/Z turn the first up, down and mute it, W/S/X the second, and so on, so
+  // no channel needs picking first. Slash finds an app by name and a digit sends it to that
+  // channel. Enter picks up the chosen channel's apps: then the arrows or a digit carry the
+  // app to another channel, and N gives it a channel of its own. With the mouse, faders drag,
+  // the wheel turns them, and an app drags onto another channel.
   defineProps<{ track: NowPlaying | null; positionMs: number | null }>();
   const emit = defineEmits<{ exit: []; media: [MediaControl]; focusMedia: [] }>();
 
   const DESK_HINTS = [
-    { keys: 'left', label: '' },
-    { keys: 'right', label: 'channel' },
-    { keys: 'up', label: 'level' },
-    { keys: '1–9', label: 'jump' },
-    { keys: 'enter', label: 'apps' },
-    { keys: 'm', label: 'mute' },
+    { keys: 'Q–O', label: 'up' },
+    { keys: 'A–L', label: 'down' },
+    { keys: 'Z–.', label: 'mute' },
+    { keys: 'shift', label: '10%' },
+    { keys: '/', label: 'find app' },
     { keys: 'mod+k', label: 'actions' },
   ];
   const APP_HINTS = [
     { keys: 'up', label: 'app' },
     { keys: 'left', label: '' },
     { keys: 'right', label: 'move' },
-    { keys: '1–9', label: 'move to' },
+    { keys: '2–9', label: 'move to' },
     { keys: 'n', label: 'new channel' },
     { keys: 'esc', label: 'done' },
   ];
+  const FIND_HINTS = [
+    { keys: 'up', label: 'app' },
+    { keys: '2–9', label: 'send to' },
+    { keys: 'enter', label: 'pick up' },
+    { keys: 'esc', label: 'back' },
+  ];
+  const KEY_CAPTIONS: Record<ColumnAction, string> = { up: '▲', down: '▼', mute: 'mute' };
+  /** Apps the finder lists at once. */
+  const FIND_ROWS = 5;
+  /** How long a column's keycap lights after its key. */
+  const STRUCK_MS = 160;
   /** Fast enough for the meters to move with the sound. */
   const POLL_MS = 120;
   const BIG_STEP = 0.1;
@@ -128,6 +141,80 @@
 
   /** Where apps can go: every channel but master. */
   const homes = computed(() => channels.value.filter((channel) => channel.kind !== 'master'));
+
+  /** The finder (slash): apps by name, sent to a channel by its digit. */
+  const finding = ref(false);
+  const findQuery = ref('');
+  const findIndex = ref(0);
+  const findEl = ref<HTMLInputElement | null>(null);
+  watch(findQuery, () => (findIndex.value = 0));
+
+  /** Apps whose name has the query, those starting with it first. */
+  const matches = computed<SoundApp[]>(() => {
+    const query = findQuery.value.trim().toLowerCase();
+    const apps = sound.value?.apps ?? [];
+    if (!query) return apps.slice(0, FIND_ROWS);
+    const named = (app: SoundApp) => app.name.toLowerCase();
+    return apps
+      .filter((app) => named(app).includes(query))
+      .sort((a, b) => Number(!named(a).startsWith(query)) - Number(!named(b).startsWith(query)))
+      .slice(0, FIND_ROWS);
+  });
+  const found = computed(
+    () => matches.value[Math.min(findIndex.value, matches.value.length - 1)] ?? null
+  );
+
+  /** The app being moved, by the finder or picked up: the channels show their digits. */
+  const moving = computed(() => (finding.value ? found.value : pickedApp.value));
+
+  /** Whether `channel` can take the app being moved. */
+  function takes(channel: SoundChannel): boolean {
+    const app = moving.value;
+    return !!app && channel.kind !== 'master' && channel.key !== app.channel;
+  }
+
+  function channelName(key: string): string {
+    return channels.value.find((channel) => channel.key === key)?.name ?? '';
+  }
+
+  function openFind() {
+    picked.value = null;
+    findQuery.value = '';
+    findIndex.value = 0;
+    finding.value = true;
+    void nextTick(() => findEl.value?.focus());
+  }
+
+  function closeFind() {
+    finding.value = false;
+    findQuery.value = '';
+  }
+
+  /** The finder's app goes to the channel at `at`, if it can take it. */
+  function send(app: SoundApp, at: number) {
+    const channel = channels.value[at];
+    if (!channel || channel.kind === 'master' || channel.key === app.channel) return;
+    closeFind();
+    moveApp(app, channel.key);
+  }
+
+  /** Enter in the finder: the app is picked up, for the arrows and N. */
+  function pickUp(app: SoundApp) {
+    closeFind();
+    picked.value = app.key;
+    select(app.channel);
+  }
+
+  /** A column's key just pressed, lit on its keycap for a moment. */
+  const struck = ref<{ column: number; action: ColumnAction } | null>(null);
+  let struckTimer: ReturnType<typeof setTimeout> | undefined;
+  onUnmounted(() => clearTimeout(struckTimer));
+
+  function strike(column: number, action: ColumnAction) {
+    struck.value = { column, action };
+    clearTimeout(struckTimer);
+    struckTimer = setTimeout(() => (struck.value = null), STRUCK_MS);
+  }
 
   /** A change to the channels: saved, then shown once the next refresh has it. */
   async function change(work: () => Promise<unknown>) {
@@ -249,7 +336,7 @@
     if (channel) {
       list.push({
         label: channel.muted ? `Unmute ${channel.name}` : `Mute ${channel.name}`,
-        keys: 'm',
+        keys: columnLabel(selected.value, 'mute'),
         run: () => toggleMute(channel),
       });
       if (selected.value > 0)
@@ -317,9 +404,67 @@
     return false;
   }
 
+  /** Keys while the finder shows: typing goes to its field. */
+  function onFindKey(event: KeyboardEvent) {
+    const app = found.value;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (findQuery.value) findQuery.value = '';
+      else closeFind();
+      return;
+    }
+    if (event.key === 'Backspace' && !findQuery.value) {
+      event.preventDefault();
+      if (!event.repeat) closeFind();
+      return;
+    }
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      event.preventDefault();
+      const count = matches.value.length;
+      if (count)
+        findIndex.value = (findIndex.value + (event.key === 'ArrowDown' ? 1 : -1) + count) % count;
+      return;
+    }
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      return;
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      if (app && !event.repeat) pickUp(app);
+      return;
+    }
+    const at = event.ctrlKey || event.metaKey || event.altKey ? null : digit(event);
+    if (at !== null) {
+      event.preventDefault();
+      if (app && !event.repeat) send(app, at);
+    }
+  }
+
+  /** A column's key (columns.ts): its channel up, down or muted. */
+  function onColumnKey(event: KeyboardEvent): boolean {
+    const hit = columnKey(event.code);
+    const channel = hit ? channels.value[hit.column] : undefined;
+    if (!hit || !channel) return false;
+    event.preventDefault();
+    selected.value = hit.column;
+    strike(hit.column, hit.action);
+    if (hit.action === 'mute') {
+      if (!event.repeat) toggleMute(channel);
+    } else {
+      const size = event.shiftKey ? BIG_STEP : STEP;
+      nudge(channel, hit.action === 'up' ? size : -size);
+    }
+    return true;
+  }
+
   /** Called by the bar for every key while the Sound view shows. */
   function onKey(event: KeyboardEvent) {
     if (menu.onKey(event)) return;
+    if (finding.value) {
+      onFindKey(event);
+      return;
+    }
     const modifier = event.metaKey || event.ctrlKey;
     const app = pickedApp.value;
     if (app && !modifier && !event.altKey && onAppKey(event, app)) {
@@ -336,6 +481,14 @@
       event.preventDefault();
       if (!event.repeat) cycleDevice(event.shiftKey);
       return;
+    }
+    if (!modifier && !event.altKey) {
+      if (event.key === '/' || event.code === 'Slash') {
+        event.preventDefault();
+        if (!event.repeat) openFind();
+        return;
+      }
+      if (onColumnKey(event)) return;
     }
     const channel = current.value;
     const count = channels.value.length;
@@ -368,7 +521,7 @@
       return;
     }
     if (modifier || event.altKey) return;
-    if (event.key === 'm' || event.key === 'M' || event.key === ' ') {
+    if (event.key === ' ') {
       event.preventDefault();
       if (!event.repeat) toggleMute(channel);
       return;
@@ -393,7 +546,22 @@
     <div class="input-row">
       <BackButton @back="emit('exit')" />
       <span class="chip scope-label">Sound</span>
-      <span class="net-title">{{ sound?.device?.name ?? '' }}</span>
+      <input
+        v-if="finding"
+        ref="findEl"
+        v-model="findQuery"
+        class="query sound-find-query"
+        type="text"
+        role="combobox"
+        aria-label="Find an app"
+        aria-controls="sound-find"
+        aria-expanded="true"
+        :aria-activedescendant="found ? `sound-find-${findIndex}` : undefined"
+        placeholder="Find an app"
+        spellcheck="false"
+        autocomplete="off"
+      />
+      <span v-else class="net-title">{{ sound?.device?.name ?? '' }}</span>
       <span class="res-live" :class="{ on: live && !!sound }" aria-hidden="true" />
     </div>
 
@@ -421,6 +589,45 @@
       @fit="menu.shown.value = $event"
     />
 
+    <div v-else-if="finding" id="sound-find" class="sound-find" role="listbox" aria-label="Apps">
+      <div
+        v-for="(app, index) in matches"
+        :id="`sound-find-${index}`"
+        :key="app.key"
+        class="sound-find-row"
+        :class="{ selected: app.key === found?.key }"
+        role="option"
+        :aria-selected="app.key === found?.key"
+        @mousemove="findIndex = index"
+        @mousedown.prevent
+        @click="pickUp(app)"
+      >
+        <RowIcon :icon="app.icon" :label="app.name" :size="24" />
+        <span class="sound-find-name">
+          {{ app.name }}
+          <small>
+            in {{ channelName(app.channel)
+            }}{{ app.active && app.peak > 0.001 ? ' · playing' : '' }}
+          </small>
+        </span>
+      </div>
+      <p v-if="!matches.length" class="sound-find-empty">No open app matches.</p>
+      <div v-if="found" class="sound-find-send" @mousedown.prevent>
+        <span class="sound-find-label">Send to</span>
+        <template v-for="(channel, index) in channels" :key="channel.key">
+          <button
+            v-if="takes(channel)"
+            type="button"
+            class="sound-find-dest"
+            @click="found && send(found, index)"
+          >
+            <kbd>{{ index + 1 }}</kbd
+            >{{ channel.name }}
+          </button>
+        </template>
+      </div>
+    </div>
+
     <p v-else-if="loaded && !sound" class="sound-empty">
       Per-app volume isn't available on this computer yet.
     </p>
@@ -444,6 +651,7 @@
           idle: !channel.open,
           master: channel.kind === 'master',
           over: drag?.over === channel.key && channel.kind !== 'master',
+          target: takes(channel) && !drag,
         }"
         :data-channel="channel.key"
         role="option"
@@ -452,6 +660,7 @@
         @mousemove="selected = index"
         @wheel="wheel(channel, $event)"
       >
+        <kbd v-if="takes(channel) && !drag" class="strip-badge">{{ index + 1 }}</kbd>
         <div class="strip-head">
           <SpeakerIcon
             v-if="channel.kind === 'master'"
@@ -482,15 +691,14 @@
           <span class="fader-knob" :style="{ bottom: `${percent(channel.volume)}%` }" />
         </span>
 
-        <span class="strip-pct">{{ channel.open ? `${percent(channel.volume)}%` : '—' }}</span>
-        <div class="strip-foot">
-          <kbd class="strip-num">{{ index + 1 }}</kbd>
+        <div class="strip-level">
+          <span class="strip-pct">{{ channel.open ? `${percent(channel.volume)}%` : '—' }}</span>
           <button
             type="button"
             class="sound-mute"
             :class="{ on: channel.muted }"
             :aria-label="channel.muted ? `Unmute ${channel.name}` : `Mute ${channel.name}`"
-            v-tip="channel.muted ? 'Unmute (M)' : 'Mute (M)'"
+            v-tip="`${channel.muted ? 'Unmute' : 'Mute'} (${columnLabel(index, 'mute')})`"
             @click="toggleMute(channel)"
           >
             <svg
@@ -499,6 +707,17 @@
               v-html="channel.muted ? GLYPHS.speakerMuted : GLYPHS.speaker"
             />
           </button>
+        </div>
+        <div class="strip-keys" aria-hidden="true">
+          <span
+            v-for="action in COLUMN_ACTIONS"
+            :key="action"
+            class="strip-key"
+            :class="{ struck: struck?.column === index && struck.action === action }"
+          >
+            <kbd>{{ columnLabel(index, action) }}</kbd>
+            <i>{{ KEY_CAPTIONS[action] }}</i>
+          </span>
         </div>
 
         <div class="strip-apps">
@@ -522,7 +741,7 @@
               type="button"
               class="app-chip"
               :class="{
-                picked: app.key === picked,
+                picked: app.key === moving?.key,
                 playing: app.active && app.peak > 0.001,
                 held: drag?.app === app.key,
               }"
@@ -540,18 +759,24 @@
       </div>
 
       <div
-        v-if="drag && canAdd"
+        v-if="(drag || pickedApp) && canAdd"
         class="strip strip-new"
-        :class="{ over: drag.over === NEW_CHANNEL }"
+        :class="{ over: drag?.over === NEW_CHANNEL }"
         :data-channel="NEW_CHANNEL"
+        @click="pickedApp && newChannel(pickedApp)"
       >
+        <kbd v-if="pickedApp && !drag" class="strip-badge">N</kbd>
         <svg viewBox="0 0 24 24" aria-hidden="true" v-html="GLYPHS.plus" />
         <span>New channel</span>
       </div>
     </div>
 
     <footer class="footer">
-      <KeyHints :hints="actionsOpen ? MENU_HINTS : pickedApp ? APP_HINTS : DESK_HINTS" />
+      <KeyHints
+        :hints="
+          actionsOpen ? MENU_HINTS : finding ? FIND_HINTS : pickedApp ? APP_HINTS : DESK_HINTS
+        "
+      />
     </footer>
   </div>
 </template>

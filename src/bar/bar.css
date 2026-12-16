@@ -3455,6 +3455,7 @@ button.res-tile:hover,
 }
 
 .strip {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -3565,13 +3566,28 @@ button.res-tile:hover,
   font-size: 13px;
 }
 
-.strip-foot {
+.strip-level {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
-.strip-num {
+/* The channel's column of keys: up, down and mute (columns.ts). */
+.strip-keys {
+  display: flex;
+  gap: 3px;
+}
+
+.strip-key {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+
+.strip-key kbd,
+.strip-badge,
+.sound-find-dest kbd {
   min-width: 18px;
   padding: 0 4px;
   border: 1px solid var(--stroke-strong);
@@ -3583,9 +3599,121 @@ button.res-tile:hover,
   text-align: center;
 }
 
-.strip.selected .strip-num {
-  border-color: color-mix(in srgb, var(--focus) 55%, transparent);
+.strip-key i {
+  color: var(--faint);
+  font-size: 8.5px;
+  font-style: normal;
+  line-height: 10px;
+}
+
+.strip.selected .strip-key kbd {
+  border-color: color-mix(in srgb, var(--focus) 40%, transparent);
   color: var(--fg);
+}
+
+.strip-key.struck kbd {
+  border-color: var(--focus);
+  background: var(--focus);
+  color: var(--active-fg);
+}
+
+/* While an app is being moved, the channels that can take it show the digit that sends it. */
+.strip.target {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--focus) 35%, transparent);
+}
+
+.strip-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  border-color: var(--focus);
+  background: var(--focus);
+  color: var(--active-fg);
+  font-weight: 600;
+}
+
+/* The Sound view's finder (slash): open apps by name, and the channels to send one to. */
+.sound .sound-find-query {
+  font-size: 14px;
+}
+
+.sound .sound-find-query::placeholder {
+  color: var(--muted);
+}
+
+.sound-find {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  padding: 8px;
+  border-top: 1px solid var(--stroke);
+}
+
+.sound-find-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.sound-find-row.selected {
+  background: var(--select);
+}
+
+.sound-find-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-weight: 500;
+}
+
+.sound-find-name small {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+.sound-find-empty {
+  margin: 0;
+  padding: 10px;
+  color: var(--muted);
+}
+
+.sound-find-send {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px 2px;
+  font-size: 12px;
+}
+
+.sound-find-label {
+  margin-right: 4px;
+  color: var(--faint);
+}
+
+.sound-find-dest {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px 3px 4px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--chip);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.sound-find-dest:hover {
+  background: var(--chip-hover);
 }
 
 .strip-apps {
@@ -3655,6 +3783,7 @@ button.res-tile:hover,
 
 .strip-new {
   justify-content: center;
+  cursor: pointer;
   border: 1px dashed var(--stroke-strong);
   color: var(--muted);
 }
