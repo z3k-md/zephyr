@@ -28,6 +28,7 @@ mod launch_groups;
 mod logger;
 mod login_task;
 mod loopback;
+mod mixer;
 mod net;
 mod note_windows;
 mod notes;
@@ -145,6 +146,10 @@ pub fn run() {
             commands::sound::sound_set_volume,
             commands::sound::sound_step,
             commands::sound::sound_set_muted,
+            commands::sound::sound_assign,
+            commands::sound::sound_add_channel,
+            commands::sound::sound_remove_channel,
+            commands::sound::sound_shift_channel,
             commands::sound::sound_set_device,
             commands::sound::save_volume_keys,
             commands::sound::save_volume_overlay,

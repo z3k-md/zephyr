@@ -1363,7 +1363,7 @@
           />
           Volume keys show Zephyr's overlay
           <InfoTip
-            text="Replaces Windows' volume flyout. The keys change master; Alt with a volume key picks an app, which the keys change until the overlay fades. With the bar open, the levels show in the bar instead."
+            text="Replaces Windows' volume flyout. The keys change master; Alt with a volume key picks a channel, which the keys change until the overlay fades. With the bar open, the channels show in the bar instead."
           />
         </label>
         <label class="field">

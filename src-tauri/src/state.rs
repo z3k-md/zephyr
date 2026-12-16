@@ -124,6 +124,8 @@ pub struct Persisted {
     pub volume_keys: bool,
     /// Where the volume overlay shows: `bottom` or `top`, centered, or `bottom-right`.
     pub volume_overlay: String,
+    /// The Sound view's channels, in digit (and knob) order (mixer.rs).
+    pub channels: Vec<crate::mixer::Channel>,
     /// Where updates come from: `stable` releases from main, or `nightly` builds of develop.
     pub update_channel: String,
     /// Skin tone for emoji that take one: 0 is the default, 1–5 the five tones.
@@ -334,6 +336,7 @@ impl Persisted {
             cpu_temp: false,
             volume_keys: false,
             volume_overlay: "bottom".to_string(),
+            channels: crate::mixer::defaults(),
             update_channel: "stable".to_string(),
             emoji_skin: 0,
             emoji_recents: Vec::new(),

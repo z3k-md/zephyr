@@ -64,6 +64,8 @@ export interface Snapshot {
   volumeKeys: boolean;
   /** Where the volume overlay shows: `bottom` or `top`, centered, or `bottom-right`. */
   volumeOverlay: string;
+  /** The Sound view's channels, in digit order. */
+  channels: SoundChannelSaved[];
   /** Where updates come from: `stable` releases, or `nightly` builds of develop. */
   updateChannel: string;
   /** Skin tone for emoji that take one: 0 is the default, 1–5 the five tones. */
@@ -892,9 +894,36 @@ export interface SoundDevice {
   detail: string;
 }
 
-/** One app in the volume mixer, all its sessions together. */
-export interface AppAudio {
-  /** What the setters take: the program's path in lowercase, or `system`. */
+/** A channel as saved: a fixed slot the digits (and someday a knob) pick. */
+export interface SoundChannelSaved {
+  /** `master`, `rest` (Other) or one of the user's. */
+  key: string;
+  name: string;
+  /** Program file names in lowercase (`discord.exe`), or `system`. */
+  apps: string[];
+}
+
+/** A channel as it is now. */
+export interface SoundChannel {
+  key: string;
+  name: string;
+  icon: string;
+  kind: 'master' | 'apps' | 'rest';
+  /** 0–1: master's level, or the loudest of its apps'. */
+  volume: number;
+  /** Master muted, or every one of its apps. */
+  muted: boolean;
+  /** 0–1, how loud it is right now. */
+  peak: number;
+  /** One of its apps is playing (master always is). */
+  active: boolean;
+  /** Has an app open; false leaves it idle. */
+  open: boolean;
+}
+
+/** One app open on the output device, all its sessions together, and its channel. */
+export interface SoundApp {
+  /** The program's path in lowercase, or `system`. */
   key: string;
   name: string;
   icon: string;
@@ -905,19 +934,19 @@ export interface AppAudio {
   peak: number;
   /** Playing now, rather than open and quiet. */
   active: boolean;
+  /** The key of the channel it plays through. */
+  channel: string;
 }
 
-/** The default output device and what's on it. */
+/** The default output device, the channels and every app on it. */
 export interface Sound {
   device: SoundDevice | null;
   devices: SoundDevice[];
-  volume: number;
-  muted: boolean;
-  peak: number;
-  apps: AppAudio[];
+  channels: SoundChannel[];
+  apps: SoundApp[];
 }
 
-/** A level after a change: master (`key` = `master`) or an app. */
+/** A channel's level, for the volume overlay and the bar's drawer. */
 export interface SoundLevel {
   key: string;
   name: string;
@@ -928,10 +957,10 @@ export interface SoundLevel {
   active: boolean;
 }
 
-/** After a volume key: the keys' target and every level, for the overlay and the bar's drawer. */
+/** After a volume key: the keys' target and every channel, for the overlay and the bar's drawer. */
 export interface VolumeShown {
-  /** `master` or an app's key. */
+  /** The target channel's key. */
   key: string;
-  /** Master first, then the apps. */
+  /** The channels, in order. */
   levels: SoundLevel[];
 }

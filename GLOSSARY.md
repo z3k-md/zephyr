@@ -45,8 +45,12 @@ A small window that shows over the app in front without taking its focus, then g
 _Avoid_: popup, flyout, toast, OSD
 
 **Volume overlay**:
-The **Overlay** that shows the level when a volume key is pressed.
+The **Overlay** that shows a **Channel**'s level when a volume key is pressed.
 _Avoid_: OSD, flyout
+
+**Channel**:
+A fixed, numbered slot in the Sound **View** that one level moves: Master (the output device), a set of apps, or Other (every app no channel names). Channel n keeps digit n, and would be knob n on a hardware mixer.
+_Avoid_: group, session, slot, bus
 
 **Clipboard cycler**:
 The **Overlay** that steps through **Clipboard history** while Ctrl stays held after a copy.

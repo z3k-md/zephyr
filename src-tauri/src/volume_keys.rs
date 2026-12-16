@@ -1,8 +1,9 @@
 //! The volume keys, taken over (Settings › Sound): Zephyr changes the level itself and shows
 //! its own overlay instead of Windows' flyout, or a drawer in the bar when the bar is open.
-//! Plain keys change master. Alt with Volume Up or Down steps through the apps with audio, and
-//! the app picked stays the keys' target until the overlay fades; while the overlay is up, Tab
-//! and Shift+Tab step through them too. Alt+Mute opens the bar's Sound view on the target.
+//! Plain keys change master. Alt with Volume Up or Down steps through the channels (mixer.rs),
+//! always in the same order, and the channel picked stays the keys' target until the overlay
+//! fades; while the overlay is up, Tab and Shift+Tab step through them too. Alt+Mute opens the
+//! bar's Sound view on the target.
 
 #[cfg(windows)]
 use serde::Serialize;
@@ -15,9 +16,9 @@ use crate::audio::Level;
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Shown {
-    /// The keys' target: `master` or an app's key.
+    /// The keys' target: a channel's key.
     pub key: String,
-    /// Master first, then the apps, as Alt steps through them.
+    /// The channels, in the order Alt steps through them.
     pub levels: Vec<Level>,
 }
 
@@ -58,6 +59,8 @@ mod win {
     use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
+    use crate::mixer::{self, Command, MASTER_KEY};
+    use crate::state::AppState;
     use tauri::{AppHandle, Emitter, Manager};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -70,7 +73,6 @@ mod win {
     };
 
     use super::Shown;
-    use crate::audio::{self, MASTER_KEY, Target};
     use crate::overlay::{Overlay, Screen, Spot};
 
     /// A notch of the volume keys, as Windows steps them.
@@ -335,7 +337,7 @@ mod win {
         true
     }
 
-    /// Where the keys land, and until when, after an Alt press picked an app.
+    /// Where the keys land, and until when, after an Alt press picked a channel.
     struct Picked {
         key: String,
         until: Instant,
@@ -362,10 +364,15 @@ mod win {
                 mask_alt();
             }
             let now = Instant::now();
-            let mut levels = audio::levels();
-            if levels.is_empty() {
+            let saved = app
+                .state::<AppState>()
+                .snapshot()
+                .map(|persisted| persisted.channels.clone())
+                .unwrap_or_default();
+            let Some(mut mix) = mixer::snapshot(&saved) else {
                 continue;
-            }
+            };
+            let mut levels = mix.levels();
             let held = picked
                 .as_ref()
                 .filter(|picked| picked.until > now)
@@ -393,16 +400,17 @@ mod win {
                     key = levels[next].key.clone();
                     None
                 }
-                Press::Up { alt: false } => audio::step(&Target::from_key(&key), STEP),
-                Press::Down { alt: false } => audio::step(&Target::from_key(&key), -STEP),
-                Press::Wheel(delta) => audio::step(&Target::from_key(&key), delta),
-                Press::Mute { .. } => audio::toggle_mute(&Target::from_key(&key)),
+                Press::Up { alt: false } => Some(Command::Step(STEP)),
+                Press::Down { alt: false } => Some(Command::Step(-STEP)),
+                Press::Wheel(delta) => Some(Command::Step(delta)),
+                Press::Mute { .. } => Some(Command::ToggleMute),
                 Press::Reset | Press::Hold(_) => None,
             };
-            if let Some(level) = changed
-                && let Some(slot) = levels.iter_mut().find(|slot| slot.key == level.key)
+            if let Some(command) = changed
+                && let Some(after) = mixer::run(&saved, &key, command)
             {
-                *slot = level;
+                mix = after;
+                levels = mix.levels();
             }
             let hovered = HOVERED.load(Ordering::SeqCst);
             picked = Some(Picked {

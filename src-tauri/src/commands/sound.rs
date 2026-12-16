@@ -1,37 +1,94 @@
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use super::{blocking, save};
-use crate::audio::{self, Level, Sound, Target};
-use crate::state::Persisted;
+use crate::audio;
+use crate::mixer::{self, Command, Mixer};
+use crate::state::{AppState, Persisted};
 use crate::volume_keys;
 
-/// The Sound view's refresh: devices, master and every app, with how loud each is now.
-#[tauri::command]
-pub async fn sound_snapshot() -> Result<Option<Sound>, String> {
-    blocking(|| Ok(audio::snapshot())).await
+/// The saved channels, for a command on a blocking thread.
+fn channels(app: &AppHandle) -> Result<Vec<mixer::Channel>, String> {
+    Ok(app.state::<AppState>().snapshot()?.channels.clone())
 }
 
-/// Sets master (`key` = `master`) or an app's level, 0–1.
-#[tauri::command]
-pub async fn sound_set_volume(key: String, volume: f32) -> Result<Option<Level>, String> {
+/// Runs `command` on channel `key` (`master`, `rest` or one of the user's).
+async fn run(app: AppHandle, key: String, command: Command) -> Result<(), String> {
     blocking(move || {
-        Ok(audio::set_volume(
-            &Target::from_key(&key),
-            volume.clamp(0.0, 1.0),
-        ))
+        mixer::run(&channels(&app)?, &key, command);
+        Ok(())
     })
     .await
 }
 
-/// Moves master or an app by `delta`, -1–1.
+/// The Sound view's refresh: devices, the channels and every app, with how loud each is now.
 #[tauri::command]
-pub async fn sound_step(key: String, delta: f32) -> Result<Option<Level>, String> {
-    blocking(move || Ok(audio::step(&Target::from_key(&key), delta.clamp(-1.0, 1.0)))).await
+pub async fn sound_snapshot(app: AppHandle) -> Result<Option<Mixer>, String> {
+    blocking(move || Ok(mixer::snapshot(&channels(&app)?))).await
+}
+
+/// Sets a channel's level, 0–1.
+#[tauri::command]
+pub async fn sound_set_volume(app: AppHandle, key: String, volume: f32) -> Result<(), String> {
+    run(app, key, Command::Set(volume.clamp(0.0, 1.0))).await
+}
+
+/// Moves a channel by `delta`, -1–1.
+#[tauri::command]
+pub async fn sound_step(app: AppHandle, key: String, delta: f32) -> Result<(), String> {
+    run(app, key, Command::Step(delta.clamp(-1.0, 1.0))).await
 }
 
 #[tauri::command]
-pub async fn sound_set_muted(key: String, muted: bool) -> Result<Option<Level>, String> {
-    blocking(move || Ok(audio::set_muted(&Target::from_key(&key), muted))).await
+pub async fn sound_set_muted(app: AppHandle, key: String, muted: bool) -> Result<(), String> {
+    run(app, key, Command::Mute(muted)).await
+}
+
+/// Puts the app `app_key` in channel `channel` (`rest` takes it out of every channel).
+#[tauri::command]
+pub async fn sound_assign(
+    app: AppHandle,
+    app_key: String,
+    channel: String,
+) -> Result<Persisted, String> {
+    save(app, move |persisted| {
+        mixer::assign(&mut persisted.channels, &app_key, &channel)
+    })
+    .await
+}
+
+/// A new channel holding the app `app_key`, named `name`, just before Other.
+#[tauri::command]
+pub async fn sound_add_channel(
+    app: AppHandle,
+    app_key: String,
+    name: String,
+) -> Result<Persisted, String> {
+    save(app, move |persisted| {
+        mixer::add(&mut persisted.channels, &app_key, &name).map(|_| ())
+    })
+    .await
+}
+
+/// Takes away a channel; its apps fall to Other.
+#[tauri::command]
+pub async fn sound_remove_channel(app: AppHandle, channel: String) -> Result<Persisted, String> {
+    save(app, move |persisted| {
+        mixer::remove(&mut persisted.channels, &channel)
+    })
+    .await
+}
+
+/// Moves a channel one place left (`by` < 0) or right.
+#[tauri::command]
+pub async fn sound_shift_channel(
+    app: AppHandle,
+    channel: String,
+    by: i32,
+) -> Result<Persisted, String> {
+    save(app, move |persisted| {
+        mixer::shift(&mut persisted.channels, &channel, by)
+    })
+    .await
 }
 
 /// Makes a device the default output.

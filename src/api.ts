@@ -5,7 +5,6 @@ import type {
   FocusSettings,
   ClipDetail,
   Sound,
-  SoundLevel,
   ClipList,
   ClipboardSettings,
   DispatchOutcome,
@@ -796,24 +795,44 @@ export function quote(symbol: string, crypto: boolean, range: QuoteRange): Promi
   return invoke<Quote | null>('quote', { symbol, crypto, range });
 }
 
-/** The default output device, every device and each app's level, with how loud each is now;
- *  null where per-app levels aren't available (macOS). */
+/** The default output device, every device, the channels and each app, with how loud each is
+ *  now; null where per-app levels aren't available (macOS). */
 export function soundSnapshot(): Promise<Sound | null> {
   return invoke<Sound | null>('sound_snapshot');
 }
 
-/** Sets master (`key` = `master`) or an app's level, 0–1. */
-export function soundSetVolume(key: string, volume: number): Promise<SoundLevel | null> {
-  return invoke<SoundLevel | null>('sound_set_volume', { key, volume });
+/** Sets a channel's level, 0–1. */
+export function soundSetVolume(key: string, volume: number): Promise<void> {
+  return invoke('sound_set_volume', { key, volume });
 }
 
-/** Moves master or an app by `delta`, -1–1. */
-export function soundStep(key: string, delta: number): Promise<SoundLevel | null> {
-  return invoke<SoundLevel | null>('sound_step', { key, delta });
+/** Moves a channel by `delta`, -1–1. */
+export function soundStep(key: string, delta: number): Promise<void> {
+  return invoke('sound_step', { key, delta });
 }
 
-export function soundSetMuted(key: string, muted: boolean): Promise<SoundLevel | null> {
-  return invoke<SoundLevel | null>('sound_set_muted', { key, muted });
+export function soundSetMuted(key: string, muted: boolean): Promise<void> {
+  return invoke('sound_set_muted', { key, muted });
+}
+
+/** Puts an app in a channel; `rest` takes it out of every channel. */
+export function soundAssign(appKey: string, channel: string): Promise<Snapshot> {
+  return invoke<Snapshot>('sound_assign', { appKey, channel });
+}
+
+/** A new channel holding one app, just before Other. */
+export function soundAddChannel(appKey: string, name: string): Promise<Snapshot> {
+  return invoke<Snapshot>('sound_add_channel', { appKey, name });
+}
+
+/** Takes away a channel; its apps fall to Other. */
+export function soundRemoveChannel(channel: string): Promise<Snapshot> {
+  return invoke<Snapshot>('sound_remove_channel', { channel });
+}
+
+/** Moves a channel one place left (`by` < 0) or right. */
+export function soundShiftChannel(channel: string, by: number): Promise<Snapshot> {
+  return invoke<Snapshot>('sound_shift_channel', { channel, by });
 }
 
 /** Makes a device the default output for media, games and calls. */

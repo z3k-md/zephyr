@@ -10,7 +10,7 @@
 
   // The volume overlay, at the screen's corner while the bar is closed: the keys' target as
   // its icon, a slider and its level, as Maestro drew it. Tab (Shift+Tab back) or Alt+volume
-  // steps through the sources. Rust shows and hides the window, and keeps it up while the
+  // steps through the channels. Rust shows and hides the window, and keeps it up while the
   // pointer is on it; the wheel over it or a drag along its slider moves the level, a click
   // on the icon mutes, and a click anywhere else opens the Sound view on the target.
 

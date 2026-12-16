@@ -1,7 +1,7 @@
 import { ref } from 'vue';
 import { errorMessage, soundSetMuted, soundSetVolume } from '../api';
 
-/** A level the mixer shows: the device's (`master`) or an app's. */
+/** A level the mixer shows: a channel's, by its key. */
 export interface MixerLevel {
   key: string;
   name: string;
@@ -61,15 +61,17 @@ export function useMixer(onError: (message: string) => void, holdMs = HOLD_MS) {
     void apply(row, row.volume, !row.muted);
   }
 
-  /** The level under the pointer, while it presses or drags along a slider. `done` runs when
-   *  the pointer lets go. */
-  function slide(row: MixerLevel, event: PointerEvent, done?: () => void) {
+  /** The level under the pointer, while it presses or drags along a slider, or up a fader
+   *  (`vertical`). `done` runs when the pointer lets go. */
+  function slide(row: MixerLevel, event: PointerEvent, done?: () => void, vertical = false) {
     const track = event.currentTarget as HTMLElement;
     // The row the drag started on, so each move compares with the level it last set.
     let last: MixerLevel = row;
     const place = (move: PointerEvent) => {
       const box = track.getBoundingClientRect();
-      const level = (move.clientX - box.left) / Math.max(1, box.width);
+      const level = vertical
+        ? (box.bottom - move.clientY) / Math.max(1, box.height)
+        : (move.clientX - box.left) / Math.max(1, box.width);
       void apply(last, level, false);
       last = { ...last, volume: Math.min(1, Math.max(0, level)), muted: false };
     };

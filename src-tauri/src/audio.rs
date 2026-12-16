@@ -44,18 +44,20 @@ pub struct Sound {
     pub apps: Vec<AppAudio>,
 }
 
-/// Where a level change lands: the default device, or one app on it.
+/// Where a level change lands: the default device, or a set of apps on it (a channel's), which
+/// all land on the same level.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     Master,
-    App(String),
+    Apps(Vec<String>),
 }
 
-/// A level after a change, for the volume overlay.
+/// A channel's level, for the volume overlay and the bar's drawer.
+#[cfg(windows)]
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Level {
-    /// `master`, or the app's key.
+    /// The channel's key: `master`, `rest` or one of the user's.
     pub key: String,
     pub name: String,
     pub icon: String,
@@ -65,22 +67,11 @@ pub struct Level {
     pub active: bool,
 }
 
-#[cfg(windows)]
-const SYSTEM_KEY: &str = "system";
-pub const MASTER_KEY: &str = "master";
-
-impl Target {
-    pub fn from_key(key: &str) -> Target {
-        if key == MASTER_KEY {
-            Target::Master
-        } else {
-            Target::App(key.to_string())
-        }
-    }
-}
+/// The key system sounds go by, in place of a program's path.
+pub const SYSTEM_KEY: &str = "system";
 
 #[cfg(windows)]
-pub use win::{levels, set_default_device, set_muted, set_volume, snapshot, step, toggle_mute};
+pub use win::{change, set_default_device, snapshot};
 
 #[cfg(not(windows))]
 mod other {
@@ -89,13 +80,10 @@ mod other {
     pub fn snapshot() -> Option<Sound> {
         None
     }
-    pub fn set_volume(_target: &Target, _volume: f32) -> Option<Level> {
-        None
-    }
-    pub fn set_muted(_target: &Target, _muted: bool) -> Option<Level> {
-        None
-    }
-    pub fn step(_target: &Target, _delta: f32) -> Option<Level> {
+    pub fn change(
+        _target: &Target,
+        _change: impl Fn(f32, bool) -> (f32, bool),
+    ) -> Option<(f32, bool)> {
         None
     }
     pub fn set_default_device(_id: &str) -> Result<(), String> {
@@ -104,7 +92,7 @@ mod other {
 }
 
 #[cfg(not(windows))]
-pub use other::{set_default_device, set_muted, set_volume, snapshot, step};
+pub use other::{change, set_default_device, snapshot};
 
 #[cfg(windows)]
 mod win {
@@ -395,43 +383,13 @@ mod win {
         })
     }
 
-    /// Master and each app's level, in the order the overlay steps through them: master,
-    /// then apps playing now, then the rest. System sounds are left out.
-    pub fn levels() -> Vec<Level> {
-        let Some(sound) = snapshot() else {
-            return Vec::new();
-        };
-        let mut list = vec![Level {
-            key: MASTER_KEY.to_string(),
-            name: sound
-                .device
-                .as_ref()
-                .map(|device| device.name.clone())
-                .unwrap_or_else(|| "Master".to_string()),
-            icon: "glyph:speaker".to_string(),
-            volume: sound.volume,
-            muted: sound.muted,
-            active: true,
-        }];
-        list.extend(
-            sound
-                .apps
-                .into_iter()
-                .filter(|app| app.key != SYSTEM_KEY)
-                .map(|app| Level {
-                    key: app.key,
-                    name: app.name,
-                    icon: app.icon,
-                    volume: app.volume,
-                    muted: app.muted,
-                    active: app.active,
-                }),
-        );
-        list
-    }
     /// Changes `target`'s level and mute with `change`, which gets the current pair and
-    /// returns the new one. Every session of an app lands on the same level.
-    fn change(target: &Target, change: impl Fn(f32, bool) -> (f32, bool)) -> Option<Level> {
+    /// returns the new one; returns the new pair. A set of apps reads as its loudest, and is
+    /// muted only if all of it is; every session of every app lands on the same level.
+    pub fn change(
+        target: &Target,
+        change: impl Fn(f32, bool) -> (f32, bool),
+    ) -> Option<(f32, bool)> {
         let devices = enumerator()?;
         let device = default_device(&devices)?;
         match target {
@@ -451,27 +409,23 @@ mod win {
                     if mute != muted {
                         endpoint.SetMute(mute, std::ptr::null()).ok()?;
                     }
-                    Some(Level {
-                        key: MASTER_KEY.to_string(),
-                        name: device_info(&device)
-                            .map(|info| info.name)
-                            .unwrap_or_else(|| "Master".to_string()),
-                        icon: "glyph:speaker".to_string(),
-                        volume: next,
-                        muted: mute,
-                        active: true,
-                    })
+                    Some((next, mute))
                 }
             }
-            Target::App(key) => {
+            Target::Apps(keys) => {
                 let found: Vec<Session> = sessions(&device)
                     .into_iter()
-                    .filter(|session| &session.key == key)
+                    .filter(|session| keys.contains(&session.key))
                     .collect();
-                let first = found.first()?;
+                if found.is_empty() {
+                    return None;
+                }
                 // SAFETY: calls on live session volumes.
                 unsafe {
-                    let level = first.volume.GetMasterVolume().ok()?;
+                    let level = found
+                        .iter()
+                        .filter_map(|session| session.volume.GetMasterVolume().ok())
+                        .fold(0.0_f32, f32::max);
                     let muted = found
                         .iter()
                         .all(|session| session.volume.GetMute().is_ok_and(|mute| mute.as_bool()));
@@ -481,37 +435,10 @@ mod win {
                         let _ = session.volume.SetMasterVolume(next, std::ptr::null());
                         let _ = session.volume.SetMute(mute, std::ptr::null());
                     }
-                    Some(Level {
-                        key: key.clone(),
-                        name: app_name(first),
-                        icon: app_icon(first),
-                        volume: next,
-                        muted: mute,
-                        active: found.iter().any(|session| session.active),
-                    })
+                    Some((next, mute))
                 }
             }
         }
-    }
-
-    pub fn set_volume(target: &Target, volume: f32) -> Option<Level> {
-        change(target, |_, muted| (volume, muted))
-    }
-
-    pub fn set_muted(target: &Target, muted: bool) -> Option<Level> {
-        change(target, |level, _| (level, muted))
-    }
-
-    pub fn toggle_mute(target: &Target) -> Option<Level> {
-        change(target, |level, muted| (level, !muted))
-    }
-
-    /// Moves `target` by `delta` (0–1), snapped to whole percents; going up unmutes.
-    pub fn step(target: &Target, delta: f32) -> Option<Level> {
-        change(target, |level, muted| {
-            let next = ((level + delta) * 100.0).round() / 100.0;
-            (next, muted && delta <= 0.0)
-        })
     }
 
     // Windows has no public way to change the default device; this is the interface its own
