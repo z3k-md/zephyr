@@ -1009,12 +1009,14 @@ pub fn memory_breakdown() -> Option<MemoryBreakdown> {
 /// Windows closes its windows, and other processes get SIGTERM. A force quit ends them at
 /// once. On Windows it takes the whole app down: the processes it started from its own folder
 /// too (an Electron app's helpers, a tray app's workers), and what Windows keeps from Zephyr
-/// goes to the force quit helper when that's on (quit_helper.rs).
-pub fn quit(name: &str, pids: &[u32], force: bool) -> Result<usize, String> {
+/// goes to the force quit helper when `helper` (the setting) is on (quit_helper.rs).
+pub fn quit(name: &str, pids: &[u32], force: bool, helper: bool) -> Result<usize, String> {
     #[cfg(windows)]
     if force {
-        return force_quit(name, pids);
+        return force_quit(name, pids, helper);
     }
+    #[cfg(not(windows))]
+    let _ = helper;
     // The page's list can be a tick old, and an ended process's pid can be handed to another
     // since, so only the processes that are still `name` are acted on. That also makes the
     // protected check below hold for what actually runs, not just what the page called it.
@@ -1047,18 +1049,22 @@ pub fn quit(name: &str, pids: &[u32], force: bool) -> Result<usize, String> {
 /// Windows: ends a row's processes and everything they started from the app's folder, all at
 /// once, handing what Windows refuses to the helper when it's on.
 #[cfg(windows)]
-fn force_quit(name: &str, pids: &[u32]) -> Result<usize, String> {
+fn force_quit(name: &str, pids: &[u32], on: bool) -> Result<usize, String> {
     use crate::quit_helper;
     // Only what still runs `name`, as above, so the protected check holds for what runs.
-    let targets = force_targets(name, pids);
-    if targets.is_empty() {
+    // Zephyr itself, when it's among them, goes once everything else has.
+    let me = std::process::id();
+    let (own, targets): (Vec<_>, Vec<_>) = force_targets(name, pids)
+        .into_iter()
+        .partition(|target| target.pid == me);
+    if targets.is_empty() && own.is_empty() {
         return Err(format!("{name} isn't running any more"));
     }
     if protected(name) {
         return Err(refused(name));
     }
     let mut result = quit_helper::terminate(&targets);
-    let helper = quit_helper::available();
+    let helper = quit_helper::available(on);
     let mut failed = None;
     if !result.denied.is_empty() && helper {
         match quit_helper::ask(&result.denied) {
@@ -1073,6 +1079,9 @@ fn force_quit(name: &str, pids: &[u32]) -> Result<usize, String> {
                 failed = Some(err);
             }
         }
+    }
+    if !own.is_empty() {
+        result.ended.extend(quit_helper::terminate(&own).ended);
     }
     force_outcome(
         name,
@@ -1134,9 +1143,10 @@ fn force_outcome(
 }
 
 /// Windows: the row's processes that still run `name`, and those they started (and those
-/// started in turn) whose program is in the app's folder. Apps they launched from elsewhere
-/// are left alone, and so is everything under Windows' own folder, so force quitting Explorer
-/// or a shell ends only that.
+/// started in turn) whose program is in that process's own folder. Apps they launched from
+/// elsewhere are left alone, and so is everything under Windows' own folder, so force quitting
+/// Explorer or a shell ends only that. A folder many programs share (Downloads, a drive's
+/// root) isn't an app's, so a program run from one ends alone.
 #[cfg(windows)]
 fn force_targets(name: &str, pids: &[u32]) -> Vec<crate::quit_helper::Target> {
     let Ok(mut system) = System::new() else {
@@ -1157,49 +1167,52 @@ fn force_targets(name: &str, pids: &[u32]) -> Vec<crate::quit_helper::Target> {
                 .is_some_and(|identity| identity.name.eq_ignore_ascii_case(name))
         })
         .collect();
-    let mut chosen = roots.clone();
     let windows = std::env::var_os("SystemRoot")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| r"C:\Windows".into());
-    let folder = roots
-        .iter()
-        .find_map(|pid| system.process(*pid)?.exe()?.parent().map(Path::to_path_buf))
-        .filter(|folder| !same_or_inside(folder, &windows));
-    if let Some(folder) = folder {
-        let mut children: HashMap<Pid, Vec<Pid>> = HashMap::new();
-        for (pid, process) in system.processes() {
-            if let Some(parent) = process.parent() {
-                children.entry(parent).or_default().push(*pid);
-            }
+    let shared = shared_folders();
+    let mut children: HashMap<Pid, Vec<Pid>> = HashMap::new();
+    for (pid, process) in system.processes() {
+        if let Some(parent) = process.parent() {
+            children.entry(parent).or_default().push(*pid);
         }
-        let mut seen: HashSet<Pid> = roots.iter().copied().collect();
-        let mut frontier = roots;
-        while let Some(parent) = frontier.pop() {
-            let born = system
-                .process(parent)
-                .map_or(0, |process| process.start_time());
-            for child in children.get(&parent).into_iter().flatten() {
-                let Some(process) = system.process(*child) else {
-                    continue;
-                };
-                // A parent's ID can be reused: a process older than its "parent" isn't its.
-                if process.start_time() < born || !seen.insert(*child) {
-                    continue;
-                }
-                if process
-                    .exe()
-                    .is_some_and(|exe| same_or_inside(exe, &folder))
-                {
-                    chosen.push(*child);
-                    frontier.push(*child);
-                }
+    }
+    let mut chosen = roots.clone();
+    let mut seen: HashSet<Pid> = roots.iter().copied().collect();
+    // Each root with its own folder, which its descendants carry down.
+    let mut frontier: Vec<(Pid, std::path::PathBuf)> = roots
+        .iter()
+        .filter_map(|pid| {
+            let folder = system.process(*pid)?.exe()?.parent()?.to_path_buf();
+            own_folder(&folder, &windows, &shared).then_some((*pid, folder))
+        })
+        .collect();
+    while let Some((parent, folder)) = frontier.pop() {
+        let born = system
+            .process(parent)
+            .map_or(0, |process| process.start_time());
+        for child in children.get(&parent).into_iter().flatten() {
+            let Some(process) = system.process(*child) else {
+                continue;
+            };
+            // A parent's ID can be reused: a process older than its "parent" isn't its.
+            if process.start_time() < born || !seen.insert(*child) {
+                continue;
+            }
+            if process
+                .exe()
+                .is_some_and(|exe| same_or_inside(exe, &folder) && !same_or_inside(exe, &windows))
+            {
+                chosen.push(*child);
+                frontier.push((*child, folder.clone()));
             }
         }
     }
     chosen
         .into_iter()
         .filter_map(|pid| {
-            let file = system.process(pid)?.name().to_string_lossy().into_owned();
+            let process = system.process(pid)?;
+            let file = process.name().to_string_lossy().into_owned();
             let name = match file.len().checked_sub(4) {
                 Some(end)
                     if file.is_char_boundary(end) && file[end..].eq_ignore_ascii_case(".exe") =>
@@ -1211,9 +1224,60 @@ fn force_targets(name: &str, pids: &[u32]) -> Vec<crate::quit_helper::Target> {
             Some(crate::quit_helper::Target {
                 pid: pid.as_u32(),
                 name,
+                started: process.start_time(),
             })
         })
         .collect()
+}
+
+/// Folders many programs share, so being in one doesn't make two programs one app's.
+#[cfg(windows)]
+fn shared_folders() -> Vec<std::path::PathBuf> {
+    use std::path::PathBuf;
+    let env = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    let mut folders: Vec<PathBuf> = [
+        "USERPROFILE",
+        "PUBLIC",
+        "TEMP",
+        "TMP",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "ProgramData",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramW6432",
+    ]
+    .into_iter()
+    .filter_map(env)
+    .collect();
+    if let Some(home) = env("USERPROFILE") {
+        for folder in ["Downloads", "Desktop", "Documents"] {
+            folders.push(home.join(folder));
+        }
+    }
+    if let Some(local) = env("LOCALAPPDATA") {
+        folders.push(local.join("Programs"));
+        folders.push(local.join("Temp"));
+    }
+    if let Some(drive) = std::env::var_os("SystemDrive") {
+        folders.push(PathBuf::from(format!(r"{}\Users", drive.to_string_lossy())));
+    }
+    folders
+}
+
+/// Whether `folder` is one program's own: not under Windows' folder (whose programs start one
+/// another), not a drive's root, and not one of the `shared` ones.
+#[cfg(any(windows, test))]
+fn own_folder(folder: &Path, windows: &Path, shared: &[std::path::PathBuf]) -> bool {
+    let root = !folder
+        .to_string_lossy()
+        .trim_end_matches(['\\', '/'])
+        .contains(['\\', '/']);
+    !root
+        && !same_or_inside(folder, windows)
+        && !shared
+            .iter()
+            .any(|shared| same_or_inside(folder, shared) && same_or_inside(shared, folder))
 }
 
 /// Whether `path` is `folder` or inside it, ignoring case as Windows does.
@@ -1501,6 +1565,27 @@ mod tests {
     }
 
     #[test]
+    fn only_a_folder_of_its_own_takes_its_children_down() {
+        let windows = Path::new(r"C:\Windows");
+        let shared = [
+            std::path::PathBuf::from(r"C:\Users\me\Downloads"),
+            std::path::PathBuf::from(r"C:\Program Files"),
+        ];
+        let own = |folder: &str| own_folder(Path::new(folder), windows, &shared);
+        assert!(own(
+            r"C:\Users\me\AppData\Local\Programs\MetaTFT Standalone"
+        ));
+        assert!(own(r"C:\Program Files\Mozilla Firefox"));
+        assert!(own(r"C:\Users\me\Downloads\some-app"));
+        assert!(!own(r"C:\Users\me\Downloads"));
+        assert!(!own(r"c:\users\me\downloads\"));
+        assert!(!own(r"C:\Program Files"));
+        assert!(!own(r"C:\"));
+        assert!(!own(r"D:"));
+        assert!(!own(r"C:\Windows\System32"));
+    }
+
+    #[test]
     fn a_new_process_keeps_its_first_seconds_of_history() {
         let now = Instant::now();
         let history = VecDeque::from([
@@ -1577,7 +1662,7 @@ mod tests {
         assert!(still_named("lsass", &[own]).is_empty());
         assert!(still_named(&name, &[u32::MAX - 1]).is_empty());
         assert_eq!(
-            quit("lsass", &[own], true),
+            quit("lsass", &[own], true, false),
             Err("lsass isn't running any more".to_string())
         );
     }

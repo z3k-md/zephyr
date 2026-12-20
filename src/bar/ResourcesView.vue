@@ -199,6 +199,14 @@
     return index < 0 ? 0 : index;
   });
   const current = computed<ResourceRow | undefined>(() => visible.value[selectedIndex.value]);
+  // A confirm belongs to its row: folding, filtering or a refresh that moves the selection
+  // off it drops it, so Enter can never end some other app.
+  watch(
+    () => current.value?.key,
+    (key) => {
+      if (confirming.value && confirming.value.key !== key) confirming.value = null;
+    }
+  );
 
   function toggleExpand(row: ResourceRow) {
     const next = new Set(expanded.value);
@@ -574,7 +582,7 @@
       if (event.key === 'Enter') {
         event.preventDefault();
         const row = current.value;
-        if (row && !event.repeat) void quit(row, pending.force);
+        if (row?.key === pending.key && !event.repeat) void quit(row, pending.force);
         return;
       }
       confirming.value = null;

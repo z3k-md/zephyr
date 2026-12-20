@@ -7,10 +7,13 @@
 //!
 //! The helper waits on a named pipe that only the signed-in user can open (and nothing
 //! sandboxed, below medium integrity), and only answers Zephyr's own program. Zephyr checks in
-//! turn that the pipe's server is the helper's protected copy. A request names each process
-//! with the program it should still be running, so a process ID that has since been reused is
-//! left alone, and processes Windows can't do without are refused, as they are by Zephyr.
-//! The helper quits when Zephyr does.
+//! turn that the pipe's server is the helper's protected copy. That is the boundary: other
+//! users, sandboxed apps and other machines can't use it, but a program already running as you
+//! could, the way it could already drive Zephyr itself. Ending processes without asking each
+//! time is what turning it on agrees to. A request names each process with the program it
+//! should still be running and when it started, so a process ID that has since been reused is
+//! left alone, and processes Windows can't do without are refused, as they are by Zephyr. Zephyr
+//! asks it only while the setting is on, and it quits when Zephyr does.
 //!
 //! [`terminate`] is how both Zephyr and the helper end processes: every one is opened first,
 //! then all are ended together, so none gets the chance to restart another.
@@ -38,6 +41,10 @@ const HELPER: crate::elevated::Helper = crate::elevated::Helper {
 pub struct Target {
     pub pid: u32,
     pub name: String,
+    /// When it started, in seconds since 1970, or 0 when unknown: a process that has its ID
+    /// now started later.
+    #[serde(default)]
+    pub started: u64,
 }
 
 /// What became of each process asked to end.
@@ -69,8 +76,11 @@ mod imp {
     use std::path::Path;
     use std::time::{Duration, Instant};
 
+    use std::sync::{Arc, Mutex};
+
     use windows::Win32::Foundation::{
-        CloseHandle, ERROR_ACCESS_DENIED, ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, LocalFree,
+        CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_ACCESS_DENIED,
+        ERROR_PIPE_CONNECTED, FILETIME, HANDLE, HLOCAL, LocalFree, WAIT_OBJECT_0,
     };
     use windows::Win32::Security::Authorization::{
         ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -82,14 +92,16 @@ mod imp {
     use windows::Win32::Storage::FileSystem::{
         FILE_FLAG_FIRST_PIPE_INSTANCE, FlushFileBuffers, PIPE_ACCESS_DUPLEX,
     };
+    use windows::Win32::System::IO::CancelSynchronousIo;
     use windows::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
         GetNamedPipeServerProcessId, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
         PIPE_TYPE_BYTE, PIPE_WAIT,
     };
     use windows::Win32::System::Threading::{
-        GetCurrentProcess, IsProcessCritical, OpenProcess, OpenProcessToken,
-        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess,
+        GetCurrentProcess, GetCurrentThread, GetProcessTimes, IsProcessCritical, OpenProcess,
+        OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
     };
     use windows::core::{BOOL, HSTRING};
 
@@ -101,6 +113,13 @@ mod imp {
 
     /// Zephyr's own program, the only one the helper answers.
     const ZEPHYR_EXE: &str = "zephyr.exe";
+
+    /// The longest a request may take, end to end, before it's given up on.
+    const PATIENCE: Duration = Duration::from_secs(10);
+
+    /// The longest the helper waits on a caller to send or read, so a stalled one can't keep
+    /// the pipe from Zephyr.
+    const STALL: Duration = Duration::from_secs(5);
 
     /// The signed-in user's SID, which this process (elevated or not) runs as.
     fn user_sid() -> Option<String> {
@@ -148,13 +167,39 @@ mod imp {
             .is_some_and(|stem| stem.to_string_lossy().eq_ignore_ascii_case(name))
     }
 
+    /// Whether the process behind `handle` is still the one `target` names: the same program,
+    /// started when it was (to the second, as the list knows it).
+    fn still(handle: HANDLE, target: &Target) -> bool {
+        crate::util::image_path(handle).is_some_and(|path| runs(&path, &target.name))
+            && (target.started == 0
+                || started(handle).is_some_and(|at| at.abs_diff(target.started) <= 1))
+    }
+
+    /// When a process started, in seconds since 1970.
+    fn started(handle: HANDLE) -> Option<u64> {
+        let mut times = [FILETIME::default(); 4];
+        let [created, exited, kernel, user] = &mut times;
+        // SAFETY: a handle with query rights; the times are written into the array.
+        unsafe { GetProcessTimes(handle, created, exited, kernel, user) }.ok()?;
+        let ticks = (u64::from(times[0].dwHighDateTime) << 32) | u64::from(times[0].dwLowDateTime);
+        // 100ns ticks since 1601.
+        (ticks / 10_000_000).checked_sub(11_644_473_600)
+    }
+
+    /// Whether a process has ended.
+    fn exited(handle: HANDLE) -> bool {
+        // SAFETY: a handle opened with the right to wait on it; not waited on, only asked.
+        unsafe { WaitForSingleObject(handle, 0) == WAIT_OBJECT_0 }
+    }
+
     /// Ends every target that still runs its program, all at once: each is opened first, then
     /// all are ended, so a process can't start another (or itself) again in between. Processes
-    /// the system needs are refused. This process, if asked, goes last.
+    /// the system needs are refused, and so is any Windows can't say isn't one. This process,
+    /// if asked, goes last.
     pub fn terminate(targets: &[Target]) -> Ended {
         let mut result = Ended::default();
         let me = std::process::id();
-        let mut open: Vec<(u32, HANDLE)> = Vec::new();
+        let mut open: Vec<(&Target, HANDLE)> = Vec::new();
         for target in targets {
             // The idle process and System.
             if target.pid <= 4 || crate::resources::protected(&target.name) {
@@ -164,7 +209,7 @@ mod imp {
             // SAFETY: each handle is checked before use and closed below.
             unsafe {
                 let handle = match OpenProcess(
-                    PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+                    PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
                     false,
                     target.pid,
                 ) {
@@ -178,33 +223,30 @@ mod imp {
                         continue;
                     }
                 };
-                if !crate::util::image_path(handle).is_some_and(|path| runs(&path, &target.name)) {
+                if !still(handle, target) {
                     result.gone.push(target.pid);
                     let _ = CloseHandle(handle);
                     continue;
                 }
+                // Ending a critical process stops Windows, so only one known not to be ends.
                 let mut critical = BOOL(0);
-                if IsProcessCritical(handle, &mut critical).is_ok() && critical.as_bool() {
+                if IsProcessCritical(handle, &mut critical).is_err() || critical.as_bool() {
                     result.critical.push(target.pid);
                     let _ = CloseHandle(handle);
                     continue;
                 }
-                open.push((target.pid, handle));
+                open.push((target, handle));
             }
         }
-        open.sort_by_key(|(pid, _)| *pid == me);
-        for (pid, handle) in open {
-            // SAFETY: a handle opened above with the right to end it, closed after.
+        open.sort_by_key(|(target, _)| target.pid == me);
+        for (target, handle) in open {
+            // SAFETY: a handle opened above with the right to end it, closed after. One that
+            // can't be ended but has, by now, counts as ended; one still running is refused.
             unsafe {
-                match TerminateProcess(handle, 1) {
-                    Ok(()) => result.ended.push(pid),
-                    Err(err) if err.code() == ERROR_ACCESS_DENIED.to_hresult() => {
-                        if let Some(target) = targets.iter().find(|target| target.pid == pid) {
-                            result.denied.push(target.clone());
-                        }
-                    }
-                    // Already on its way out.
-                    Err(_) => result.ended.push(pid),
+                if TerminateProcess(handle, 1).is_ok() || exited(handle) {
+                    result.ended.push(target.pid);
+                } else {
+                    result.denied.push(target.clone());
                 }
                 let _ = CloseHandle(handle);
             }
@@ -228,9 +270,10 @@ mod imp {
         }
     }
 
-    /// Whether the helper is set up for this Zephyr.
-    pub fn available() -> bool {
-        HELPER.current()
+    /// Whether the helper is on and set up for this Zephyr. A copy left behind with the
+    /// setting off is never asked.
+    pub fn available(on: bool) -> bool {
+        on && HELPER.current()
     }
 
     /// Whether the helper needs setting up again: its copy is missing, or outdated.
@@ -238,17 +281,37 @@ mod imp {
         !HELPER.current()
     }
 
-    /// Turns the helper on or off. Either way Windows asks for permission once.
+    /// Turns the helper on or off. Either way Windows asks for permission once. On counts only
+    /// once the helper answers, as this user, from its protected copy.
     pub fn set(on: bool) -> Result<(), String> {
-        if on {
-            HELPER.set_up(None)
-        } else {
-            HELPER.remove()
+        if !on {
+            return HELPER.remove();
         }
+        HELPER.set_up(None)?;
+        ask(&[]).map(|_| ()).map_err(|err| {
+            log::error!("force quit: set up, but the helper doesn't answer: {err}");
+            format!(
+                "The helper was set up but doesn't answer ({err}). Setting it up from an \
+                 administrator's own account may help."
+            )
+        })
     }
 
-    /// Has the helper end `targets`, starting it first when it isn't running.
+    /// Has the helper end `targets`, starting it first when it isn't running. Gives up after
+    /// a while rather than wait on a helper that's stuck.
     pub fn ask(targets: &[Target]) -> Result<Ended, String> {
+        let targets = targets.to_vec();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(exchange(&targets));
+        });
+        receiver
+            .recv_timeout(PATIENCE)
+            .unwrap_or_else(|_| Err("The force quit helper didn't answer in time.".into()))
+    }
+
+    /// One request and its answer.
+    fn exchange(targets: &[Target]) -> Result<Ended, String> {
         let pipe = connect()?;
         let mut server = 0u32;
         // SAFETY: the pipe's own handle, borrowed for the call.
@@ -318,7 +381,7 @@ mod imp {
             return;
         }
         HELPER.quit_with_zephyr();
-        let (Some(name), Some(sid)) = (pipe_name(), user_sid()) else {
+        let (Some(name), Some(sid), Some(serving)) = (pipe_name(), user_sid(), watchdog()) else {
             return;
         };
         // SAFETY: the security descriptor is freed once the pipe is made; the pipe's handle
@@ -367,15 +430,70 @@ mod imp {
                 Ok(()) => true,
                 Err(err) => err.code() == ERROR_PIPE_CONNECTED.to_hresult(),
             };
-            if connected && from_zephyr(pipe) {
-                serve(pipe);
+            if connected {
+                set_serving(&serving, Some(Instant::now()));
+                if from_zephyr(pipe) {
+                    serve(pipe);
+                }
+                // SAFETY: the same pipe, emptied for the caller.
+                unsafe {
+                    let _ = FlushFileBuffers(pipe);
+                }
+                set_serving(&serving, None);
             }
-            // SAFETY: the same pipe, emptied and freed for the next caller.
+            // SAFETY: the same pipe, freed for the next caller.
             unsafe {
-                let _ = FlushFileBuffers(pipe);
                 let _ = DisconnectNamedPipe(pipe);
             }
         }
+    }
+
+    /// Since when the helper has been serving a caller, if it is.
+    type Serving = Arc<Mutex<Option<Instant>>>;
+
+    fn set_serving(serving: &Serving, since: Option<Instant>) {
+        *serving
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = since;
+    }
+
+    /// Watches this thread serve: a caller that stalls past [`STALL`] has its read or write
+    /// cancelled. Cancelling only while serving (under the lock) never touches the wait for
+    /// the next caller.
+    fn watchdog() -> Option<Serving> {
+        let mut thread = HANDLE::default();
+        // SAFETY: a real handle to this thread from its pseudo-handle, kept for the helper's
+        // life.
+        unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                GetCurrentThread(),
+                GetCurrentProcess(),
+                &mut thread,
+                0,
+                false,
+                DUPLICATE_SAME_ACCESS,
+            )
+            .ok()?;
+        }
+        let thread = thread.0 as usize;
+        let serving: Serving = Arc::new(Mutex::new(None));
+        let watched = Arc::clone(&serving);
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_millis(500));
+                let since = watched
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if since.is_some_and(|since| since.elapsed() > STALL) {
+                    // SAFETY: the serving thread's handle, from above.
+                    unsafe {
+                        let _ = CancelSynchronousIo(HANDLE(thread as *mut _));
+                    }
+                }
+            }
+        });
+        Some(serving)
     }
 
     /// Whether the caller on the pipe runs Zephyr's own program.
@@ -434,3 +552,38 @@ mod imp_other {
 
 #[cfg(not(windows))]
 pub use imp_other::{helper, needs_setup, set, start};
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_process_that_started_then_is_ended() {
+        let mut child = std::process::Command::new(crate::elevated::system_tool("PING.EXE"))
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let mut system = sysinfo::System::new().unwrap();
+        system.refresh_processes(
+            sysinfo::ProcessesToUpdate::Some(&[sysinfo::Pid::from_u32(pid)]),
+            true,
+        );
+        let started = system
+            .process(sysinfo::Pid::from_u32(pid))
+            .unwrap()
+            .start_time();
+        let target = |started| Target {
+            pid,
+            name: "PING".into(),
+            started,
+        };
+        // Started a minute later: some other process that has its ID now.
+        let later = terminate(&[target(started + 60)]);
+        assert_eq!(later.gone, [pid]);
+        let ended = terminate(&[target(started)]);
+        assert_eq!(ended.ended, [pid]);
+        assert!(child.wait().is_ok());
+    }
+}

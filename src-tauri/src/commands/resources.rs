@@ -1,9 +1,9 @@
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 use super::{blocking, save, save_now};
 use crate::bar;
-use crate::state::Persisted;
+use crate::state::{AppState, Persisted};
 
 /// CPU, memory, disk and network for the bar's footer; the bar asks about once a second
 /// while it is showing.
@@ -38,10 +38,19 @@ pub fn resources_closed() {
 
 /// Quits a row's processes; says how many ended (or were asked to quit).
 #[tauri::command]
-pub async fn resources_quit(name: String, pids: Vec<u32>, force: bool) -> Result<usize, String> {
-    tauri::async_runtime::spawn_blocking(move || crate::resources::quit(&name, &pids, force))
-        .await
-        .map_err(|err| err.to_string())?
+pub async fn resources_quit(
+    app: AppHandle,
+    name: String,
+    pids: Vec<u32>,
+    force: bool,
+) -> Result<usize, String> {
+    // The helper is asked only while its setting is on, whatever's left installed.
+    let helper = app.state::<AppState>().snapshot()?.force_quit_any;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::resources::quit(&name, &pids, force, helper)
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 /// Quits Finder, the Dock or Explorer so they start fresh.
