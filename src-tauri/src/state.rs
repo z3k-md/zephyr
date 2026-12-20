@@ -120,6 +120,8 @@ pub struct Persisted {
     pub last_speed: Option<crate::net::speed::SpeedResult>,
     /// Windows: read the CPU's temperature through PawnIO and an elevated helper (cputemp.rs).
     pub cpu_temp: bool,
+    /// Windows: force quits that Windows refuses go to an elevated helper (quit_helper.rs).
+    pub force_quit_any: bool,
     /// Windows: Zephyr takes the volume keys and shows its own overlay (volume_keys.rs).
     pub volume_keys: bool,
     /// Where the volume overlay shows: `bottom` or `top`, centered, or `bottom-right`.
@@ -334,6 +336,7 @@ impl Persisted {
             watch_connection: true,
             last_speed: None,
             cpu_temp: false,
+            force_quit_any: false,
             volume_keys: false,
             volume_overlay: "bottom".to_string(),
             channels: crate::mixer::defaults(),

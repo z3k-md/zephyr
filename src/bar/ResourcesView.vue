@@ -43,7 +43,9 @@
 
   // System Resources: the machine's CPU, memory, GPU and network over the last 15 minutes, and the
   // apps using them, live. Rows are apps (helpers counted in) or command-line programs; Enter
-  // switches to one, ⌘⌫ quits it, ⌥⌘⌫ force quits it, each after an inline confirm.
+  // switches to one, Delete (⌘⌫) force quits it, after an inline confirm: the app goes at once,
+  // helpers, tray icon and all. Explorer (Finder, the Dock) is restarted instead; Shift+Delete
+  // (⌥⌘⌫) force quits that too.
   const emit = defineEmits<{ exit: []; search: [text: string]; network: [] }>();
   /** Text to filter by on opening (a process ID, from a port's row). */
   const props = defineProps<{ initialFilter?: string }>();
@@ -66,7 +68,7 @@
   const ROWS_WANTED = 500;
   const LIST_HINTS = [
     { keys: 'enter', label: 'switch' },
-    { keys: isMac ? 'mod+backspace' : 'delete', label: 'quit' },
+    { keys: isMac ? 'mod+backspace' : 'delete', label: 'force quit' },
     { keys: 'shift+space', label: 'info' },
     { keys: 'tab', label: 'sort' },
     { keys: 'mod+k', label: 'actions' },
@@ -400,10 +402,12 @@
     }
   }
 
-  /** First press asks on the row; the second (or Enter) does it. */
+  /** First press asks on the row; the second (or Enter) does it. Only Explorer (Finder, the
+   *  Dock) has a gentler choice, a restart; everything else is force quit. */
   function askQuit(force: boolean) {
     const row = current.value;
     if (!row) return;
+    force ||= !row.relaunch;
     if (force && row.protected) {
       notice.value = `${row.label} keeps the system running, so it can't be force quit.`;
       return;
@@ -416,13 +420,14 @@
   async function quit(row: ResourceRow, force: boolean) {
     confirming.value = null;
     actionsOpen.value = false;
+    force ||= !row.relaunch;
     try {
-      if (row.relaunch && !force) {
+      if (!force) {
         await resourcesRelaunch(row.name, row.pids);
         notice.value = `Relaunched ${row.label}.`;
       } else {
-        await resourcesQuit(row.name, row.pids, force);
-        notice.value = `${force ? 'Force quit' : 'Quit'} ${row.label}.`;
+        const ended = await resourcesQuit(row.name, row.pids, true);
+        notice.value = `Force quit ${row.label}${ended > 1 ? ` (${ended} processes)` : ''}.`;
       }
       heldUntil = 0;
       later(tick, 400);
@@ -474,12 +479,12 @@
         keys: 'shift+space',
         run: toggleDetail,
       },
-      row.relaunch
-        ? { label: `${RELAUNCH} ${row.label}`, keys: QUIT_KEYS, run: () => quit(row, false) }
-        : { label: `Quit ${row.label}`, keys: QUIT_KEYS, run: () => quit(row, false) },
+      ...(row.relaunch
+        ? [{ label: `${RELAUNCH} ${row.label}`, keys: QUIT_KEYS, run: () => quit(row, false) }]
+        : []),
       {
-        label: 'Force quit',
-        keys: FORCE_KEYS,
+        label: `Force quit ${row.label}`,
+        keys: row.relaunch ? FORCE_KEYS : QUIT_KEYS,
         disabled: row.protected ? 'Keeps the system running' : undefined,
         run: () => quit(row, true),
       },
@@ -1034,11 +1039,7 @@
                 </span>
               </span>
               <span v-if="confirming?.key === entry.row.key" class="res-confirm" role="alert">
-                {{
-                  entry.row.relaunch && !confirming.force
-                    ? `${RELAUNCH} ${entry.row.label}?`
-                    : `${confirming.force ? 'Force quit' : 'Quit'} ${entry.row.label}?`
-                }}
+                {{ `${confirming.force ? 'Force quit' : RELAUNCH} ${entry.row.label}?` }}
                 <KeyHints :hints="CONFIRM_HINTS" />
               </span>
               <template v-else>

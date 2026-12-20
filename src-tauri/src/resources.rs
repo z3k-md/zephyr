@@ -23,6 +23,13 @@ const PROTECTED: &[&str] = &[
 #[cfg(not(any(target_os = "macos", windows)))]
 const PROTECTED: &[&str] = &["init", "systemd"];
 
+/// Whether `name` (a row's, or a program's without ".exe") is one force quit refuses.
+pub(crate) fn protected(name: &str) -> bool {
+    PROTECTED
+        .iter()
+        .any(|protected| protected.eq_ignore_ascii_case(name))
+}
+
 /// Apps that are relaunched rather than quit for good.
 const RELAUNCHED: &[&str] = &["Finder", "Dock", "explorer"];
 
@@ -204,9 +211,7 @@ impl Identity {
             path: self.path.clone(),
             // Left out of the list; Show info reads it (`detail`).
             command: String::new(),
-            protected: PROTECTED
-                .iter()
-                .any(|protected| protected.eq_ignore_ascii_case(&self.name)),
+            protected: protected(&self.name),
             relaunch: RELAUNCHED
                 .iter()
                 .any(|name| name.eq_ignore_ascii_case(&self.name)),
@@ -999,9 +1004,17 @@ pub fn memory_breakdown() -> Option<MemoryBreakdown> {
     None
 }
 
-/// Quits (or with `force`, kills) every process in a group. Apps are asked to quit the way
-/// the Dock asks, so they can offer to save; other processes get SIGTERM (or SIGKILL).
-pub fn quit(name: &str, pids: &[u32], force: bool) -> Result<(), String> {
+/// Quits every process in a group, and says how many it ended (or asked to quit). Asked
+/// politely, apps get the chance to save: macOS asks the app to quit the way the Dock does,
+/// Windows closes its windows, and other processes get SIGTERM. A force quit ends them at
+/// once. On Windows it takes the whole app down: the processes it started from its own folder
+/// too (an Electron app's helpers, a tray app's workers), and what Windows keeps from Zephyr
+/// goes to the force quit helper when that's on (quit_helper.rs).
+pub fn quit(name: &str, pids: &[u32], force: bool) -> Result<usize, String> {
+    #[cfg(windows)]
+    if force {
+        return force_quit(name, pids);
+    }
     // The page's list can be a tick old, and an ended process's pid can be handed to another
     // since, so only the processes that are still `name` are acted on. That also makes the
     // protected check below hold for what actually runs, not just what the page called it.
@@ -1009,14 +1022,8 @@ pub fn quit(name: &str, pids: &[u32], force: bool) -> Result<(), String> {
     if pids.is_empty() {
         return Err(format!("{name} isn't running any more"));
     }
-    if force
-        && PROTECTED
-            .iter()
-            .any(|protected| protected.eq_ignore_ascii_case(name))
-    {
-        return Err(format!(
-            "{name} keeps the system running, so it can't be force quit"
-        ));
+    if force && protected(name) {
+        return Err(refused(name));
     }
     let targets = polite_targets(&pids, force);
     let mut failed = 0;
@@ -1026,11 +1033,197 @@ pub fn quit(name: &str, pids: &[u32], force: bool) -> Result<(), String> {
         }
     }
     if failed == targets.len() && !targets.is_empty() {
-        return Err(format!(
-            "Couldn't quit {name}; it may need administrator rights"
-        ));
+        return Err(if force {
+            format!("Couldn't force quit {name}; it may need administrator rights")
+        } else if cfg!(windows) {
+            format!("{name} has no window to close. Force quit ends it.")
+        } else {
+            format!("{name} didn't quit. Force quit ends it.")
+        });
     }
-    Ok(())
+    Ok(targets.len() - failed)
+}
+
+/// Windows: ends a row's processes and everything they started from the app's folder, all at
+/// once, handing what Windows refuses to the helper when it's on.
+#[cfg(windows)]
+fn force_quit(name: &str, pids: &[u32]) -> Result<usize, String> {
+    use crate::quit_helper;
+    // Only what still runs `name`, as above, so the protected check holds for what runs.
+    let targets = force_targets(name, pids);
+    if targets.is_empty() {
+        return Err(format!("{name} isn't running any more"));
+    }
+    if protected(name) {
+        return Err(refused(name));
+    }
+    let mut result = quit_helper::terminate(&targets);
+    let helper = quit_helper::available();
+    let mut failed = None;
+    if !result.denied.is_empty() && helper {
+        match quit_helper::ask(&result.denied) {
+            Ok(more) => {
+                result.ended.extend(more.ended);
+                result.critical.extend(more.critical);
+                result.gone.extend(more.gone);
+                result.denied = more.denied;
+            }
+            Err(err) => {
+                log::error!("force quit: {err}");
+                failed = Some(err);
+            }
+        }
+    }
+    force_outcome(
+        name,
+        result.ended.len(),
+        result.denied.len(),
+        !result.critical.is_empty(),
+        helper,
+        failed,
+    )
+}
+
+fn refused(name: &str) -> String {
+    format!("{name} keeps the system running, so it can't be force quit")
+}
+
+/// What a force quit says: how many processes ended, or why some are still running.
+#[cfg(any(windows, test))]
+fn force_outcome(
+    name: &str,
+    ended: usize,
+    denied: usize,
+    critical: bool,
+    helper: bool,
+    failed: Option<String>,
+) -> Result<usize, String> {
+    if denied == 0 {
+        return match (ended, critical) {
+            (0, true) => Err(refused(name)),
+            (0, false) => Err(format!("{name} isn't running any more")),
+            _ => Ok(ended),
+        };
+    }
+    let (some, it) = if ended > 0 {
+        (
+            format!("Ended {ended} of {name}'s processes, but {denied} more"),
+            if denied == 1 { "it" } else { "them" },
+        )
+    } else {
+        (name.to_string(), "it")
+    };
+    let (runs, needs, is) = if it == "it" {
+        ("runs", "needs", "is")
+    } else {
+        ("run", "need", "are")
+    };
+    Err(match (helper, failed) {
+        (_, Some(err)) => {
+            format!("{some} {needs} administrator rights, and the force quit helper failed: {err}")
+        }
+        (true, None) if ended > 0 => {
+            format!("{some} {is} protected by Windows, even from administrators.")
+        }
+        (true, None) => format!("Windows protects {name}, even from administrators."),
+        (false, None) => format!(
+            "{some} {runs} as administrator or another user. Turn on \"Force quit any \
+             process\" in Settings › Resources to end {it}."
+        ),
+    })
+}
+
+/// Windows: the row's processes that still run `name`, and those they started (and those
+/// started in turn) whose program is in the app's folder. Apps they launched from elsewhere
+/// are left alone, and so is everything under Windows' own folder, so force quitting Explorer
+/// or a shell ends only that.
+#[cfg(windows)]
+fn force_targets(name: &str, pids: &[u32]) -> Vec<crate::quit_helper::Target> {
+    let Ok(mut system) = System::new() else {
+        return Vec::new();
+    };
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::Always),
+    );
+    let roots: Vec<Pid> = pids
+        .iter()
+        .map(|pid| Pid::from_u32(*pid))
+        .filter(|pid| {
+            system
+                .process(*pid)
+                .and_then(|process| Identity::of(process, None))
+                .is_some_and(|identity| identity.name.eq_ignore_ascii_case(name))
+        })
+        .collect();
+    let mut chosen = roots.clone();
+    let windows = std::env::var_os("SystemRoot")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| r"C:\Windows".into());
+    let folder = roots
+        .iter()
+        .find_map(|pid| system.process(*pid)?.exe()?.parent().map(Path::to_path_buf))
+        .filter(|folder| !same_or_inside(folder, &windows));
+    if let Some(folder) = folder {
+        let mut children: HashMap<Pid, Vec<Pid>> = HashMap::new();
+        for (pid, process) in system.processes() {
+            if let Some(parent) = process.parent() {
+                children.entry(parent).or_default().push(*pid);
+            }
+        }
+        let mut seen: HashSet<Pid> = roots.iter().copied().collect();
+        let mut frontier = roots;
+        while let Some(parent) = frontier.pop() {
+            let born = system
+                .process(parent)
+                .map_or(0, |process| process.start_time());
+            for child in children.get(&parent).into_iter().flatten() {
+                let Some(process) = system.process(*child) else {
+                    continue;
+                };
+                // A parent's ID can be reused: a process older than its "parent" isn't its.
+                if process.start_time() < born || !seen.insert(*child) {
+                    continue;
+                }
+                if process
+                    .exe()
+                    .is_some_and(|exe| same_or_inside(exe, &folder))
+                {
+                    chosen.push(*child);
+                    frontier.push(*child);
+                }
+            }
+        }
+    }
+    chosen
+        .into_iter()
+        .filter_map(|pid| {
+            let file = system.process(pid)?.name().to_string_lossy().into_owned();
+            let name = match file.len().checked_sub(4) {
+                Some(end)
+                    if file.is_char_boundary(end) && file[end..].eq_ignore_ascii_case(".exe") =>
+                {
+                    file[..end].to_string()
+                }
+                _ => file,
+            };
+            Some(crate::quit_helper::Target {
+                pid: pid.as_u32(),
+                name,
+            })
+        })
+        .collect()
+}
+
+/// Whether `path` is `folder` or inside it, ignoring case as Windows does.
+#[cfg(any(windows, test))]
+fn same_or_inside(path: &Path, folder: &Path) -> bool {
+    let path = path.to_string_lossy().to_lowercase();
+    let folder = folder.to_string_lossy().to_lowercase();
+    let folder = folder.trim_end_matches(['\\', '/']);
+    path.strip_prefix(folder)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['\\', '/']))
 }
 
 /// Finder and the Dock come back on their own once quit; Explorer is started again.
@@ -1221,6 +1414,90 @@ mod tests {
             locked: false,
             windowed,
         }
+    }
+
+    #[test]
+    fn a_force_quit_says_what_ended_and_what_to_do_about_the_rest() {
+        let say = |ended, denied, critical, helper, failed: Option<&str>| {
+            force_outcome(
+                "MetaTFT",
+                ended,
+                denied,
+                critical,
+                helper,
+                failed.map(str::to_string),
+            )
+        };
+        assert_eq!(say(13, 0, false, false, None), Ok(13));
+        // Some were left alone for the system's sake, but the app itself ended.
+        assert_eq!(say(2, 0, true, false, None), Ok(2));
+        assert_eq!(
+            say(0, 0, true, false, None),
+            Err("MetaTFT keeps the system running, so it can't be force quit".into())
+        );
+        assert_eq!(
+            say(0, 0, false, false, None),
+            Err("MetaTFT isn't running any more".into())
+        );
+        assert_eq!(
+            say(0, 3, false, false, None),
+            Err(
+                "MetaTFT runs as administrator or another user. Turn on \"Force quit any \
+                 process\" in Settings › Resources to end it."
+                    .into()
+            )
+        );
+        assert_eq!(
+            say(2, 3, false, false, None),
+            Err(
+                "Ended 2 of MetaTFT's processes, but 3 more run as administrator or another \
+                 user. Turn on \"Force quit any process\" in Settings › Resources to end them."
+                    .into()
+            )
+        );
+        assert_eq!(
+            say(2, 1, false, true, None),
+            Err(
+                "Ended 2 of MetaTFT's processes, but 1 more is protected by Windows, even \
+                 from administrators."
+                    .into()
+            )
+        );
+        assert_eq!(
+            say(0, 1, false, true, None),
+            Err("Windows protects MetaTFT, even from administrators.".into())
+        );
+        assert_eq!(
+            say(0, 1, false, true, Some("it didn't start")),
+            Err(
+                "MetaTFT needs administrator rights, and the force quit helper failed: it \
+                 didn't start"
+                    .into()
+            )
+        );
+    }
+
+    #[test]
+    fn the_app_folder_holds_what_it_contains_and_nothing_beside_it() {
+        let folder = Path::new(r"C:\Users\me\AppData\Local\Programs\MetaTFT Standalone");
+        let inside = |path: &str| same_or_inside(Path::new(path), folder);
+        assert!(inside(
+            r"C:\Users\me\AppData\Local\Programs\MetaTFT Standalone\MetaTFT.exe"
+        ));
+        assert!(inside(
+            r"c:\users\me\appdata\local\programs\metatft standalone\resources\helper.exe"
+        ));
+        assert!(inside(
+            r"C:\Users\me\AppData\Local\Programs\MetaTFT Standalone"
+        ));
+        assert!(!inside(
+            r"C:\Users\me\AppData\Local\Programs\MetaTFT Standalone Beta\MetaTFT.exe"
+        ));
+        assert!(!inside(r"C:\Windows\System32\cmd.exe"));
+        assert!(same_or_inside(
+            Path::new(r"C:\Windows\System32"),
+            Path::new(r"C:\Windows\")
+        ));
     }
 
     #[test]

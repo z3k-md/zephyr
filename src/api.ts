@@ -617,8 +617,9 @@ export function resourcesClosed(): Promise<void> {
   return invoke('resources_closed');
 }
 
-export function resourcesQuit(name: string, pids: number[], force: boolean): Promise<void> {
-  return invoke('resources_quit', { name, pids, force });
+/** Quits a row's processes; resolves to how many ended (or were asked to quit). */
+export function resourcesQuit(name: string, pids: number[], force: boolean): Promise<number> {
+  return invoke<number>('resources_quit', { name, pids, force });
 }
 
 export function resourcesRelaunch(name: string, pids: number[]): Promise<void> {
@@ -787,6 +788,16 @@ export function cpuTempStatus(): Promise<{
   needsSetup: boolean;
 }> {
   return invoke('cpu_temp_status');
+}
+
+/** Turns the Windows force quit helper on or off; Windows asks for permission. */
+export function saveForceQuitAny(enabled: boolean): Promise<Snapshot> {
+  return invoke<Snapshot>('save_force_quit_any', { enabled });
+}
+
+/** Whether the force quit helper's copy is missing or outdated. */
+export function forceQuitStatus(): Promise<boolean> {
+  return invoke<boolean>('force_quit_status');
 }
 
 /** The quote for a symbol typed in the bar ("TSLA", "eth") over a span; null when there's

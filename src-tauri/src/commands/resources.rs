@@ -36,8 +36,9 @@ pub fn resources_closed() {
     crate::timer::after(std::time::Duration::from_secs(31), crate::resources::idle);
 }
 
+/// Quits a row's processes; says how many ended (or were asked to quit).
 #[tauri::command]
-pub async fn resources_quit(name: String, pids: Vec<u32>, force: bool) -> Result<(), String> {
+pub async fn resources_quit(name: String, pids: Vec<u32>, force: bool) -> Result<usize, String> {
     tauri::async_runtime::spawn_blocking(move || crate::resources::quit(&name, &pids, force))
         .await
         .map_err(|err| err.to_string())?
@@ -154,4 +155,24 @@ pub fn cpu_temp_status() -> CpuTempStatus {
         celsius: crate::cputemp::read(),
         needs_setup: crate::cputemp::needs_setup(),
     }
+}
+
+/// Turns the Windows force quit helper on or off (quit_helper.rs). Like the CPU temperature
+/// reading, Windows asks first, and the setting is saved only once that has worked.
+#[tauri::command]
+pub async fn save_force_quit_any(app: AppHandle, enabled: bool) -> Result<Persisted, String> {
+    blocking(move || {
+        crate::quit_helper::set(enabled)?;
+        save_now(&app, |persisted| {
+            persisted.force_quit_any = enabled;
+            Ok(())
+        })
+    })
+    .await
+}
+
+/// Whether the force quit helper's copy is missing or outdated, so it needs setting up again.
+#[tauri::command]
+pub fn force_quit_status() -> bool {
+    crate::quit_helper::needs_setup()
 }

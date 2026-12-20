@@ -27,6 +27,8 @@
     saveWatchConnection,
     saveCpuTemp,
     cpuTempStatus,
+    saveForceQuitAny,
+    forceQuitStatus,
     openOnboarding,
     hideSettings,
     windowChrome,
@@ -617,6 +619,39 @@
     return cpuTempNow.value !== null
       ? `Reading ${Math.round(cpuTempNow.value)} °C`
       : 'Starting the helper…';
+  });
+
+  // Windows force quit helper: like the CPU temperature, turning it on or off waits on
+  // Windows' permission prompt, so it saves apart and has its own line.
+  const {
+    busy: forceQuitBusy,
+    error: forceQuitError,
+    save: saveForceQuitChoice,
+  } = saves({ apart: true });
+  // The helper's copy is missing or from an older Zephyr; setting it up again refreshes it.
+  const forceQuitStale = ref(false);
+  async function setForceQuitAny(next: boolean) {
+    if (await saveForceQuitChoice(() => saveForceQuitAny(next))) forceQuitStale.value = false;
+  }
+  usePoll(
+    () =>
+      forceQuitStatus()
+        .then((stale) => {
+          forceQuitStale.value = stale;
+        })
+        .catch(() => undefined),
+    5000,
+    () => !isMac && active.value === 'resources' && !!snapshot.value?.forceQuitAny
+  );
+  const forceQuitLine = computed(() => {
+    if (forceQuitBusy.value) return 'Waiting for Windows to ask for permission…';
+    if (forceQuitError.value) return forceQuitError.value;
+    if (!snapshot.value?.forceQuitAny) {
+      return 'Off. Zephyr force quits your own apps without it.';
+    }
+    if (forceQuitStale.value)
+      return 'The helper needs setting up again for this version of Zephyr.';
+    return 'On. Force quit ends anything an administrator could, without asking.';
   });
 
   async function toggleWatch() {
@@ -1346,6 +1381,27 @@
             type="button"
             :disabled="cpuTempBusy"
             @click="setCpuTemp(true)"
+          >
+            Set up again
+          </button>
+          <label class="check">
+            <input
+              type="checkbox"
+              :checked="snapshot.forceQuitAny"
+              :disabled="busy || forceQuitBusy"
+              @change="setForceQuitAny(!snapshot.forceQuitAny)"
+            />
+            Force quit any process
+            <InfoTip
+              text="Services, apps running as administrator and other users' processes can only be ended by an administrator. This sets up a small Zephyr helper that runs as administrator and ends them when you force quit, with no prompt each time. Windows asks for permission once, and again to remove the helper when you turn it off."
+            />
+          </label>
+          <p class="hint-text">{{ forceQuitLine }}</p>
+          <button
+            v-if="snapshot.forceQuitAny && forceQuitStale"
+            type="button"
+            :disabled="forceQuitBusy"
+            @click="setForceQuitAny(true)"
           >
             Set up again
           </button>

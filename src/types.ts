@@ -60,6 +60,8 @@ export interface Snapshot {
   lastSpeed: SpeedResult | null;
   /** Windows: the CPU temperature helper (PawnIO) is turned on. */
   cpuTemp: boolean;
+  /** Windows: force quits Windows refuses go to an elevated helper. */
+  forceQuitAny: boolean;
   /** Windows: Zephyr takes the volume keys and shows its own overlay. */
   volumeKeys: boolean;
   /** Where the volume overlay shows: `bottom` or `top`, centered, or `bottom-right`. */

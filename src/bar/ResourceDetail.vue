@@ -55,9 +55,7 @@
     ];
   });
 
-  const quitLabel = computed(() =>
-    props.row.relaunch ? (isMac ? 'Relaunch' : 'Restart') : 'Quit'
-  );
+  const relaunchLabel = isMac ? 'Relaunch' : 'Restart';
 </script>
 
 <template>
@@ -109,7 +107,9 @@
       <button type="button" class="primary" @mousedown.prevent @click="emit('switch')">
         Switch to
       </button>
-      <button type="button" @mousedown.prevent @click="emit('quit', false)">{{ quitLabel }}</button>
+      <button v-if="row.relaunch" type="button" @mousedown.prevent @click="emit('quit', false)">
+        {{ relaunchLabel }}
+      </button>
       <button
         type="button"
         :disabled="row.protected"

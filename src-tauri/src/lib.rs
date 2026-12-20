@@ -16,6 +16,7 @@ mod countdown;
 mod cputemp;
 mod deeplink;
 mod dictate_window;
+mod elevated;
 mod files;
 mod focus;
 mod gpu;
@@ -38,6 +39,7 @@ mod permissions;
 mod picker;
 mod power;
 mod query;
+mod quit_helper;
 mod resources;
 mod running;
 mod saved;
@@ -68,14 +70,18 @@ use tauri_plugin_autostart::MacosLauncher;
 
 use crate::state::{AppState, Persisted};
 
-/// Run instead of the app when started as the CPU temperature helper (cputemp.rs): returns
+/// Run instead of the app when started as one of its elevated helpers (elevated.rs): returns
 /// whether it was, after the helper has finished.
 pub fn run_helper_if_asked() -> bool {
-    if !std::env::args().any(|arg| arg == cputemp::HELPER_ARG) {
-        return false;
+    if std::env::args().any(|arg| arg == cputemp::HELPER_ARG) {
+        cputemp::helper();
+        return true;
     }
-    cputemp::helper();
-    true
+    if std::env::args().any(|arg| arg == quit_helper::HELPER_ARG) {
+        quit_helper::helper();
+        return true;
+    }
+    false
 }
 
 pub fn init_logging() {
@@ -171,6 +177,8 @@ pub fn run() {
             commands::resources::resources_memory,
             commands::resources::save_cpu_temp,
             commands::resources::cpu_temp_status,
+            commands::resources::save_force_quit_any,
+            commands::resources::force_quit_status,
             commands::bar::set_bar_height,
             commands::bar::hide_bar,
             commands::bar::open_settings,
@@ -409,7 +417,10 @@ fn start_monitors(app: &tauri::AppHandle, snapshot: &Persisted) {
     // connection watched unless Settings turned that off.
     net::apply(snapshot);
     net::start();
+    #[cfg(windows)]
+    elevated::mark_running();
     cputemp::start(snapshot);
+    quit_helper::start(snapshot);
     stats::start(app.clone());
     // The settings catalog reads every System Settings pane's plist on macOS (most of a
     // second); built now, the first search doesn't wait on it.
