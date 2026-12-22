@@ -1157,75 +1157,111 @@ fn force_targets(name: &str, pids: &[u32]) -> Vec<crate::quit_helper::Target> {
         true,
         ProcessRefreshKind::nothing().with_exe(UpdateKind::Always),
     );
-    let roots: Vec<Pid> = pids
+    let asked: HashSet<u32> = pids.iter().copied().collect();
+    let procs: Vec<Proc> = system
+        .processes()
         .iter()
-        .map(|pid| Pid::from_u32(*pid))
-        .filter(|pid| {
-            system
-                .process(*pid)
-                .and_then(|process| Identity::of(process, None))
-                .is_some_and(|identity| identity.name.eq_ignore_ascii_case(name))
+        .map(|(pid, process)| Proc {
+            pid: pid.as_u32(),
+            parent: process.parent().map(Pid::as_u32),
+            exe: process.exe().map(Path::to_path_buf),
+            started: process.start_time(),
+            file: process.name().to_string_lossy().into_owned(),
+            listed: asked
+                .contains(&pid.as_u32())
+                .then(|| Identity::of(process, None))
+                .flatten()
+                .map(|identity| identity.name),
         })
         .collect();
     let windows = std::env::var_os("SystemRoot")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| r"C:\Windows".into());
-    let shared = shared_folders();
-    let mut children: HashMap<Pid, Vec<Pid>> = HashMap::new();
-    for (pid, process) in system.processes() {
-        if let Some(parent) = process.parent() {
-            children.entry(parent).or_default().push(*pid);
+    choose(name, pids, &procs, &windows, &shared_folders())
+}
+
+/// A running process, as force quit follows it down to what it started.
+#[cfg(any(windows, test))]
+struct Proc {
+    pid: u32,
+    parent: Option<u32>,
+    exe: Option<std::path::PathBuf>,
+    /// Seconds since 1970.
+    started: u64,
+    /// Its program's file name ("MetaTFT.exe").
+    file: String,
+    /// The row it lists under, read only for the processes asked about.
+    listed: Option<String>,
+}
+
+/// The work of `force_targets` over a read of the running processes.
+#[cfg(any(windows, test))]
+fn choose(
+    name: &str,
+    pids: &[u32],
+    procs: &[Proc],
+    windows: &Path,
+    shared: &[std::path::PathBuf],
+) -> Vec<crate::quit_helper::Target> {
+    let by_pid: HashMap<u32, &Proc> = procs.iter().map(|proc| (proc.pid, proc)).collect();
+    let roots: Vec<&Proc> = pids
+        .iter()
+        .filter_map(|pid| by_pid.get(pid).copied())
+        .filter(|proc| {
+            proc.listed
+                .as_ref()
+                .is_some_and(|listed| listed.eq_ignore_ascii_case(name))
+        })
+        .collect();
+    let mut children: HashMap<u32, Vec<&Proc>> = HashMap::new();
+    for proc in procs {
+        if let Some(parent) = proc.parent {
+            children.entry(parent).or_default().push(proc);
         }
     }
     let mut chosen = roots.clone();
-    let mut seen: HashSet<Pid> = roots.iter().copied().collect();
+    let mut seen: HashSet<u32> = roots.iter().map(|proc| proc.pid).collect();
     // Each root with its own folder, which its descendants carry down.
-    let mut frontier: Vec<(Pid, std::path::PathBuf)> = roots
+    let mut frontier: Vec<(&Proc, &Path)> = roots
         .iter()
-        .filter_map(|pid| {
-            let folder = system.process(*pid)?.exe()?.parent()?.to_path_buf();
-            own_folder(&folder, &windows, &shared).then_some((*pid, folder))
+        .filter_map(|root| {
+            let folder = root.exe.as_deref()?.parent()?;
+            own_folder(folder, windows, shared).then_some((*root, folder))
         })
         .collect();
     while let Some((parent, folder)) = frontier.pop() {
-        let born = system
-            .process(parent)
-            .map_or(0, |process| process.start_time());
-        for child in children.get(&parent).into_iter().flatten() {
-            let Some(process) = system.process(*child) else {
-                continue;
-            };
+        for child in children.get(&parent.pid).into_iter().flatten() {
             // A parent's ID can be reused: a process older than its "parent" isn't its.
-            if process.start_time() < born || !seen.insert(*child) {
+            if child.started < parent.started || !seen.insert(child.pid) {
                 continue;
             }
-            if process
-                .exe()
-                .is_some_and(|exe| same_or_inside(exe, &folder) && !same_or_inside(exe, &windows))
+            if child
+                .exe
+                .as_deref()
+                .is_some_and(|exe| same_or_inside(exe, folder) && !same_or_inside(exe, windows))
             {
-                chosen.push(*child);
-                frontier.push((*child, folder.clone()));
+                chosen.push(child);
+                frontier.push((child, folder));
             }
         }
     }
     chosen
         .into_iter()
-        .filter_map(|pid| {
-            let process = system.process(pid)?;
-            let file = process.name().to_string_lossy().into_owned();
+        .map(|proc| {
+            let file = &proc.file;
             let name = match file.len().checked_sub(4) {
                 Some(end)
                     if file.is_char_boundary(end) && file[end..].eq_ignore_ascii_case(".exe") =>
                 {
                     file[..end].to_string()
                 }
-                _ => file,
+                _ => file.clone(),
             };
-            Some(crate::quit_helper::Target {
-                pid: pid.as_u32(),
+            crate::quit_helper::Target {
+                pid: proc.pid,
                 name,
-                started: process.start_time(),
-            })
+                started: proc.started,
+            }
         })
         .collect()
 }
@@ -1583,6 +1619,105 @@ mod tests {
         assert!(!own(r"C:\"));
         assert!(!own(r"D:"));
         assert!(!own(r"C:\Windows\System32"));
+    }
+
+    fn proc(pid: u32, parent: Option<u32>, exe: &str, started: u64) -> Proc {
+        let file = exe.rsplit('\\').next().unwrap_or(exe).to_string();
+        Proc {
+            pid,
+            parent,
+            exe: Some(exe.into()),
+            started,
+            listed: Some(file.trim_end_matches(".exe").to_string()),
+            file,
+        }
+    }
+
+    fn force_chosen(name: &str, pids: &[u32], procs: &[Proc]) -> Vec<(u32, String)> {
+        let shared = [
+            std::path::PathBuf::from(r"C:\Users\me\Downloads"),
+            std::path::PathBuf::from(r"C:\Program Files"),
+        ];
+        let mut chosen: Vec<(u32, String)> =
+            choose(name, pids, procs, Path::new(r"C:\Windows"), &shared)
+                .into_iter()
+                .map(|target| (target.pid, target.name))
+                .collect();
+        chosen.sort();
+        chosen
+    }
+
+    #[test]
+    fn force_quit_takes_the_app_and_what_it_started_from_its_folder() {
+        let app = r"C:\Users\me\AppData\Local\Programs\MetaTFT Standalone";
+        let procs = [
+            proc(10, Some(1), &format!(r"{app}\MetaTFT.exe"), 100),
+            proc(11, Some(10), &format!(r"{app}\MetaTFT.exe"), 101),
+            proc(12, Some(11), &format!(r"{app}\resources\helper.exe"), 102),
+            // A browser it opened a link in.
+            proc(
+                13,
+                Some(10),
+                r"C:\Program Files\Google\Chrome\chrome.exe",
+                103,
+            ),
+            // Its parent's ID once belonged to MetaTFT, but this started before it.
+            proc(14, Some(10), &format!(r"{app}\MetaTFT.exe"), 50),
+            proc(15, Some(10), r"C:\Windows\System32\conhost.exe", 104),
+        ];
+        assert_eq!(
+            force_chosen("metatft", &[10], &procs),
+            [
+                (10, "MetaTFT".to_string()),
+                (11, "MetaTFT".to_string()),
+                (12, "helper".to_string())
+            ]
+        );
+        // A pid that runs another program by now isn't the app's.
+        assert!(force_chosen("Notepad", &[10], &procs).is_empty());
+        assert!(force_chosen("MetaTFT", &[99], &procs).is_empty());
+    }
+
+    #[test]
+    fn force_quit_takes_a_program_from_a_shared_folder_alone() {
+        for exe in [
+            r"C:\Users\me\Downloads\setup.exe",
+            r"C:\setup.exe",
+            r"C:\Program Files\setup.exe",
+            r"C:\Windows\explorer.exe",
+        ] {
+            let procs = [
+                proc(10, Some(1), exe, 100),
+                proc(11, Some(10), exe, 101),
+                proc(12, Some(10), &exe.replace("setup", "other"), 102),
+            ];
+            let name = exe.rsplit('\\').next().unwrap().trim_end_matches(".exe");
+            assert_eq!(
+                force_chosen(name, &[10], &procs),
+                [(10, name.to_string())],
+                "{exe}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_force_quit_target_names_its_program_without_exe() {
+        let mut upper = proc(10, Some(1), r"C:\Apps\MetaTFT\MetaTFT.EXE", 100);
+        upper.listed = Some("MetaTFT".into());
+        let mut plain = proc(20, Some(1), r"C:\Apps\Ünïcode\Ünïcödé", 100);
+        plain.listed = Some("Ünïcödé".into());
+        let mut short = proc(30, Some(1), r"C:\Apps\é\éx", 100);
+        short.listed = Some("éx".into());
+        let procs = [upper, plain, short];
+        assert_eq!(
+            force_chosen("MetaTFT", &[10], &procs),
+            [(10, "MetaTFT".to_string())]
+        );
+        assert_eq!(
+            force_chosen("Ünïcödé", &[20], &procs),
+            [(20, "Ünïcödé".to_string())]
+        );
+        assert_eq!(force_chosen("éx", &[30], &procs), [(30, "éx".to_string())]);
     }
 
     #[test]
