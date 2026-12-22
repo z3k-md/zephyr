@@ -97,9 +97,15 @@ fn force_quit(name: &str, pids: &[u32], on: bool) -> Result<usize, String> {
         return Err(refused(name));
     }
     let mut result = quit_helper::terminate(&targets);
-    let helper = quit_helper::available(on);
+    let helper = if quit_helper::available(on) {
+        Helper::Ready
+    } else if on {
+        Helper::NeedsSetup
+    } else {
+        Helper::Off
+    };
     let mut failed = None;
-    if !result.denied.is_empty() && helper {
+    if !result.denied.is_empty() && helper == Helper::Ready {
         match quit_helper::ask(&result.denied) {
             Ok(more) => {
                 result.ended.extend(more.ended);
@@ -130,6 +136,17 @@ fn refused(name: &str) -> String {
     format!("{name} keeps the system running, so it can't be force quit")
 }
 
+/// The force quit helper, as a force quit finds it.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Helper {
+    /// "Force quit any process" is off.
+    Off,
+    /// It's on, but the helper's copy is missing or outdated.
+    NeedsSetup,
+    Ready,
+}
+
 /// What a force quit says: how many processes ended, or why some are still running.
 #[cfg(any(windows, test))]
 fn force_outcome(
@@ -137,7 +154,7 @@ fn force_outcome(
     ended: usize,
     denied: usize,
     critical: bool,
-    helper: bool,
+    helper: Helper,
     failed: Option<String>,
 ) -> Result<usize, String> {
     if denied == 0 {
@@ -162,11 +179,15 @@ fn force_outcome(
         (_, Some(err)) => {
             format!("{some} {needs} administrator rights, and the force quit helper failed: {err}")
         }
-        (true, None) if ended > 0 => {
+        (Helper::Ready, None) if ended > 0 => {
             format!("{some} {is} protected by Windows, even from administrators.")
         }
-        (true, None) => format!("Windows protects {name}, even from administrators."),
-        (false, None) => format!(
+        (Helper::Ready, None) => format!("Windows protects {name}, even from administrators."),
+        (Helper::NeedsSetup, None) => format!(
+            "{some} {runs} as administrator or another user. Choose \"Set up again\" under \
+             \"Force quit any process\" in Settings › Resources to end {it}."
+        ),
+        (Helper::Off, None) => format!(
             "{some} {runs} as administrator or another user. Turn on \"Force quit any \
              process\" in Settings › Resources to end {it}."
         ),
@@ -507,19 +528,19 @@ mod tests {
                 failed.map(str::to_string),
             )
         };
-        assert_eq!(say(13, 0, false, false, None), Ok(13));
+        assert_eq!(say(13, 0, false, Helper::Off, None), Ok(13));
         // Some were left alone for the system's sake, but the app itself ended.
-        assert_eq!(say(2, 0, true, false, None), Ok(2));
+        assert_eq!(say(2, 0, true, Helper::Off, None), Ok(2));
         assert_eq!(
-            say(0, 0, true, false, None),
+            say(0, 0, true, Helper::Off, None),
             Err("MetaTFT keeps the system running, so it can't be force quit".into())
         );
         assert_eq!(
-            say(0, 0, false, false, None),
+            say(0, 0, false, Helper::Off, None),
             Err("MetaTFT isn't running any more".into())
         );
         assert_eq!(
-            say(0, 3, false, false, None),
+            say(0, 3, false, Helper::Off, None),
             Err(
                 "MetaTFT runs as administrator or another user. Turn on \"Force quit any \
                  process\" in Settings › Resources to end it."
@@ -527,15 +548,33 @@ mod tests {
             )
         );
         assert_eq!(
-            say(2, 3, false, false, None),
+            say(2, 3, false, Helper::Off, None),
             Err(
                 "Ended 2 of MetaTFT's processes, but 3 more run as administrator or another \
                  user. Turn on \"Force quit any process\" in Settings › Resources to end them."
                     .into()
             )
         );
+        // On, but the helper's copy is outdated.
         assert_eq!(
-            say(2, 1, false, true, None),
+            say(2, 3, false, Helper::NeedsSetup, None),
+            Err(
+                "Ended 2 of MetaTFT's processes, but 3 more run as administrator or another \
+                 user. Choose \"Set up again\" under \"Force quit any process\" in Settings › \
+                 Resources to end them."
+                    .into()
+            )
+        );
+        assert_eq!(
+            say(0, 1, false, Helper::NeedsSetup, None),
+            Err(
+                "MetaTFT runs as administrator or another user. Choose \"Set up again\" under \
+                 \"Force quit any process\" in Settings › Resources to end it."
+                    .into()
+            )
+        );
+        assert_eq!(
+            say(2, 1, false, Helper::Ready, None),
             Err(
                 "Ended 2 of MetaTFT's processes, but 1 more is protected by Windows, even \
                  from administrators."
@@ -543,11 +582,11 @@ mod tests {
             )
         );
         assert_eq!(
-            say(0, 1, false, true, None),
+            say(0, 1, false, Helper::Ready, None),
             Err("Windows protects MetaTFT, even from administrators.".into())
         );
         assert_eq!(
-            say(0, 1, false, true, Some("it didn't start")),
+            say(0, 1, false, Helper::Ready, Some("it didn't start")),
             Err(
                 "MetaTFT needs administrator rights, and the force quit helper failed: it \
                  didn't start"
