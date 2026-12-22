@@ -151,4 +151,41 @@ mod tests {
         assert_eq!(log_dir().ends_with("dev"), cfg!(debug_assertions));
         assert_eq!(current_file().parent(), Some(log_dir().as_path()));
     }
+
+    // scripts/logscan.mjs reads lines by this exact prefix: local time, milliseconds.
+    #[test]
+    fn lines_start_with_the_local_time_logscan_reads() {
+        use chrono::{DurationRound, Local, NaiveDateTime, TimeDelta};
+
+        let before = Local::now()
+            .naive_local()
+            .duration_trunc(TimeDelta::milliseconds(1))
+            .unwrap();
+        let mut out = Vec::new();
+        timestamped(
+            &mut out,
+            &mut flexi_logger::DeferredNow::new(),
+            &log::Record::builder()
+                .level(log::Level::Info)
+                .target("zephyr_lib")
+                .args(format_args!("Zephyr is running"))
+                .build(),
+        )
+        .unwrap();
+        let after = Local::now().naive_local();
+
+        let line = String::from_utf8(out).unwrap();
+        let (stamp, rest) = line.split_at(23);
+        let shape: String = stamp
+            .chars()
+            .map(|c| if c.is_ascii_digit() { '0' } else { c })
+            .collect();
+        assert_eq!(shape, "0000-00-00 00:00:00.000");
+        assert_eq!(rest, " INFO [zephyr_lib] Zephyr is running");
+        let at = NaiveDateTime::parse_from_str(stamp, "%Y-%m-%d %H:%M:%S%.3f").unwrap();
+        assert!(
+            before <= at && at <= after,
+            "{stamp} not between {before} and {after}"
+        );
+    }
 }
