@@ -1,11 +1,17 @@
 use serde::Serialize;
 
 use crate::answer::{self, Answer};
-use crate::apps::{self, App, Catalog, Strength};
+use crate::apps::{self, App, Strength};
 use crate::bookmarks::{self, Bookmark};
 use crate::files::{self, Hit};
 use crate::net::{ip, ports};
 use crate::settings::{self, Match, Setting, Target};
+
+mod catalog;
+
+#[cfg(test)]
+pub use catalog::NO_BOOKMARKS;
+pub use catalog::{Bookmarks, Catalog};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Parsed {

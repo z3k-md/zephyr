@@ -6,7 +6,7 @@ group: bar
 platforms: [windows, macos]
 since: 2.0.0
 code:
-  - src-tauri/src/query.rs
+  - src-tauri/src/query/**
   - src-tauri/src/settings.rs
   - src-tauri/src/suggest.rs
 gaps:

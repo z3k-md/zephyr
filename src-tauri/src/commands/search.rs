@@ -2,11 +2,11 @@ use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
 use super::blocking;
-use crate::apps::{self, Catalog};
+use crate::apps;
 use crate::bar;
 use crate::bookmarks::{self, Bookmark};
 use crate::files;
-use crate::query::{self, Decision, DispatchOutcome};
+use crate::query::{self, Catalog, Decision, DispatchOutcome};
 use crate::saved::record;
 use crate::settings;
 use crate::state::{AppState, Persisted};
@@ -52,7 +52,7 @@ pub async fn warm_suggestions() {
 /// Bookmarks read from the browsers' own files.
 struct BrowserBookmarks;
 
-impl apps::Bookmarks for BrowserBookmarks {
+impl query::Bookmarks for BrowserBookmarks {
     fn named(&self, text: &str) -> Option<Bookmark> {
         bookmarks::exact(text)
     }

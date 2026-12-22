@@ -5,12 +5,12 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::answer;
-use crate::apps::{self, App, Catalog};
+use crate::apps::{self, App};
 use crate::bookmarks::{self, Bookmark};
 use crate::files::{self, Hit};
 use crate::history::{self, HistoryEntry};
 use crate::notes;
-use crate::query::{self, Free, Kind, Lead, Reading};
+use crate::query::{self, Catalog, Free, Kind, Lead, Reading};
 use crate::settings::{self, Setting, Target};
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -796,7 +796,7 @@ mod tests {
             apps,
             settings: SETTINGS,
             files: &NO_FILES,
-            bookmarks: &apps::NO_BOOKMARKS,
+            bookmarks: &query::NO_BOOKMARKS,
             addresses: Vec::new,
             launches: &[],
             file_opens: &[],

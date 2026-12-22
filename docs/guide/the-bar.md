@@ -30,7 +30,7 @@ code:
   - src-tauri/src/history.rs
   - src-tauri/src/commands/bar.rs
   - src-tauri/src/commands/search.rs
-  - src-tauri/src/query.rs
+  - src-tauri/src/query/**
   - src/components/ActionMenu.vue
   - src/components/actionMenu.ts
   - src/components/KeyHints.vue
