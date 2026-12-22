@@ -9,9 +9,6 @@ export interface MixerLevel {
   icon: string;
   volume: number;
   muted: boolean;
-  /** How loud it is right now, 0–1, where it's measured. */
-  peak?: number;
-  active?: boolean;
 }
 
 /** A notch of the arrows and the wheel, as Windows steps the volume keys. */
@@ -24,8 +21,8 @@ export function percent(value: number): number {
   return Math.round(value * 100);
 }
 
-/** Setting levels from the Sound view or the bar's drawer: at once on screen, then on the
- *  system. A level set here shows over the system's for `holdMs`. */
+/** Setting levels from the Sound view, the bar's drawer or the overlay: at once on screen,
+ *  then on the system. A level set here shows over the system's for `holdMs`. */
 export function useMixer(onError: (message: string) => void, holdMs = HOLD_MS) {
   /** Levels set here and not yet confirmed by a refresh, by key. */
   const held = ref<Record<string, { volume: number; muted: boolean; until: number }>>({});

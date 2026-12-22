@@ -3750,10 +3750,10 @@ button.res-tile:hover,
 
 .sound-row {
   display: grid;
-  grid-template-columns: 20px minmax(0, 170px) 1fr 40px 26px;
+  grid-template-columns: 20px minmax(0, 150px) 1fr 40px 26px;
   align-items: center;
   gap: 12px;
-  min-height: 40px;
+  min-height: 34px;
   padding: 4px 10px 4px 12px;
   border-radius: 8px;
   font-size: 13px;
@@ -3813,15 +3813,6 @@ button.res-tile:hover,
   overflow: hidden;
   border-radius: 4px;
   background: var(--chip-hover);
-}
-
-.sound-peak {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  background: color-mix(in srgb, var(--ok) 40%, transparent);
-  transition: width 120ms linear;
 }
 
 .sound-fill {
@@ -3914,11 +3905,6 @@ button.res-tile:hover,
     opacity: 0;
     transform: translateY(8px);
   }
-}
-
-.sound-drawer .sound-row {
-  grid-template-columns: 20px minmax(0, 150px) 1fr 40px 26px;
-  min-height: 34px;
 }
 
 /* Pulled up, or clicked, it grows the drawer into the Sound view. */

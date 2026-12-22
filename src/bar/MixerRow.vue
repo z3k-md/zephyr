@@ -34,13 +34,7 @@
       @mousedown.prevent
       @pointerdown.prevent="$emit('slide', $event)"
     >
-      <span class="sound-track">
-        <span
-          v-if="row.peak !== undefined"
-          class="sound-peak"
-          :style="{ width: `${percent(row.muted ? 0 : row.peak)}%` }"
-        />
-      </span>
+      <span class="sound-track" />
       <span class="sound-fill" :style="{ width: `${percent(row.volume)}%` }" />
       <span class="sound-knob" :style="{ left: `${percent(row.volume)}%` }" />
     </span>
