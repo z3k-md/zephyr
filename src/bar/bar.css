@@ -365,6 +365,8 @@
 .shell > .footer,
 .clip > .footer,
 .resources > .footer,
+.network > .footer,
+.sound > .footer,
 .typing > .footer {
   flex: none;
   margin-top: auto;
@@ -373,11 +375,18 @@
 .shell,
 .clip,
 .resources,
+.network,
+.sound,
 .typing {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
+}
+
+.network,
+.sound {
+  font-variant-numeric: tabular-nums;
 }
 
 .shell > .results {
@@ -2498,7 +2507,8 @@ button.res-tile:hover,
 }
 
 .resources > .notice,
-.network > .notice {
+.network > .notice,
+.sound > .notice {
   margin: 0;
   padding: 6px 16px 6px var(--gutter);
   border-top: 1px solid var(--stroke);
@@ -2606,19 +2616,6 @@ button.res-tile:hover,
 }
 
 /* The Network view. */
-.network {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-  font-variant-numeric: tabular-nums;
-}
-
-.network > .footer {
-  flex: none;
-  margin-top: auto;
-}
-
 .network .input-row .chip svg {
   width: 13px;
   height: 13px;
@@ -3412,25 +3409,6 @@ button.res-tile:hover,
 }
 
 /* The Sound view: the output device's level over each app's, with live meters. */
-.sound {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-  font-variant-numeric: tabular-nums;
-}
-
-.sound > .footer {
-  flex: none;
-  margin-top: auto;
-}
-
-.sound > .notice {
-  margin: 0;
-  padding: 6px 16px 6px var(--gutter);
-  border-top: 1px solid var(--stroke);
-}
-
 .sound-empty {
   padding: 18px var(--gutter);
   color: var(--muted);
