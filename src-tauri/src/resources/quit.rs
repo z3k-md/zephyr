@@ -654,6 +654,8 @@ mod tests {
         chosen
     }
 
+    // Backslashes only separate folders on Windows, so elsewhere these paths have no parents.
+    #[cfg(windows)]
     #[test]
     fn force_quit_takes_the_app_and_what_it_started_from_its_folder() {
         let app = r"C:\Users\me\AppData\Local\Programs\MetaTFT Standalone";
