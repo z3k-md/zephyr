@@ -23,8 +23,8 @@ use other as platform;
 #[cfg(windows)]
 use win32 as platform;
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -32,21 +32,19 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 pub use place::{Screen, Spot};
 
 use crate::timer::Debounce;
+use crate::util::lock;
 
 /// The labels of the overlays built so far.
 static BUILT: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 
 /// Whether the window with this label is an overlay.
 pub fn is_overlay(label: &str) -> bool {
-    BUILT
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .contains(&label)
+    lock(&BUILT).contains(&label)
 }
 
 /// Counted as an overlay from before its window exists, so nothing finds the window first.
 fn register(label: &'static str) {
-    let mut built = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut built = lock(&BUILT);
     if !built.contains(&label) {
         built.push(label);
     }

@@ -61,7 +61,7 @@ fn state() -> &'static Mutex<State> {
 }
 
 fn lock() -> std::sync::MutexGuard<'static, State> {
-    state().lock().unwrap_or_else(|err| err.into_inner())
+    crate::util::lock(state())
 }
 
 pub fn running() -> bool {

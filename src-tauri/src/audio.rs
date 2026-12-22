@@ -97,6 +97,7 @@ pub use other::{change, set_default_device, snapshot};
 #[cfg(windows)]
 mod win {
     use super::*;
+    use crate::util::lock;
     use std::collections::HashMap;
     use std::sync::Mutex;
     use windows::Win32::Foundation::PROPERTYKEY;
@@ -257,7 +258,7 @@ mod win {
         if !session.display.is_empty() {
             return session.display.clone();
         }
-        let mut names = NAMES.lock().unwrap_or_else(|poison| poison.into_inner());
+        let mut names = lock(&NAMES);
         let names = names.get_or_insert_with(HashMap::new);
         names
             .entry(session.key.clone())

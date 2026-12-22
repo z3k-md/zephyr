@@ -12,6 +12,7 @@ use serde::Serialize;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind, Users};
 
 use crate::stats::{self, Point, Stats};
+use crate::util::lock;
 
 pub(crate) mod quit;
 
@@ -214,10 +215,10 @@ static TABLE: Mutex<Option<Table>> = Mutex::new(None);
 
 /// Drops the process table once the view has been closed for half a minute.
 pub fn idle() {
-    if let Ok(mut table) = TABLE.lock()
-        && table
-            .as_ref()
-            .is_some_and(|table| table.used.elapsed().as_secs() >= 30)
+    let mut table = lock(&TABLE);
+    if table
+        .as_ref()
+        .is_some_and(|table| table.used.elapsed().as_secs() >= 30)
     {
         *table = None;
     }
@@ -244,7 +245,7 @@ fn described(path: &str) -> Option<String> {
     if path.is_empty() {
         return None;
     }
-    let mut labels = LABELS.lock().unwrap_or_else(|poison| poison.into_inner());
+    let mut labels = lock(&LABELS);
     labels
         .get_or_insert_with(HashMap::new)
         .entry(path.to_string())
@@ -272,9 +273,7 @@ fn home_short(path: &str) -> String {
 /// The current tick: totals, up to 15 minutes of history, and up to `limit` rows.
 pub fn snapshot(sort: &str, filter: &str, limit: usize) -> Snapshot {
     let totals = stats::totals();
-    let mut guard = TABLE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = lock(&TABLE);
     if guard.is_none() {
         *guard = System::new().ok().map(|system| Table {
             system,
@@ -636,7 +635,7 @@ pub struct Detail {
 }
 
 pub fn detail(key: &str, pids: &[u32]) -> Option<Detail> {
-    let guard = TABLE.lock().ok()?;
+    let guard = lock(&TABLE);
     let table = guard.as_ref()?;
     let processes: Vec<&sysinfo::Process> = pids
         .iter()
@@ -693,9 +692,7 @@ pub struct ProcessRow {
 
 /// The processes behind a row, busiest first, as read at the last tick.
 pub fn processes(pids: &[u32]) -> Vec<ProcessRow> {
-    let Ok(guard) = TABLE.lock() else {
-        return Vec::new();
-    };
+    let guard = lock(&TABLE);
     let Some(table) = guard.as_ref() else {
         return Vec::new();
     };
@@ -1116,5 +1113,30 @@ mod tests {
                 .iter()
                 .any(|row| row.pids.contains(&own) && row.windowed)
         );
+    }
+
+    #[test]
+    fn a_panic_while_the_table_is_held_leaves_details_readable() {
+        let _ = std::thread::spawn(|| {
+            let _held = lock(&TABLE);
+            panic!("poison the table");
+        })
+        .join();
+        assert!(TABLE.is_poisoned());
+        let own = std::process::id();
+        let rows = snapshot("cpu", &own.to_string(), 10).rows;
+        let row = rows
+            .iter()
+            .find(|row| row.pids.contains(&own))
+            .expect("this process is listed");
+        let detail = detail(&row.key, &row.pids).expect("its details");
+        assert_eq!(detail.key, row.key);
+        assert!(
+            processes(&row.pids)
+                .iter()
+                .any(|process| process.pid == own)
+        );
+        idle();
+        assert!(lock(&TABLE).is_some(), "a table in use stays");
     }
 }

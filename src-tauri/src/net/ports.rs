@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
+use crate::util::lock;
+
 /// One open socket and the process behind it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -179,9 +181,7 @@ static PROCESSES: Mutex<Option<(Instant, HashMap<u32, Described>)>> = Mutex::new
 /// Each socket's process, reading only the ones not read in the last `FRESH_FOR`.
 fn processes(pids: &[u32]) -> HashMap<u32, Described> {
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
-    let mut guard = PROCESSES
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = lock(&PROCESSES);
     if guard
         .as_ref()
         .is_none_or(|(at, _)| at.elapsed() >= FRESH_FOR)

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 use crate::countdown::MAX_SECONDS;
+use crate::util::lock;
 
 /// Seconds for "focus deep work" when no length is typed.
 pub fn default_seconds() -> i64 {
@@ -165,9 +166,7 @@ fn block_of(
 /// isn't one. A session that ended and one that replaced it both land here. The lock is
 /// held from the snapshot through the broadcast, so an older read can't clear a newer session.
 pub fn publish(app: &AppHandle) {
-    let _publishing = publish_lock()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _publishing = lock(publish_lock());
     let now = chrono::Local::now().timestamp();
     let (sites, until) = app
         .state::<crate::state::AppState>()

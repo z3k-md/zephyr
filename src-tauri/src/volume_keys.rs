@@ -74,6 +74,7 @@ mod win {
 
     use super::Shown;
     use crate::overlay::{Overlay, Screen, Spot};
+    use crate::util::lock;
 
     /// A notch of the volume keys, as Windows steps them.
     const STEP: f32 = 0.02;
@@ -150,7 +151,7 @@ mod win {
     }
 
     pub(super) fn set_position(position: &str) {
-        *POSITION.lock().unwrap_or_else(|poison| poison.into_inner()) = position.to_string();
+        *lock(&POSITION) = position.to_string();
     }
 
     pub fn wheel(delta: f32) {
@@ -200,9 +201,7 @@ mod win {
 
     fn from_window(key: Key, alt: bool, source: Source) {
         let now = Instant::now();
-        let mut last = LAST_FROM_WINDOW
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let mut last = lock(&LAST_FROM_WINDOW);
         if let Some((was, from, at)) = *last
             && was == key
             && from != source

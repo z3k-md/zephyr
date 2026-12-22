@@ -473,6 +473,7 @@ mod win {
     use super::gesture::{self, Command, Machine};
     use crate::clipboard::{self, ClipSummary};
     use crate::overlay::{Overlay, Screen, Spot};
+    use crate::util::lock;
 
     /// How long the confirmation pill stays after a copy or paste.
     const PILL_FOR: Duration = Duration::from_millis(1200);
@@ -517,7 +518,7 @@ mod win {
             ensure_worker(app);
         }
         let cancel = {
-            let mut machine = MACHINE.lock().unwrap_or_else(|poison| poison.into_inner());
+            let mut machine = lock(&MACHINE);
             // Stored under the same lock `on_key` takes, so a key can't land
             // between the flag and the reset and leave Ctrl looking held.
             ENABLED.store(on, Ordering::Relaxed);
@@ -552,7 +553,7 @@ mod win {
         if !down && !up {
             return false;
         }
-        let mut machine = MACHINE.lock().unwrap_or_else(|poison| poison.into_inner());
+        let mut machine = lock(&MACHINE);
         if !ENABLED.load(Ordering::Relaxed) {
             if machine.reset() {
                 drop(machine);

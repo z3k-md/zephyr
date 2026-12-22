@@ -4,13 +4,14 @@
 //! Samples stay in a memory buffer. Nothing here writes audio or logs sample values.
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Sample, SampleFormat, SizedSample, Stream};
 
 use super::ports::Mic;
+use crate::util::lock;
 
 /// Speech model sample rate.
 pub const TARGET_RATE: u32 = 16_000;
@@ -224,10 +225,6 @@ impl Drop for Capture {
         // Stop callbacks before the buffer goes away.
         self.stream.take();
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|err| err.into_inner())
 }
 
 /// The app's microphone: the one [`Capture`] that is open, if any. Any thread may close it,

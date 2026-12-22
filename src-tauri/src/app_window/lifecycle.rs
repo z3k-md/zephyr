@@ -4,9 +4,10 @@
 //! [`Desktop`], so the tests run it against a made-up desktop.
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 
 use super::{AppWindow, Closing, Policy};
+use crate::util::lock;
 
 /// What the lifecycle does to the windows themselves.
 pub trait Desktop {
@@ -71,7 +72,7 @@ impl Lifecycle {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.0)
     }
 
     fn update<T>(&self, label: &str, change: impl FnOnce(&mut Known) -> T) -> Option<T> {

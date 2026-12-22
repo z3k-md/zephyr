@@ -15,6 +15,7 @@ use parakeet_rs::ort::environment::Environment;
 use parakeet_rs::{ExecutionConfig, ExecutionProvider, ParakeetTDT, TimestampMode, Transcriber};
 
 use super::ports::{NOT_INSTALLED, Reply, SPEECH_STOPPED, Speech};
+use crate::util::lock;
 use crate::voice::{model, model_path};
 
 /// A loaded Parakeet TDT model. `Send`, and meant to be used from one worker thread.
@@ -49,26 +50,17 @@ fn next_token() -> u64 {
 }
 
 pub(crate) fn load_report() -> Option<LoadReport> {
-    record()
-        .lock()
-        .unwrap_or_else(|err| err.into_inner())
-        .as_ref()
-        .map(|record| LoadReport {
-            load_ms: record.load_ms,
-        })
+    lock(record()).as_ref().map(|record| LoadReport {
+        load_ms: record.load_ms,
+    })
 }
 
 pub(crate) fn load_error() -> Option<String> {
-    load_error_slot()
-        .lock()
-        .unwrap_or_else(|err| err.into_inner())
-        .clone()
+    lock(load_error_slot()).clone()
 }
 
 fn remember_error(err: &str) {
-    *load_error_slot()
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner()) = Some(err.to_string());
+    *lock(load_error_slot()) = Some(err.to_string());
 }
 
 impl Engine {
@@ -99,10 +91,8 @@ impl Engine {
         };
         let load_ms = started.elapsed().as_millis();
         let token = next_token();
-        *record().lock().unwrap_or_else(|err| err.into_inner()) = Some(Record { token, load_ms });
-        *load_error_slot()
-            .lock()
-            .unwrap_or_else(|err| err.into_inner()) = None;
+        *lock(record()) = Some(Record { token, load_ms });
+        *lock(load_error_slot()) = None;
         log::info!("voice model loaded in {load_ms} ms");
         Ok(Engine { model, token })
     }
@@ -134,7 +124,7 @@ impl Engine {
 
 impl Drop for Engine {
     fn drop(&mut self) {
-        let mut slot = record().lock().unwrap_or_else(|err| err.into_inner());
+        let mut slot = lock(record());
         if slot
             .as_ref()
             .is_some_and(|record| record.token == self.token)
@@ -248,7 +238,7 @@ fn threads() -> usize {
 /// library is loaded from `model_dir` on the first call and reused after that.
 fn environment(model_dir: &Path) -> Result<Environment, String> {
     static SLOT: Mutex<Option<Environment>> = Mutex::new(None);
-    let mut slot = SLOT.lock().unwrap_or_else(|err| err.into_inner());
+    let mut slot = lock(&SLOT);
     if let Some(env) = slot.as_ref() {
         return Ok(env.clone());
     }

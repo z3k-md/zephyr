@@ -17,7 +17,7 @@ use super::{
     Capture, ClipDetail, ClipItem, ClipList, ClipSummary, ClipboardSettings, Clock, Content,
     ImageInfo, Keychain, Kind, PasteKeys, PasteOutcome, Platform, color_hex,
 };
-use crate::util::{LogErr, write_atomic};
+use crate::util::{LogErr, lock, write_atomic};
 
 /// Most items kept, pinned ones aside; older ones go first.
 const MAX_ITEMS: usize = 2000;
@@ -136,9 +136,7 @@ impl History {
     }
 
     fn seen(&self) -> MutexGuard<'_, Seen> {
-        self.seen
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
+        lock(&self.seen)
     }
 
     /// Sets where the history is saved and the settings it starts with. Nothing is read yet.

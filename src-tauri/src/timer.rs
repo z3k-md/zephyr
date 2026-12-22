@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::util::lock;
+
 struct Timer {
     at: Instant,
     /// Breaks ties, so timers due at the same moment run in the order they were set.
@@ -59,13 +61,9 @@ fn timers() -> &'static Timers {
     })
 }
 
-fn lock(timers: &Timers) -> MutexGuard<'_, BinaryHeap<Timer>> {
-    timers.queue.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 fn run() {
     let timers = timers();
-    let mut queue = lock(timers);
+    let mut queue = lock(&timers.queue);
     loop {
         let now = Instant::now();
         match queue.peek().map(|timer| timer.at) {
@@ -78,7 +76,7 @@ fn run() {
                 if catch_unwind(AssertUnwindSafe(timer.run)).is_err() {
                     log::error!("a timer panicked");
                 }
-                queue = lock(timers);
+                queue = lock(&timers.queue);
             }
             Some(at) => {
                 queue = timers
@@ -105,7 +103,7 @@ pub fn after(delay: Duration, run: impl FnOnce() + Send + 'static) {
         order: timers.next.fetch_add(1, Ordering::SeqCst),
         run: Box::new(run),
     };
-    lock(timers).push(timer);
+    lock(&timers.queue).push(timer);
     timers.wake.notify_one();
 }
 
@@ -154,7 +152,7 @@ impl KeyedDebounce {
     }
 
     fn latest(&self) -> MutexGuard<'_, Latest> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.0)
     }
 
     /// Runs `run` after `delay`, unless `key` is scheduled again or cancelled before then.

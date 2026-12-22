@@ -31,6 +31,7 @@ use super::model_installed;
 use super::ports::Reply;
 use super::target::Target;
 use crate::state::AppState;
+use crate::util::lock;
 use crate::{bar, shortcut};
 
 static SESSION: OnceLock<Session> = OnceLock::new();
@@ -361,10 +362,6 @@ fn outcome_name(outcome: Outcome) -> &'static str {
         Outcome::Cancelled => "cancelled",
         Outcome::Error => "error",
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|err| err.into_inner())
 }
 
 fn emit(app: &AppHandle, event: &str, payload: impl serde::Serialize + Clone) {

@@ -12,7 +12,7 @@ use crate::shortcut::{
     self, DEFAULT_DICTATE_SHORTCUT, DEFAULT_SHORTCUT, DEFAULT_VOICE_SHORTCUT,
     LEGACY_DEFAULT_SHORTCUT, Slot,
 };
-use crate::util::LogErr;
+use crate::util::{LogErr, lock};
 
 /// A field missing from the file falls back to its default instead of discarding every setting.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -686,10 +686,7 @@ impl AppState {
         F: FnOnce(&mut Persisted) -> Result<(), String>,
     {
         // It guards no data, so a panic in another update leaves nothing to distrust.
-        let _writing = self
-            .writer
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _writing = lock(&self.writer);
         // Work on a copy so a failed mutation or save leaves memory matching disk.
         let current = self.snapshot()?;
         let mut next = Persisted::clone(&current);

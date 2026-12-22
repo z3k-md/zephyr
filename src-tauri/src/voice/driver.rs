@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use super::hold::{Ask, Effect, Event, Hold, Out};
 use super::ports::{Mic, Reply, Speech};
+use crate::util::lock;
 
 pub(super) struct Driver<M, S> {
     core: Mutex<Core>,
@@ -155,6 +156,6 @@ impl<M: Mic, S: Speech> Driver<M, S> {
     }
 
     fn lock(&self) -> MutexGuard<'_, Core> {
-        self.core.lock().unwrap_or_else(|err| err.into_inner())
+        lock(&self.core)
     }
 }

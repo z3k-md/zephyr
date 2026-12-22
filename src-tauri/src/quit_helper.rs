@@ -101,6 +101,7 @@ mod imp {
 
     use super::{Ended, HELPER, Request, Target};
     use crate::elevated::same_path;
+    use crate::util::lock;
 
     /// The longest request or reply read, in bytes.
     const MOST: u64 = 256 * 1024;
@@ -417,9 +418,7 @@ mod imp {
     type Serving = Arc<Mutex<Option<Instant>>>;
 
     fn set_serving(serving: &Serving, since: Option<Instant>) {
-        *serving
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = since;
+        *lock(serving) = since;
     }
 
     /// Watches this thread serve: a caller that stalls past [`STALL`] has its read or write
@@ -447,9 +446,7 @@ mod imp {
         std::thread::spawn(move || {
             loop {
                 std::thread::sleep(Duration::from_millis(500));
-                let since = watched
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let since = lock(&watched);
                 if since.is_some_and(|since| since.elapsed() > STALL) {
                     // SAFETY: the serving thread's handle, from above.
                     unsafe {

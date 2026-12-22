@@ -9,11 +9,12 @@
 //! Anything that writes settings a window shows tells the windows through here, or through
 //! [`record`].
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::state::{AppState, Persisted};
+use crate::util::lock;
 
 /// Held from reading the saved settings until they have been sent.
 static SENDING: Mutex<()> = Mutex::new(());
@@ -55,7 +56,7 @@ fn in_order(
     send: impl FnOnce(&Persisted),
 ) -> Result<Persisted, String> {
     // It guards no data, so a panic in another send leaves nothing to distrust.
-    let _sending = sending.lock().unwrap_or_else(PoisonError::into_inner);
+    let _sending = lock(sending);
     let latest = store.snapshot()?;
     send(&latest);
     Ok(Persisted::clone(&latest))

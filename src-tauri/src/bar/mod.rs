@@ -17,11 +17,13 @@ mod native;
 mod placement;
 mod view;
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 
 use tauri::AppHandle;
 
 use lifecycle::{Bar, Effect, Event, Listeners, Timer};
+
+use crate::util::lock;
 
 #[cfg(target_os = "macos")]
 pub use drag::free_drag;
@@ -42,7 +44,7 @@ static BAR: Mutex<Bar> = Mutex::new(Bar::new());
 /// The bar's state, held only for as long as it takes to read or change it: never while
 /// something is done to the window, which can come straight back here.
 fn bar() -> MutexGuard<'static, Bar> {
-    BAR.lock().unwrap_or_else(PoisonError::into_inner)
+    lock(&BAR)
 }
 
 /// Tells the lifecycle what happened, and does what it says.
@@ -57,18 +59,12 @@ static LISTENERS: Mutex<Listeners<fn(&AppHandle)>> = Mutex::new(Listeners::new()
 /// Asks to hear of the bar being summoned. `run` is called at that moment of every summon,
 /// or only of the ones that open the bar, after whatever asked before it.
 pub fn on_summon(at: Moment, which: Summons, run: fn(&AppHandle)) {
-    LISTENERS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .add(at, which, run);
+    lock(&LISTENERS).add(at, which, run);
 }
 
 /// Calls what asked to hear of this moment of a summon.
 fn notify(app: &AppHandle, at: Moment, opened: bool) {
-    let told = LISTENERS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .told(at, opened);
+    let told = lock(&LISTENERS).told(at, opened);
     for run in told {
         run(app);
     }

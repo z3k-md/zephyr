@@ -8,13 +8,14 @@
 //! on a worker thread. The one exception is the first `refresh`, at startup, when nothing
 //! else can be changing shortcuts yet.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use crate::state::{AppState, Persisted};
+use crate::util::lock;
 
 /// Previous default, kept so existing installs pick up the new one.
 pub const LEGACY_DEFAULT_SHORTCUT: &str = "ctrl+shift+space";
@@ -307,12 +308,8 @@ struct Registry {
 
 static REGISTRY: Registry = Registry::new();
 
-/// A panic elsewhere leaves these lists as they were last written, which is still what the
-/// OS has, so a poisoned lock is used as it is.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
+// A panic elsewhere leaves these lists as they were last written, which is still what the
+// OS has, so a poisoned lock is used as it is.
 impl Registry {
     const fn new() -> Self {
         Self {

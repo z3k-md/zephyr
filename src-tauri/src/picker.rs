@@ -11,6 +11,7 @@ use tauri::{
 };
 
 use crate::bar::View;
+use crate::util::lock;
 
 /// Enough for several 4K displays, not an unbounded allocation.
 const MAX_PIXELS: u64 = 64_000_000;
@@ -57,11 +58,11 @@ fn gate() -> &'static Mutex<Gate> {
 }
 
 fn lock_ops() -> std::sync::MutexGuard<'static, ()> {
-    ops().lock().unwrap_or_else(|poison| poison.into_inner())
+    lock(ops())
 }
 
 fn lock_gate() -> std::sync::MutexGuard<'static, Gate> {
-    gate().lock().unwrap_or_else(|poison| poison.into_inner())
+    lock(gate())
 }
 
 #[derive(Debug, PartialEq, Eq)]
