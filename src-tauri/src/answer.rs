@@ -444,6 +444,122 @@ mod tests {
         assert_eq!(value("time in narnia"), None);
     }
 
+    #[test]
+    fn finds_zones_by_city_name_and_abbreviation() {
+        for (input, answer) in [
+            ("time in los angeles", "8:00 PM, Mon Oct 5 PDT"),
+            ("kolkata time", "8:30 AM, Tue Oct 6 IST"),
+            ("time in america/denver", "9:00 PM, Mon Oct 5 MDT"),
+            ("time in buenos aires", "12:00 AM, Tue Oct 6 -03"),
+            ("time in sydney", "2:00 PM, Tue Oct 6 AEDT"),
+            ("time in indianapolis", "11:00 PM, Mon Oct 5 EDT"),
+            ("time in eastern", "11:00 PM, Mon Oct 5 EDT"),
+            ("time in gmt+5", "10:00 PM, Mon Oct 5 -05"),
+            ("time in utc", "3:00 AM, Tue Oct 6 UTC"),
+            ("gmt time", "3:00 AM, Tue Oct 6 GMT"),
+            ("now in tokyo?", "12:00 PM, Tue Oct 6 JST"),
+        ] {
+            assert_eq!(value(input).as_deref(), Some(answer), "{input}");
+        }
+    }
+
+    #[test]
+    fn converts_a_clock_time_across_the_date_line() {
+        assert_eq!(
+            value("11pm utc to tokyo").as_deref(),
+            Some("8:00 AM, Wed JST")
+        );
+        assert_eq!(
+            value("1am tokyo to utc").as_deref(),
+            Some("4:00 PM, Mon UTC")
+        );
+        assert_eq!(
+            value("15:30 london in new york").as_deref(),
+            Some("10:30 AM EDT")
+        );
+        assert_eq!(
+            value("12 am nyc to sf").as_deref(),
+            Some("9:00 PM, Sun PDT")
+        );
+    }
+
+    #[test]
+    fn a_clock_time_dst_skips_has_no_answer_and_a_repeated_one_takes_the_first() {
+        let spring = Utc.with_ymd_and_hms(2026, 3, 8, 12, 0, 0).unwrap();
+        assert_eq!(time_answer("2:30am et to utc", spring), None);
+        let fall = Utc.with_ymd_and_hms(2026, 11, 1, 12, 0, 0).unwrap();
+        assert_eq!(
+            time_answer("1:30am et to utc", fall).map(|answer| answer.value),
+            Some("5:30 AM UTC".into())
+        );
+    }
+
+    #[test]
+    fn reads_dates_in_each_written_form_as_unix_times() {
+        for input in [
+            "2026-10-05t20:00 to unix",
+            "2026-10-05T20:00:00 to epoch",
+            "2026-10-05 20:00:00 in unix",
+        ] {
+            assert_eq!(clock(input).as_deref(), Some("1791255600"), "{input}");
+        }
+        assert_eq!(
+            clock("2026-10-05 8:00 to unix").as_deref(),
+            Some("1791212400")
+        );
+        assert_eq!(clock("2026-02-30 to unix"), None);
+        assert_eq!(clock("tomorrow to unix"), None);
+        // Digits may be dropped, spaces doubled and a sign given; a leap second reads as :59.
+        for (input, answer) in [
+            ("2026-1-5 to unix", Some("1767596400")),
+            ("2026-10-5 20:00 to unix", Some("1791255600")),
+            ("2026-10-05 20:0 to unix", Some("1791255600")),
+            ("2026-10-05 20:00:60 to unix", Some("1791255659")),
+            ("2026-10-05  20:00 to unix", Some("1791255600")),
+            ("2026-10-0520:00 to unix", Some("1791255600")),
+            ("2026- 10-05 to unix", Some("1791183600")),
+            ("+2026-10-05 to unix", Some("1791183600")),
+            ("26-10-05 to unix", Some("-61322720400")),
+            ("-1-01-01 to unix", Some("-62198730000")),
+            ("+20000-01-01 to unix", Some("568971846000")),
+            ("02026-10-05 to unix", None),
+            ("2026-10-05 20:00:00.5 to unix", None),
+            ("2026-10-05t20 to unix", None),
+            ("2026-10-05 24:00 to unix", None),
+            ("2026-10-05 20:00:61 to unix", None),
+            ("2026-13-05 to unix", None),
+            ("2026-02-29 to unix", None),
+            ("2028-02-29 to unix", Some("1835420400")),
+            ("+300000-01-01 to unix", None),
+        ] {
+            assert_eq!(clock(input).as_deref(), answer, "{input}");
+        }
+    }
+
+    #[test]
+    fn week_and_day_numbers_at_the_edges_of_a_year() {
+        let utc = FixedOffset::east_opt(0).unwrap();
+        let at = |y, m, d| Utc.with_ymd_and_hms(y, m, d, 12, 0, 0).unwrap();
+        let answer = |input: &str, now| clock_answer(input, now, utc).map(|answer| answer.value);
+        assert_eq!(
+            answer("week", at(2027, 1, 1)).as_deref(),
+            Some("Week 53, 2026")
+        );
+        assert_eq!(
+            answer("week", at(2025, 12, 29)).as_deref(),
+            Some("Week 1, 2026")
+        );
+        assert_eq!(
+            answer("day of year", at(2028, 12, 31)).as_deref(),
+            Some("Day 366 of 366")
+        );
+        let india = FixedOffset::east_opt(19_800).unwrap();
+        assert_eq!(
+            clock_answer("iso now", now(), india).map(|answer| answer.value),
+            Some("2026-10-06T08:30:00+05:30".into())
+        );
+    }
+
     /// Clock answers as seen from a computer seven hours behind UTC (Denver in summer).
     fn clock(input: &str) -> Option<String> {
         let denver = FixedOffset::west_opt(7 * 3600).unwrap();
