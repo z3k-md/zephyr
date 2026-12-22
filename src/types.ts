@@ -638,7 +638,7 @@ export interface ResourceRow {
   /** Bytes read and written per second. */
   disk: number | null;
   /** Windows: its busiest GPU engine, 0–100; null elsewhere. */
-  gpu?: number | null;
+  gpu: number | null;
   user: string;
   path: string;
   command: string;

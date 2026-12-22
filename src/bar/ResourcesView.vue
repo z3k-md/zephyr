@@ -305,7 +305,7 @@
       case 'disk':
         return row.disk;
       case 'gpu':
-        return row.gpu ?? null;
+        return row.gpu;
       case 'name':
         return null;
       default:
@@ -382,10 +382,6 @@
     const count = visible.value.length;
     if (count === 0) return;
     select((Math.min(selectedIndex.value, count - 1) + delta + count) % count);
-  }
-
-  function setSort(next: ResourceSort) {
-    sort.value = next;
   }
 
   function cycleSort(backward: boolean) {
@@ -629,6 +625,16 @@
   /** "54 °C": hardware temperatures are always Celsius, whatever unit the weather uses. */
   function degrees(value: number | null | undefined): string {
     return value == null ? '' : `${Math.round(value)} °C`;
+  }
+
+  /** Disk I/O a second: "1.2 MB/s", "0" idle, "—" unread. */
+  function diskText(value: number | null): string {
+    return value === null ? '—' : value ? `${bytes(value)}/s` : '0';
+  }
+
+  /** GPU use: "12%", "0" idle, "—" unread. */
+  function gpuText(value: number | null): string {
+    return value === null ? '—' : value ? percent(value) : '0';
   }
 
   function percent(value: number): string {
@@ -894,7 +900,7 @@
             type="button"
             :class="[`res-col-${column.id}`, { active: sort === column.id }]"
             @mousedown.prevent
-            @click="setSort(column.id)"
+            @click="sort = column.id"
           >
             {{ column.label }}
             <svg
@@ -903,9 +909,8 @@
               :class="{ open: sort !== 'name' }"
               viewBox="0 0 24 24"
               aria-hidden="true"
-            >
-              <path d="m9 6 6 6-6 6" />
-            </svg>
+              v-html="GLYPHS.chevron"
+            />
           </button>
         </div>
         <p v-if="data && rows.length === 0" class="empty">
@@ -933,9 +938,8 @@
                   :class="{ open: !collapsed.has(entry.group) }"
                   viewBox="0 0 24 24"
                   aria-hidden="true"
-                >
-                  <path d="m9 6 6 6-6 6" />
-                </svg>
+                  v-html="GLYPHS.chevron"
+                />
                 {{ GROUP_NAMES[entry.group] }}
                 <span class="res-group-count">{{ entry.count }}</span>
               </button>
@@ -967,22 +971,10 @@
                 {{ entry.process.memory !== null ? bytes(entry.process.memory) : '—' }}
               </span>
               <span v-if="isMac" class="res-disk">
-                {{
-                  entry.process.disk === null
-                    ? '—'
-                    : entry.process.disk
-                      ? `${bytes(entry.process.disk)}/s`
-                      : '0'
-                }}
+                {{ diskText(entry.process.disk) }}
               </span>
               <span v-else class="res-disk res-gpu">
-                {{
-                  entry.process.gpu === null
-                    ? '—'
-                    : entry.process.gpu
-                      ? percent(entry.process.gpu)
-                      : '0'
-                }}
+                {{ gpuText(entry.process.gpu) }}
               </span>
             </li>
             <li
@@ -1023,9 +1015,12 @@
                       @click.stop="toggleExpand(entry.row)"
                     >
                       {{ entry.row.pids.length }}
-                      <svg class="res-chevron" viewBox="0 0 24 24" aria-hidden="true">
-                        <path d="m9 6 6 6-6 6" />
-                      </svg>
+                      <svg
+                        class="res-chevron"
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                        v-html="GLYPHS.chevron"
+                      />
                     </button>
                   </span>
                   <span v-if="entry.row.subtitle" class="res-sub">{{ entry.row.subtitle }}</span>
@@ -1061,22 +1056,10 @@
                   {{ entry.row.memory !== null ? bytes(entry.row.memory) : '—' }}
                 </span>
                 <span v-if="isMac" class="res-disk">
-                  {{
-                    entry.row.disk === null
-                      ? '—'
-                      : entry.row.disk
-                        ? `${bytes(entry.row.disk)}/s`
-                        : '0'
-                  }}
+                  {{ diskText(entry.row.disk) }}
                 </span>
                 <span v-else class="res-disk res-gpu">
-                  {{
-                    entry.row.gpu === null || entry.row.gpu === undefined
-                      ? '—'
-                      : entry.row.gpu
-                        ? percent(entry.row.gpu)
-                        : '0'
-                  }}
+                  {{ gpuText(entry.row.gpu) }}
                 </span>
               </template>
             </li>

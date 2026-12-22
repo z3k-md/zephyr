@@ -32,6 +32,7 @@ export const GLYPHS: Record<string, string> = {
   back: '<path d="M10 7 5 12l5 5M5 12h14"/>',
   keyboard:
     '<rect x="3" y="6.5" width="18" height="11" rx="2"/><path d="M7 10h.01M10 10h.01M13 10h.01M16 10h.01M7.5 14h9"/>',
+  chevron: '<path d="m9 6 6 6-6 6"/>',
   grid: '<rect x="4.5" y="4.5" width="6" height="6" rx="1.2"/><rect x="13.5" y="4.5" width="6" height="6" rx="1.2"/><rect x="4.5" y="13.5" width="6" height="6" rx="1.2"/><rect x="13.5" y="13.5" width="6" height="6" rx="1.2"/>',
   shield:
     '<path d="M12 3.5 5 6.5v5.2c0 4.3 3 7.6 7 8.8 4-1.2 7-4.5 7-8.8V6.5z"/><path d="m9 12 2.2 2.2L15.5 10"/>',
