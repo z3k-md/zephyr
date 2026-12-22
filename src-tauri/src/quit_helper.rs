@@ -150,17 +150,6 @@ mod imp {
         Some(format!(r"\\.\pipe\ZephyrForceQuit-{}", user_sid()?))
     }
 
-    /// The program a process runs, by its full path.
-    fn image(pid: u32) -> Option<String> {
-        // SAFETY: a query-only handle, closed after reading.
-        unsafe {
-            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-            let path = crate::util::image_path(handle);
-            let _ = CloseHandle(handle);
-            path
-        }
-    }
-
     fn runs(path: &str, name: &str) -> bool {
         Path::new(path)
             .file_stem()
@@ -319,7 +308,7 @@ mod imp {
             GetNamedPipeServerProcessId(HANDLE(pipe.as_raw_handle()), &mut server).is_ok()
         };
         let genuine = known
-            && image(server)
+            && crate::util::process_path(server)
                 .zip(HELPER.copy())
                 .is_some_and(|(path, copy)| same_path(Path::new(&path), &copy));
         if !genuine {
@@ -503,7 +492,7 @@ mod imp {
         if unsafe { GetNamedPipeClientProcessId(pipe, &mut client) }.is_err() {
             return false;
         }
-        image(client).is_some_and(|path| {
+        crate::util::process_path(client).is_some_and(|path| {
             Path::new(&path)
                 .file_name()
                 .is_some_and(|file| file.to_string_lossy().eq_ignore_ascii_case(ZEPHYR_EXE))
