@@ -162,7 +162,7 @@
   padding-left: 22px;
 }
 
-/* Tailwind's reset takes every list's markers away; notes want them back. */
+/* The reset in styles.css takes every list's markers away; notes want them back. */
 .notes-doc ul {
   list-style: disc;
 }
