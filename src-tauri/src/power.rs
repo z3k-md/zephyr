@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Local, NaiveTime, TimeZone};
 use serde::{Deserialize, Serialize};
+use std::fmt::Display;
 use tauri::{AppHandle, Manager};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,7 +141,10 @@ pub struct Preview {
     pub exact: bool,
 }
 
-pub fn preview(input: &str, now: DateTime<Local>) -> Option<Preview> {
+pub fn preview<Z: TimeZone>(input: &str, now: DateTime<Z>) -> Option<Preview>
+where
+    Z::Offset: Display,
+{
     let text = input.trim().trim_start_matches('!').trim().to_lowercase();
     if text.len() < 3 {
         return None;
@@ -201,7 +205,7 @@ pub fn preview(input: &str, now: DateTime<Local>) -> Option<Preview> {
     let at = if tail.is_empty() {
         None
     } else {
-        Some(when(tail, now)?)
+        Some(when(tail, &now)?)
     };
     // Restart to BIOS is only ever wanted now.
     if *action == Action::Firmware && at.is_some() {
@@ -209,7 +213,7 @@ pub fn preview(input: &str, now: DateTime<Local>) -> Option<Preview> {
     }
     let label = match at {
         None => action.label().to_string(),
-        Some(at) => format!("{} {}", action.label(), describe(at, now)),
+        Some(at) => format!("{} {}", action.label(), describe(at, &now)),
     };
     Some(Preview {
         action: *action,
@@ -222,7 +226,7 @@ pub fn preview(input: &str, now: DateTime<Local>) -> Option<Preview> {
 }
 
 /// "in 30m", "in 1h 15m", "after 90 minutes", "at 11pm", "at 23:30", "at noon".
-fn when(text: &str, now: DateTime<Local>) -> Option<i64> {
+fn when<Z: TimeZone>(text: &str, now: &DateTime<Z>) -> Option<i64> {
     if let Some(rest) = text
         .strip_prefix("in ")
         .or_else(|| text.strip_prefix("after "))
@@ -233,8 +237,8 @@ fn when(text: &str, now: DateTime<Local>) -> Option<i64> {
     let rest = text.strip_prefix("at ")?.trim();
     let time = clock(rest)?;
     let today = now.date_naive().and_time(time);
-    let mut at = Local.from_local_datetime(&today).earliest()?;
-    if at <= now {
+    let mut at = now.timezone().from_local_datetime(&today).earliest()?;
+    if at <= *now {
         at += chrono::Duration::days(1);
     }
     Some(at.timestamp())
@@ -326,13 +330,17 @@ fn clock(text: &str) -> Option<NaiveTime> {
 }
 
 /// "at 11:00 PM, in 2h 14m" or "in 30m" when it's soon.
-pub fn describe(at: i64, now: DateTime<Local>) -> String {
+pub fn describe<Z: TimeZone>(at: i64, now: &DateTime<Z>) -> String
+where
+    Z::Offset: Display,
+{
     let left = at.saturating_sub(now.timestamp()).max(0);
     let span = span(left);
     if left < 3600 {
         return format!("in {span}");
     }
-    let time = Local
+    let time = now
+        .timezone()
         .timestamp_opt(at, 0)
         .single()
         .map(|time| time.format("%-I:%M %p").to_string())
@@ -784,6 +792,37 @@ mod tests {
         assert_eq!(
             preview("shutdown in 30m", now).unwrap().label,
             "Shut down in 30m"
+        );
+    }
+
+    #[test]
+    fn a_clock_time_across_a_dst_change_is_a_day_of_seconds_later() {
+        let zone = chrono_tz::America::New_York;
+        let utc = |d, h, m| {
+            chrono::Utc
+                .with_ymd_and_hms(2026, 3, d, h, m, 0)
+                .unwrap()
+                .timestamp()
+        };
+        // Tomorrow's 7am is today's plus 24 hours, so it lands at 8am once clocks go forward.
+        let evening = zone.with_ymd_and_hms(2026, 3, 7, 20, 0, 0).unwrap();
+        let preview = preview("shutdown at 7am", evening).unwrap();
+        assert_eq!(preview.at, Some(utc(8, 12, 0)));
+        assert_eq!(preview.label, "Shut down at 8:00 AM, in 11h");
+        // A time the clocks skip has no schedule.
+        let night = zone.with_ymd_and_hms(2026, 3, 8, 1, 0, 0).unwrap();
+        assert!(super::preview("shutdown at 2:30am", night).is_none());
+        // A time that happens twice is the first of them.
+        let fall = zone.with_ymd_and_hms(2026, 11, 1, 0, 30, 0).unwrap();
+        let at = super::preview("shutdown at 1:30am", fall).unwrap().at;
+        assert_eq!(
+            at,
+            Some(
+                chrono::Utc
+                    .with_ymd_and_hms(2026, 11, 1, 5, 30, 0)
+                    .unwrap()
+                    .timestamp()
+            )
         );
     }
 
