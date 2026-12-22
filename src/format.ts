@@ -23,6 +23,15 @@ function now(): number {
   return Math.max(clock.value, Date.now());
 }
 
+/** Seconds on a clock face, rounded up: "4:05", "1:02:09". */
+export function timeLeft(seconds: number): string {
+  const left = Math.max(0, Math.ceil(seconds));
+  const hours = Math.floor(left / 3600);
+  const minutes = Math.floor((left % 3600) / 60);
+  const secs = String(left % 60).padStart(2, '0');
+  return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${secs}` : `${minutes}:${secs}`;
+}
+
 /** A stretch of time: "40 s", "12 min", "3 h". */
 export function elapsed(seconds: number): string {
   const whole = Math.max(0, Math.round(seconds));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ago, bytes, elapsed } from './format';
+import { ago, bytes, elapsed, timeLeft } from './format';
 
 describe('bytes', () => {
   it.each([
@@ -16,6 +16,21 @@ describe('bytes', () => {
 
   it('takes more digits when asked', () => {
     expect(bytes(1536, 2)).toBe('1.50 KB');
+  });
+});
+
+describe('timeLeft', () => {
+  it.each([
+    [245, '4:05'],
+    [59, '0:59'],
+    [600, '10:00'],
+    [3600, '1:00:00'],
+    [3729, '1:02:09'],
+    [0.4, '0:01'],
+    [0, '0:00'],
+    [-3, '0:00'],
+  ])('%d s is %s', (seconds, text) => {
+    expect(timeLeft(seconds)).toBe(text);
   });
 });
 

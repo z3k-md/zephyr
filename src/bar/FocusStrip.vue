@@ -1,6 +1,6 @@
 <script setup lang="ts">
   import { computed } from 'vue';
-  import { timeLeft } from './timers';
+  import { timeLeft } from '../format';
 
   // The running focus session, beside what's playing: a dot, its name, the time left, and
   // how far through it. The bar passes the clock, which moves only while the bar shows.

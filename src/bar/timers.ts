@@ -2,6 +2,7 @@
 // a length and a name, how a running timer's time left reads, and the rows the bar lists for
 // them. Pure: the clock is passed in.
 
+import { timeLeft } from '../format';
 import type { Countdown, SuggestionRow } from '../types';
 
 /** The longest timer the app takes (countdown.rs MAX_SECONDS): a week. */
@@ -118,15 +119,6 @@ export function timerLength(seconds: number): string {
   return [hours && `${hours}h`, minutes && `${minutes}m`, secs && `${secs}s`]
     .filter(Boolean)
     .join(' ');
-}
-
-/** Time left on a clock face: "4:05", "1:02:09". */
-export function timeLeft(seconds: number): string {
-  const left = Math.max(0, Math.ceil(seconds));
-  const hours = Math.floor(left / 3600);
-  const minutes = Math.floor((left % 3600) / 60);
-  const secs = String(left % 60).padStart(2, '0');
-  return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${secs}` : `${minutes}:${secs}`;
 }
 
 function runningRow(timer: Countdown, now: number): SuggestionRow {

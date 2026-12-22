@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseDuration, parseFocus, parseTimer, timeLeft, timerLength } from './timers';
+import { parseDuration, parseFocus, parseTimer, timerLength } from './timers';
 
 describe('parseDuration', () => {
   it.each([
@@ -82,12 +82,5 @@ describe('timer text', () => {
     expect(timerLength(45)).toBe('45 seconds');
     expect(timerLength(135)).toBe('2m 15s');
     expect(timerLength(5400)).toBe('1h 30m');
-  });
-
-  it('counts down on a clock face', () => {
-    expect(timeLeft(245)).toBe('4:05');
-    expect(timeLeft(3729)).toBe('1:02:09');
-    expect(timeLeft(0.4)).toBe('0:01');
-    expect(timeLeft(-3)).toBe('0:00');
   });
 });

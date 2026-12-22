@@ -1,6 +1,7 @@
 <script setup lang="ts">
   import { computed, onUnmounted, ref, watch } from 'vue';
   import { nowPlayingVolume } from '../api';
+  import { timeLeft } from '../format';
   import type { MediaControl, NowPlaying } from '../types';
   import { iconFor } from './appIcons';
   import { GLYPHS } from './glyphs';
@@ -61,13 +62,7 @@
   );
   onUnmounted(() => cancelAnimationFrame(snapFrame));
 
-  function clock(ms: number) {
-    const seconds = Math.floor(ms / 1000);
-    const hours = Math.floor(seconds / 3600);
-    const minutes = Math.floor(seconds / 60) % 60;
-    const rest = String(seconds % 60).padStart(2, '0');
-    return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`;
-  }
+  const clock = (ms: number) => timeLeft(Math.floor(ms / 1000));
 
   /** The level just set with the wheel, shown for a moment. */
   const level = ref<number | null>(null);
