@@ -68,6 +68,7 @@
   import ShortcutsSection from './ShortcutsSection.vue';
   import BootChoice from './BootChoice.vue';
   import { useHelperSwitch } from './helperSwitch';
+  import HelperSwitch from './HelperSwitch.vue';
   import { saved, saves } from './saves';
   import WeatherSection from './WeatherSection.vue';
   import FocusSection from './FocusSection.vue';
@@ -581,12 +582,7 @@
   // The Windows helpers' switches, each with its own line. Their status is asked for only
   // while Resources is open; a closed Settings is only hidden.
   const watchingHelpers = () => !isMac && active.value === 'resources';
-  const {
-    busy: cpuTempBusy,
-    stale: cpuTempStale,
-    line: cpuTempLine,
-    set: setCpuTemp,
-  } = useHelperSwitch({
+  const cpuTemp = useHelperSwitch({
     enabled: () => !!snapshot.value?.cpuTemp,
     save: saveCpuTemp,
     watching: watchingHelpers,
@@ -602,15 +598,7 @@
           : 'Starting the helper…',
     },
   });
-  async function toggleCpuTemp() {
-    if (snapshot.value) await setCpuTemp(!snapshot.value.cpuTemp);
-  }
-  const {
-    busy: forceQuitBusy,
-    stale: forceQuitStale,
-    line: forceQuitLine,
-    set: setForceQuitAny,
-  } = useHelperSwitch({
+  const forceQuit = useHelperSwitch({
     enabled: () => !!snapshot.value?.forceQuitAny,
     save: saveForceQuitAny,
     watching: watchingHelpers,
@@ -1332,48 +1320,18 @@
           <InfoTip text="A click on them opens System Resources." />
         </label>
         <template v-if="!isMac">
-          <label class="check">
-            <input
-              type="checkbox"
-              :checked="snapshot.cpuTemp"
-              :disabled="busy || cpuTempBusy"
-              @change="toggleCpuTemp"
-            />
-            Show CPU temperature
-            <InfoTip
-              text="Windows only lets a driver read the CPU's temperature. This installs PawnIO, a signed open-source driver, and a small Zephyr helper that runs as administrator to read it. Windows asks for permission once, and again to remove the helper when you turn it off."
-            />
-          </label>
-          <p class="hint-text cpu-temp-line">{{ cpuTempLine }}</p>
-          <button
-            v-if="snapshot.cpuTemp && cpuTempStale"
-            type="button"
-            :disabled="cpuTempBusy"
-            @click="setCpuTemp(true)"
-          >
-            Set up again
-          </button>
-          <label class="check">
-            <input
-              type="checkbox"
-              :checked="snapshot.forceQuitAny"
-              :disabled="busy || forceQuitBusy"
-              @change="setForceQuitAny(!snapshot.forceQuitAny)"
-            />
-            Force quit any process
-            <InfoTip
-              text="Services, apps running as administrator and other users' processes can only be ended by an administrator. This sets up a small Zephyr helper that runs as administrator and ends them when you force quit, with no prompt each time. Windows asks for permission once, and again to remove the helper when you turn it off."
-            />
-          </label>
-          <p class="hint-text">{{ forceQuitLine }}</p>
-          <button
-            v-if="snapshot.forceQuitAny && forceQuitStale"
-            type="button"
-            :disabled="forceQuitBusy"
-            @click="setForceQuitAny(true)"
-          >
-            Set up again
-          </button>
+          <HelperSwitch
+            :helper="cpuTemp"
+            :disabled="busy"
+            label="Show CPU temperature"
+            tip="Windows only lets a driver read the CPU's temperature. This installs PawnIO, a signed open-source driver, and a small Zephyr helper that runs as administrator to read it. Windows asks for permission once, and again to remove the helper when you turn it off."
+          />
+          <HelperSwitch
+            :helper="forceQuit"
+            :disabled="busy"
+            label="Force quit any process"
+            tip="Services, apps running as administrator and other users' processes can only be ended by an administrator. This sets up a small Zephyr helper that runs as administrator and ends them when you force quit, with no prompt each time. Windows asks for permission once, and again to remove the helper when you turn it off."
+          />
         </template>
       </section>
 

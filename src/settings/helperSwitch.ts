@@ -34,31 +34,35 @@ export function useHelperSwitch<S>(options: Options<S>) {
   const { busy, error, save } = saves({ apart: true });
   const status = shallowRef<S | null>(null);
   const stale = ref(false);
+  const on = computed(options.enabled);
 
   async function set(next: boolean) {
     if (await save(() => options.save(next))) stale.value = false;
   }
 
+  function toggle() {
+    return set(!on.value);
+  }
+
   usePoll(
-    () =>
-      options
-        .status()
-        .then((latest) => {
-          status.value = latest;
-          stale.value = options.stale(latest);
-        })
-        .catch(() => undefined),
+    async () => {
+      const latest = await options.status();
+      status.value = latest;
+      stale.value = options.stale(latest);
+    },
     options.ms,
-    () => options.watching() && options.enabled()
+    () => options.watching() && on.value
   );
 
   const line = computed(() => {
     if (busy.value) return 'Waiting for Windows to ask for permission…';
     if (error.value) return error.value;
-    if (!options.enabled()) return options.lines.off;
+    if (!on.value) return options.lines.off;
     if (stale.value) return 'The helper needs setting up again for this version of Zephyr.';
     return options.lines.on(status.value);
   });
 
-  return { busy, stale, line, set };
+  return { on, busy, stale, line, set, toggle };
 }
+
+export type HelperSwitch = ReturnType<typeof useHelperSwitch>;

@@ -150,3 +150,20 @@ test('while Windows asks, the line says so, and a refusal says why', async () =>
   expect(line.value).toBe('Windows was not allowed to set up the helper.');
   unmount();
 });
+
+test('the switch turns it the other way from how it is saved', async () => {
+  const { on, toggle, prompts, unmount } = await helperWindow({ celsius: 40, needsSetup: false });
+  const turningOn = toggle();
+  await settle();
+  expect(prompts[0].next).toBe(true);
+  prompts[0].allow();
+  await turningOn;
+  expect(on.value).toBe(true);
+
+  const turningOff = toggle();
+  await settle();
+  expect(prompts[1].next).toBe(false);
+  prompts[1].allow();
+  await turningOff;
+  unmount();
+});
