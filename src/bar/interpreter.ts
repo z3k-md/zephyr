@@ -56,8 +56,10 @@ export interface Interpreter {
    * is already there is left alone: it is not looked at again and nothing is fetched.
    * `unscoped` takes the bar out of its scope first, so `enter('', { unscoped: true })`
    * clears the bar and `enter(query.value, { unscoped: true })` only drops the scope.
+   * `link` is text from a zephyr:// link, which nobody typed: it may enter a scope, but
+   * never fires an alias or opens a view, so it is searched or left in the box as text.
    */
-  enter(text: string, options?: { unscoped?: boolean }): Became;
+  enter(text: string, options?: { unscoped?: boolean; link?: boolean }): Became;
   /**
    * A row, a click or a hotkey opens something by its id: a view (`shell`, `clip`), a
    * command (`update`), a scope (`scope:files`) or `ip`, which types itself in. The box is
@@ -149,10 +151,10 @@ export function createInterpreter(bar: InterpreterPorts): Interpreter {
    * space, goes into it with whatever follows. An app's or a bookmark's waits for Enter:
    * its row tops the list instead.
    */
-  function interpret(entered: string): Became {
+  function interpret(entered: string, link: boolean): Became {
     let text = entered;
     for (;;) {
-      if (!scope.value && bar.view() === 'root') {
+      if (!link && !scope.value && bar.view() === 'root') {
         const direct = bindingForAlias(bar.snapshot(), text);
         if (direct?.direct && text.trim() === text) {
           if (!direct.target.startsWith('scope:')) return run(direct, '');
@@ -187,23 +189,25 @@ export function createInterpreter(bar: InterpreterPorts): Interpreter {
           continue;
         }
       }
-      if (/^!type$/i.test(text.trim()) && text.endsWith(' ')) return view('typing', '');
-      const shell = SHELL_PREFIX.exec(text);
-      if (shell && (text.trimStart().startsWith('>') || /\s$/.test(shell[0]))) {
-        return view('shell', text.slice(shell[0].length));
+      if (!link) {
+        if (/^!type$/i.test(text.trim()) && text.endsWith(' ')) return view('typing', '');
+        const shell = SHELL_PREFIX.exec(text);
+        if (shell && (text.trimStart().startsWith('>') || /\s$/.test(shell[0]))) {
+          return view('shell', text.slice(shell[0].length));
+        }
+        const clip = /^!clip(?:\s+(.*))?$/i.exec(text);
+        if (clip) return view('clip', clip[1] ?? '');
       }
-      const clip = /^!clip(?:\s+(.*))?$/i.exec(text);
-      if (clip) return view('clip', clip[1] ?? '');
       query.value = text;
       return standing();
     }
   }
 
-  function enter(text: string, options: { unscoped?: boolean } = {}): Became {
+  function enter(text: string, options: { unscoped?: boolean; link?: boolean } = {}): Became {
     const flat = flattenQueryNewlines(text);
     return settle(flat, () => {
       if (options.unscoped) scope.value = null;
-      return flat === query.value ? standing() : interpret(flat);
+      return flat === query.value ? standing() : interpret(flat, !!options.link);
     });
   }
 

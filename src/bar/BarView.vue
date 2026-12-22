@@ -598,14 +598,15 @@
       useEvent('bar-hidden', onHidden),
       useEvent('stats', takeStats),
       // A zephyr:// link: text to type in, or why the link was refused. Links never run
-      // anything from the bar (search links open their page from the app), and the app
-      // refuses shell text.
+      // anything from the bar (search links open their page from the app): the text may
+      // enter a scope but never fires an alias or opens a view, and the app refuses shell
+      // text.
       useEvent('bar-input', ({ query: text, notice: refused }) => {
         if (refused) {
           notice.value = refused;
           return;
         }
-        entry.enter(text);
+        entry.enter(text, { link: true });
         void focusInput();
       }),
       useEvent('clipboard-shown', () => openClip('')),

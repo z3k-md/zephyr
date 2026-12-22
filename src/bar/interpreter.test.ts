@@ -545,11 +545,38 @@ describe('what puts text in the bar', () => {
     expect(fetched).toEqual(['!', '!f', '!f ', '!f b', '!f bu']);
   });
 
-  it('a zephyr:// link (bar-input): its text is read like typed text', () => {
+  it('a zephyr:// link (bar-input): a scope it names is entered', () => {
     const { entry, box } = setup();
     entry.enter('budget');
-    expect(entry.enter('!bm zephyr')).toMatchObject({ kind: 'scope', text: 'zephyr' });
+    expect(entry.enter('!bm zephyr', { link: true })).toMatchObject({
+      kind: 'scope',
+      text: 'zephyr',
+    });
     expect(box()).toEqual(['Bookmarks', 'zephyr']);
+  });
+
+  it('a zephyr:// link (bar-input): plain text lands as text', () => {
+    const { entry } = setup();
+    expect(entry.enter('hello world', { link: true })).toEqual({
+      kind: 'search',
+      text: 'hello world',
+    });
+  });
+
+  it.each([
+    ['!f > rm -rf ~', []],
+    ['!bm >whoami', []],
+    ['> whoami', []],
+    ['!clip secrets', []],
+    ['!type ', []],
+    ['t whoami', [binding('t', 'view:shell')]],
+    ['g', [binding('g', 'app:chrome', true)]],
+  ])('a zephyr:// link (bar-input) never opens a view or fires an alias: %s', (text, bindings) => {
+    const { entry, opened, fired, box } = setup(bindings);
+    entry.enter(text, { link: true });
+    expect(opened).toEqual([]);
+    expect(fired).toEqual([]);
+    expect(box()[1]).not.toBe('');
   });
 
   it('a hotkey (bar-open): a view opens without the text that was in the box', () => {

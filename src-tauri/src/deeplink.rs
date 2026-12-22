@@ -29,8 +29,20 @@ pub enum Link {
     Open(String),
 }
 
-/// Text that would open the shell, which no link may stage, even for the user to confirm.
+/// Text that would open the shell, which no link may stage, even for the user to confirm:
+/// shell text, or shell text after a scope's bang (`!f > ls` enters Files, then the shell).
 fn opens_shell(text: &str) -> bool {
+    let text = text.trim_start();
+    if starts_shell(text) {
+        return true;
+    }
+    match text.split_once(char::is_whitespace) {
+        Some((bang, rest)) if bang.starts_with('!') => starts_shell(rest),
+        _ => false,
+    }
+}
+
+fn starts_shell(text: &str) -> bool {
     let text = text.trim_start();
     if text.starts_with('>') {
         return true;
@@ -196,10 +208,16 @@ mod tests {
             "zephyr://search?q=%3Ecalc",
             "zephyr://open?q=!sh%20whoami",
             "zephyr://open?q=!SHELL",
+            "zephyr://open?q=!f%20%3E%20rm%20-rf%20~",
+            "zephyr://open?q=!bm%20%3Ewhoami",
+            "zephyr://open?q=!f%20!sh%20whoami",
+            "zephyr://search?q=!f%20%3Ecalc",
         ] {
             assert_eq!(link(link_text), refused, "{link_text}");
         }
         assert_eq!(link("zephyr://open?q=!shout"), shown("!shout"));
         assert_eq!(link("zephyr://open?q=a%20%3E%20b"), shown("a > b"));
+        assert_eq!(link("zephyr://open?q=!bm%20zephyr"), shown("!bm zephyr"));
+        assert_eq!(link("zephyr://open?q=!f%20a%20%3E%20b"), shown("!f a > b"));
     }
 }
