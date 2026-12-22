@@ -2,11 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { effectScope, type EffectScope } from 'vue';
 import { emit } from '@tauri-apps/api/event';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
-import type { DictateOutcome } from '../types';
 import { useHold, type HoldFinal, type HoldOptions } from './voiceHold';
 
 // Tauri's mocks stand in for the app: the tests send the events Rust would, in the order it
-// sends them, and read the hold the way the bar and the pill do.
+// sends them, and read the hold the way the bar does. The pill is tested through usePill.
 
 let commands: string[] = [];
 let views: EffectScope[] = [];
@@ -49,17 +48,6 @@ const voice = {
   partial: (text: string) => emit('voice-partial', { text }),
   final: (text: string, cancelled = false) => emit('voice-final', { text, cancelled }),
   error: (message: string) => emit('voice-error', { message }),
-};
-
-/** What Rust sends the pill. */
-const dictate = {
-  state: (state: Phase, extra: { latched?: boolean; modelReady?: boolean } = {}) =>
-    emit('dictate-state', { state, latched: false, modelReady: true, ...extra }),
-  level: (level: number) => emit('dictate-level', { level }),
-  partial: (text: string) => emit('dictate-partial', { text }),
-  done: (outcome: DictateOutcome, message: string | null = null) =>
-    emit('dictate-done', { outcome, message }),
-  hidden: () => emit('dictate-hidden'),
 };
 
 /** A bar that takes its time over the final words: the test says when it's done. */
@@ -318,124 +306,5 @@ describe('a hold in the bar', () => {
     await voice.state('listening');
     expect(hold.phase.value).toBe('idle');
     vi.restoreAllMocks();
-  });
-});
-
-describe('a dictation in the pill', () => {
-  it('keeps listening, with its words, when the model becomes ready mid-hold', async () => {
-    const began = vi.fn();
-    const hold = await mount('pill', { began });
-    await dictate.state('listening', { modelReady: false });
-    expect(hold.phase.value).toBe('listening');
-    expect(hold.modelReady.value).toBe(false);
-    expect(hold.up.value).toBe(true);
-
-    await dictate.partial('dear');
-    await dictate.state('listening', { modelReady: true });
-    expect(hold.phase.value).toBe('listening');
-    expect(hold.modelReady.value).toBe(true);
-    expect(hold.words.value).toBe('dear');
-    expect(began).toHaveBeenCalledTimes(1);
-
-    await dictate.partial('dear team');
-    expect(hold.words.value).toBe('dear team');
-  });
-
-  it('keeps its words when a tap latches it', async () => {
-    const hold = await mount('pill');
-    await dictate.state('listening');
-    expect(hold.latched.value).toBe(false);
-    await dictate.partial('dear');
-    await dictate.state('listening', { latched: true });
-    expect(hold.latched.value).toBe(true);
-    expect(hold.words.value).toBe('dear');
-  });
-
-  it('draws the level its view asks for, and none unless listening', async () => {
-    const hold = await mount('pill', { level: (drawn, sample) => drawn + sample / 2 });
-    await dictate.level(1);
-    expect(hold.level.value).toBe(0);
-    await dictate.state('listening');
-    await dictate.level(1);
-    await dictate.level(0.5);
-    expect(hold.level.value).toBe(0.75);
-    await dictate.state('finishing');
-    expect(hold.level.value).toBe(0);
-    await dictate.level(1);
-    expect(hold.level.value).toBe(0);
-  });
-
-  it('ends when Rust says so, since Rust inserts the words', async () => {
-    const hold = await mount('pill');
-    await dictate.state('listening');
-    await dictate.partial('dear team');
-    await dictate.state('finishing');
-    expect(hold.phase.value).toBe('finishing');
-    await dictate.done('pasted');
-    await dictate.state('idle');
-    expect(hold.phase.value).toBe('idle');
-    expect(hold.outcome.value).toEqual({ outcome: 'pasted', message: null });
-    // Still up, with its words, until the window hides.
-    expect(hold.up.value).toBe(true);
-    expect(hold.words.value).toBe('dear team');
-
-    await dictate.partial('late words');
-    expect(hold.words.value).toBe('dear team');
-  });
-
-  it('shows a tap let go before listening began as finishing', async () => {
-    const hold = await mount('pill');
-    await dictate.state('finishing');
-    expect(hold.phase.value).toBe('finishing');
-    expect(hold.up.value).toBe(true);
-  });
-
-  it('leaves the last outcome standing after an empty or cancelled hold', async () => {
-    const hold = await mount('pill');
-    await dictate.state('listening');
-    await dictate.done('copied');
-    expect(hold.outcome.value).toEqual({ outcome: 'copied', message: null });
-    await dictate.done('empty');
-    await dictate.done('cancelled', 'ignored');
-    await dictate.done('error', '  ');
-    await dictate.done('error');
-    expect(hold.outcome.value).toEqual({ outcome: 'copied', message: null });
-
-    await dictate.done('error', 'No microphone');
-    expect(hold.outcome.value).toEqual({ outcome: 'error', message: 'No microphone' });
-  });
-
-  it('is cleared while its window is hidden, and starts the next one clean', async () => {
-    const hold = await mount('pill');
-    await dictate.state('listening', { latched: true });
-    await dictate.level(0.9);
-    await dictate.partial('dear team');
-    await dictate.state('finishing');
-    await dictate.done('pasted');
-    await dictate.state('idle');
-    await dictate.hidden();
-    expect(hold.up.value).toBe(false);
-    expect(hold.outcome.value).toBeNull();
-    expect(hold.words.value).toBe('');
-    expect(hold.phase.value).toBe('idle');
-
-    await dictate.state('listening');
-    expect(hold.up.value).toBe(true);
-    expect(hold.words.value).toBe('');
-    expect(hold.level.value).toBe(0);
-    expect(hold.latched.value).toBe(false);
-  });
-
-  it('clears the last outcome and words when the next one starts before the window hid', async () => {
-    const hold = await mount('pill');
-    await dictate.state('listening');
-    await dictate.partial('dear team');
-    await dictate.state('finishing');
-    await dictate.done('pasted');
-    await dictate.state('idle');
-
-    await dictate.state('listening');
-    expect(hold.outcome.value).toBeNull();
-    expect(hold.words.value).toBe('');
   });
 });

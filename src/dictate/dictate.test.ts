@@ -157,6 +157,34 @@ describe('the dictation pill', () => {
     });
   });
 
+  it('keeps its words when a tap latches it', async () => {
+    const pill = await mount();
+    await state('listening');
+    await partial('dear');
+    await state('listening', { latched: true });
+    expect(drawn(pill)).toMatchObject({
+      transcript: 'dear',
+      hint: 'Enter to insert · Esc to cancel',
+    });
+  });
+
+  it('shows a tap let go before listening began as inserting', async () => {
+    const pill = await mount();
+    await state('finishing');
+    expect(drawn(pill)).toMatchObject({ live: true, hint: 'Inserting…' });
+  });
+
+  it('ignores words that arrive after the dictation ended', async () => {
+    const pill = await mount();
+    await state('listening');
+    await partial('hello');
+    await state('finishing');
+    await done('empty');
+    await state('idle');
+    await partial('late words');
+    expect(pill.transcript.value).toBe('hello');
+  });
+
   it('starts the next dictation clean, even before the window hid', async () => {
     const pill = await mount();
     await state('listening');
