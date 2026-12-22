@@ -300,15 +300,10 @@ function netCard(target: 'network' | 'ip'): SuggestionRow {
 /** A launch group's row: its name, its icon, and its apps' icons small beside it. */
 function groupRow(group: LaunchGroup, hint = ''): SuggestionRow {
   const apps = group.items.filter((item) => item.kind === 'app');
-  return view(
-    `group:${group.id}`,
-    group.name,
-    group.icon ? `glyph:${group.icon}` : apps[0] ? `app:${apps[0].value}` : 'glyph:grid',
-    {
-      hint: hint || `${group.items.length} item${group.items.length === 1 ? '' : 's'}`,
-      icons: apps.slice(0, 5).map((item) => `app:${item.value}`),
-    }
-  );
+  return view(`group:${group.id}`, group.name, apps[0] ? `app:${apps[0].value}` : 'glyph:grid', {
+    hint: hint || `${group.items.length} item${group.items.length === 1 ? '' : 's'}`,
+    icons: apps.slice(0, 5).map((item) => `app:${item.value}`),
+  });
 }
 
 /** The rows the bar lists, and which one Enter takes before the user moves. */

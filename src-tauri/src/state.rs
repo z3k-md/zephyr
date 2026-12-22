@@ -168,8 +168,6 @@ fn default_mode() -> String {
 pub struct LaunchGroup {
     pub id: String,
     pub name: String,
-    /// A glyph name for its row; empty uses the first app's icon.
-    pub icon: String,
     pub items: Vec<GroupItem>,
 }
 
@@ -707,6 +705,16 @@ impl AppState {
 mod tests {
     use super::*;
     use crate::shortcut::{DEFAULT_SHORTCUT, LEGACY_DEFAULT_SHORTCUT};
+
+    #[test]
+    fn a_group_saved_with_an_icon_still_loads() {
+        let saved = r#"{"launchGroups":[{"id":"g1","name":"Coding","icon":"music",
+            "items":[{"kind":"app","value":"code","label":"Code"}]}]}"#;
+        let persisted: Persisted = serde_json::from_str(saved).unwrap();
+        let group = &persisted.launch_groups[0];
+        assert_eq!((group.id.as_str(), group.name.as_str()), ("g1", "Coding"));
+        assert_eq!(group.items[0].value, "code");
+    }
 
     #[test]
     fn legacy_default_shortcut_moves_to_the_platform_default() {

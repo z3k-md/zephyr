@@ -683,8 +683,6 @@ export type ResourceSort = 'cpu' | 'memory' | 'disk' | 'gpu' | 'name';
 export interface LaunchGroup {
   id: string;
   name: string;
-  /** A glyph name; empty uses the first app's icon. */
-  icon: string;
   items: GroupItem[];
 }
 

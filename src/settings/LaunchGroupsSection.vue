@@ -37,7 +37,7 @@
   function addGroup() {
     const id = `group-${Date.now().toString(36)}`;
     const current = sent.value.value;
-    save([...current, { id, name: `Group ${current.length + 1}`, icon: '', items: [] }]);
+    save([...current, { id, name: `Group ${current.length + 1}`, items: [] }]);
   }
 
   function remove(id: string) {

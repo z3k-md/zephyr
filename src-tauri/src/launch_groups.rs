@@ -103,7 +103,6 @@ mod tests {
         LaunchGroup {
             id: id.into(),
             name: name.into(),
-            icon: String::new(),
             items,
         }
     }
