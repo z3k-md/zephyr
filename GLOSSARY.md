@@ -34,6 +34,10 @@ _Avoid_: filter, mode, bang
 A full page inside the **Bar** for one utility, such as clipboard history, Sound or the shell.
 _Avoid_: screen, panel, mode
 
+**Workspace**:
+A **View** that sticks, the typing test or the Shell: every **Summon** lands back in it until Esc leaves. Esc to the main **Bar** parks it, and a second Esc there forgets it.
+_Avoid_: mode, sticky view
+
 **Alias**:
 A short word typed in the **Bar** that stands for an app, a command, a **View** or a **Scope**.
 _Avoid_: keyword, abbreviation
