@@ -5,7 +5,6 @@
   // editor, which made it slow to open.
   const params = new URLSearchParams(window.location.search);
   const view = params.get('view');
-  const isSettings = view === 'settings' || window.location.hash.startsWith('#settings');
 
   // Keep each import in its own loader. Combining conditional imports inside one
   // callback lets the production bundler attach only the last branch's CSS preload.
@@ -21,10 +20,9 @@
     settings: () => import('./settings/SettingsView.vue'),
     bar: () => import('./bar/BarView.vue'),
   };
-  const page = isSettings ? 'settings' : view;
   const loader =
-    page && Object.prototype.hasOwnProperty.call(pages, page)
-      ? pages[page as keyof typeof pages]
+    view && Object.prototype.hasOwnProperty.call(pages, view)
+      ? pages[view as keyof typeof pages]
       : pages.bar;
   const Page = defineAsyncComponent(loader);
 </script>

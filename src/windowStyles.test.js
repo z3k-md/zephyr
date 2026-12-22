@@ -55,15 +55,14 @@ test('production window loaders preload the selected window stylesheet', async (
     .replace(/\bimport\.meta/g, 'moduleMeta')
     .replace(/\bimport\(/g, 'loadModule(')
     .replace(/export\{(\w+) as default\};?/, 'return $1;');
-  for (const [search, hash, view] of [
-    ...windows.map(([name, file]) => [`?view=${name}`, '', file]),
-    // No view named, or one there isn't, is the bar. Settings also opens by its hash.
-    ['', '', views.bar],
-    ['?view=unknown', '', views.bar],
-    ['', '#settings', views.settings],
+  for (const [search, view] of [
+    ...windows.map(([name, file]) => [`?view=${name}`, file]),
+    // No view named, or one there isn't, is the bar.
+    ['', views.bar],
+    ['?view=unknown', views.bar],
   ]) {
     const styles = [];
-    vi.stubGlobal('window', { location: { search, hash } });
+    vi.stubGlobal('window', { location: { search } });
     vi.stubGlobal('document', {
       getElementsByTagName: () => [],
       querySelector: () => null,
@@ -86,7 +85,7 @@ test('production window loaders preload the selected window stylesheet', async (
       url: 'https://tauri.localhost/assets/entry.js',
     });
     await loader();
-    expect(styles, `${search}${hash} must load its own CSS`).toEqual([
+    expect(styles, `${search} must load its own CSS`).toEqual([
       expect.stringMatching(new RegExp(`${view}-.*\\.css$`)),
     ]);
   }
