@@ -64,6 +64,7 @@ mod volume_keys;
 mod weather;
 mod web;
 mod window;
+mod zones;
 
 use tauri::Manager;
 use tauri_plugin_autostart::MacosLauncher;

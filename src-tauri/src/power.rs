@@ -5,9 +5,9 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use chrono::{DateTime, Local, NaiveTime, TimeZone};
+use jiff::civil::Time;
+use jiff::{Timestamp, ZonedDateTime};
 use serde::{Deserialize, Serialize};
-use std::fmt::Display;
 use tauri::{AppHandle, Manager};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,10 +141,7 @@ pub struct Preview {
     pub exact: bool,
 }
 
-pub fn preview<Z: TimeZone>(input: &str, now: DateTime<Z>) -> Option<Preview>
-where
-    Z::Offset: Display,
-{
+pub fn preview(input: &str, now: &ZonedDateTime) -> Option<Preview> {
     let text = input.trim().trim_start_matches('!').trim().to_lowercase();
     if text.len() < 3 {
         return None;
@@ -205,7 +202,7 @@ where
     let at = if tail.is_empty() {
         None
     } else {
-        Some(when(tail, &now)?)
+        Some(when(tail, now)?)
     };
     // Restart to BIOS is only ever wanted now.
     if *action == Action::Firmware && at.is_some() {
@@ -213,7 +210,7 @@ where
     }
     let label = match at {
         None => action.label().to_string(),
-        Some(at) => format!("{} {}", action.label(), describe(at, &now)),
+        Some(at) => format!("{} {}", action.label(), describe(at, now)),
     };
     Some(Preview {
         action: *action,
@@ -226,22 +223,24 @@ where
 }
 
 /// "in 30m", "in 1h 15m", "after 90 minutes", "at 11pm", "at 23:30", "at noon".
-fn when<Z: TimeZone>(text: &str, now: &DateTime<Z>) -> Option<i64> {
+fn when(text: &str, now: &ZonedDateTime) -> Option<i64> {
     if let Some(rest) = text
         .strip_prefix("in ")
         .or_else(|| text.strip_prefix("after "))
     {
         let seconds = duration(rest.trim())?;
-        return (seconds > 0).then(|| now.timestamp().saturating_add(seconds));
+        return (seconds > 0).then(|| now.timestamp().as_second().saturating_add(seconds));
     }
     let rest = text.strip_prefix("at ")?.trim();
     let time = clock(rest)?;
-    let today = now.date_naive().and_time(time);
-    let mut at = now.timezone().from_local_datetime(&today).earliest()?;
-    if at <= *now {
-        at += chrono::Duration::days(1);
-    }
-    Some(at.timestamp())
+    let at = crate::zones::earliest(now.time_zone(), now.date().to_datetime(time))?;
+    // A day of seconds, not a calendar day: across a DST change it lands an hour off.
+    let at = at.as_second();
+    Some(if at <= now.timestamp().as_second() {
+        at + 86_400
+    } else {
+        at
+    })
 }
 
 /// "1h 15m", "1h15m", "90 minutes", "1.5 hours", "45s" → seconds.
@@ -299,10 +298,10 @@ fn duration(text: &str) -> Option<i64> {
 const MAX_DELAY: i64 = 315_360_000;
 
 /// "11pm", "11 pm", "11:30pm", "23:30", "7:15 am", "noon", "midnight".
-fn clock(text: &str) -> Option<NaiveTime> {
+fn clock(text: &str) -> Option<Time> {
     match text {
-        "noon" => return NaiveTime::from_hms_opt(12, 0, 0),
-        "midnight" => return NaiveTime::from_hms_opt(0, 0, 0),
+        "noon" => return hour_minute(12, 0),
+        "midnight" => return hour_minute(0, 0),
         _ => {}
     }
     let compact = text.replace(' ', "");
@@ -326,24 +325,27 @@ fn clock(text: &str) -> Option<NaiveTime> {
         }
         None => hour,
     };
-    NaiveTime::from_hms_opt(hour, minute, 0)
+    hour_minute(hour, minute)
+}
+
+fn hour_minute(hour: u32, minute: u32) -> Option<Time> {
+    Time::new(hour.try_into().ok()?, minute.try_into().ok()?, 0, 0).ok()
 }
 
 /// "at 11:00 PM, in 2h 14m" or "in 30m" when it's soon.
-pub fn describe<Z: TimeZone>(at: i64, now: &DateTime<Z>) -> String
-where
-    Z::Offset: Display,
-{
-    let left = at.saturating_sub(now.timestamp()).max(0);
+pub fn describe(at: i64, now: &ZonedDateTime) -> String {
+    let left = at.saturating_sub(now.timestamp().as_second()).max(0);
     let span = span(left);
     if left < 3600 {
         return format!("in {span}");
     }
-    let time = now
-        .timezone()
-        .timestamp_opt(at, 0)
-        .single()
-        .map(|time| time.format("%-I:%M %p").to_string())
+    let time = Timestamp::from_second(at)
+        .map(|at| {
+            now.time_zone()
+                .to_datetime(at)
+                .strftime("%-I:%M %p")
+                .to_string()
+        })
         .unwrap_or_default();
     format!("at {time}, in {span}")
 }
@@ -541,7 +543,7 @@ fn save(app: &AppHandle, schedule: Option<Schedule>) {
 
 /// Runs an action now, or schedules it for `at` (unix seconds).
 pub fn run(app: &AppHandle, action: Action, at: Option<i64>) -> Result<(), String> {
-    let now = Local::now().timestamp();
+    let now = Timestamp::now().as_second();
     // `at` comes from the page; saturating so a wild value can't overflow.
     let delay = at.map(|at| at.saturating_sub(now).max(0));
     match delay {
@@ -608,13 +610,13 @@ fn arm(app: &AppHandle, schedule: Schedule) {
             if TIMER.load(Ordering::SeqCst) != generation {
                 return None;
             }
-            match due(at, Local::now().timestamp()) {
+            match due(at, Timestamp::now().as_second()) {
                 Due::Wait(left) => std::thread::sleep(Duration::from_secs(left.min(20) as u64)),
                 Due::Now => return Some(true),
                 Due::Missed => return Some(false),
             }
         };
-        if warn_at > Local::now().timestamp() {
+        if warn_at > Timestamp::now().as_second() {
             match wait_until(warn_at) {
                 None => return,
                 Some(true) => crate::util::notify(
@@ -662,7 +664,7 @@ pub fn resume(app: &AppHandle) {
     if cfg!(windows) && matches!(schedule.action, Action::Shutdown | Action::Restart) {
         let _ = execute(&[vec!["shutdown".into(), "/a".into()]]);
     }
-    if schedule.at <= Local::now().timestamp() || schedule.action == Action::Firmware {
+    if schedule.at <= Timestamp::now().as_second() || schedule.action == Action::Firmware {
         save(app, None);
         return;
     }
@@ -671,12 +673,31 @@ pub fn resume(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    use jiff::civil::date;
+    use jiff::tz::TimeZone;
+
     use super::*;
 
-    fn at(hour: u32, minute: u32) -> DateTime<Local> {
-        Local
-            .with_ymd_and_hms(2026, 10, 10, hour, minute, 0)
-            .single()
+    fn at(hour: i8, minute: i8) -> ZonedDateTime {
+        date(2026, 10, 10)
+            .at(hour, minute, 0, 0)
+            .to_zoned_datetime(TimeZone::system())
+            .unwrap()
+    }
+
+    fn utc(month: i8, day: i8, hour: i8, minute: i8) -> i64 {
+        date(2026, month, day)
+            .at(hour, minute, 0, 0)
+            .to_zoned_datetime(TimeZone::UTC)
+            .unwrap()
+            .timestamp()
+            .as_second()
+    }
+
+    fn new_york(day: (i8, i8), hour: i8, minute: i8) -> ZonedDateTime {
+        date(2026, day.0, day.1)
+            .at(hour, minute, 0, 0)
+            .to_zoned_datetime(TimeZone::get("America/New_York").unwrap())
             .unwrap()
     }
 
@@ -690,7 +711,7 @@ mod tests {
             "uefi",
             "firmware",
         ] {
-            let preview = preview(text, now);
+            let preview = preview(text, &now);
             if Action::Firmware.available() {
                 let preview = preview.unwrap_or_else(|| panic!("{text}"));
                 assert_eq!(preview.action, Action::Firmware, "{text}");
@@ -700,10 +721,10 @@ mod tests {
             }
         }
         // Typing the start of "restart" still offers Restart.
-        assert_eq!(preview("rest", now).unwrap().action, Action::Restart);
-        assert_eq!(preview("restart", now).unwrap().action, Action::Restart);
+        assert_eq!(preview("rest", &now).unwrap().action, Action::Restart);
+        assert_eq!(preview("restart", &now).unwrap().action, Action::Restart);
         assert_eq!(
-            preview("restart in 5m", now).unwrap().action,
+            preview("restart in 5m", &now).unwrap().action,
             Action::Restart
         );
     }
@@ -729,9 +750,9 @@ mod tests {
     #[test]
     fn restart_to_bios_is_only_offered_for_now() {
         let now = at(20, 0);
-        assert!(preview("bios in 5m", now).is_none());
-        assert!(preview("restart to bios at 11pm", now).is_none());
-        assert!(preview("cancel bios", now).is_none());
+        assert!(preview("bios in 5m", &now).is_none());
+        assert!(preview("restart to bios at 11pm", &now).is_none());
+        assert!(preview("cancel bios", &now).is_none());
     }
 
     #[test]
@@ -747,28 +768,28 @@ mod tests {
             ("sleep", Action::Sleep),
             ("log out", Action::SignOut),
         ] {
-            let preview = preview(text, now).unwrap_or_else(|| panic!("{text}"));
+            let preview = preview(text, &now).unwrap_or_else(|| panic!("{text}"));
             assert_eq!(preview.action, action, "{text}");
             assert!(preview.exact && preview.at.is_none(), "{text}");
         }
-        assert!(preview("shutdown the world", now).is_none());
-        assert!(preview("locksmith near me", now).is_none());
-        assert!(preview("restaurants", now).is_none());
+        assert!(preview("shutdown the world", &now).is_none());
+        assert!(preview("locksmith near me", &now).is_none());
+        assert!(preview("restaurants", &now).is_none());
     }
 
     #[test]
     fn the_start_of_a_word_is_offered_without_taking_enter() {
-        let preview = preview("shu", at(20, 0)).unwrap();
+        let preview = preview("shu", &at(20, 0)).unwrap();
         assert_eq!(preview.action, Action::Shutdown);
         assert!(!preview.exact);
-        assert!(super::preview("sh", at(20, 0)).is_none());
+        assert!(super::preview("sh", &at(20, 0)).is_none());
     }
 
     #[test]
     fn schedules_parse_from_durations_and_clock_times() {
         let now = at(20, 46);
-        let base = now.timestamp();
-        let after = |text: &str| preview(text, now).and_then(|preview| preview.at);
+        let base = now.timestamp().as_second();
+        let after = |text: &str| preview(text, &now).and_then(|preview| preview.at);
         assert_eq!(after("shutdown in 30m"), Some(base + 1800));
         assert_eq!(after("restart in 1h 15m"), Some(base + 4500));
         assert_eq!(after("shutdown in 1h15m"), Some(base + 4500));
@@ -777,65 +798,56 @@ mod tests {
         assert_eq!(after("shutdown after 45s"), Some(base + 45));
         assert_eq!(after("shutdown in 10"), Some(base + 600));
         // 11pm today, 7am tomorrow.
-        assert_eq!(after("shutdown at 11pm"), Some(at(23, 0).timestamp()));
-        assert_eq!(after("shutdown at 23:30"), Some(at(23, 30).timestamp()));
+        assert_eq!(
+            after("shutdown at 11pm"),
+            Some(at(23, 0).timestamp().as_second())
+        );
+        assert_eq!(
+            after("shutdown at 23:30"),
+            Some(at(23, 30).timestamp().as_second())
+        );
         assert_eq!(
             after("restart at 7:15 am"),
-            Some(at(7, 15).timestamp() + 86_400)
+            Some(at(7, 15).timestamp().as_second() + 86_400)
         );
-        assert!(preview("shutdown in soon", now).is_none());
-        assert!(preview("shutdown at 25", now).is_none());
+        assert!(preview("shutdown in soon", &now).is_none());
+        assert!(preview("shutdown at 25", &now).is_none());
         assert_eq!(
-            preview("shutdown at 11pm", now).unwrap().label,
+            preview("shutdown at 11pm", &now).unwrap().label,
             "Shut down at 11:00 PM, in 2h 14m"
         );
         assert_eq!(
-            preview("shutdown in 30m", now).unwrap().label,
+            preview("shutdown in 30m", &now).unwrap().label,
             "Shut down in 30m"
         );
     }
 
     #[test]
     fn a_clock_time_across_a_dst_change_is_a_day_of_seconds_later() {
-        let zone = chrono_tz::America::New_York;
-        let utc = |d, h, m| {
-            chrono::Utc
-                .with_ymd_and_hms(2026, 3, d, h, m, 0)
-                .unwrap()
-                .timestamp()
-        };
         // Tomorrow's 7am is today's plus 24 hours, so it lands at 8am once clocks go forward.
-        let evening = zone.with_ymd_and_hms(2026, 3, 7, 20, 0, 0).unwrap();
-        let preview = preview("shutdown at 7am", evening).unwrap();
-        assert_eq!(preview.at, Some(utc(8, 12, 0)));
+        let evening = new_york((3, 7), 20, 0);
+        let preview = preview("shutdown at 7am", &evening).unwrap();
+        assert_eq!(preview.at, Some(utc(3, 8, 12, 0)));
         assert_eq!(preview.label, "Shut down at 8:00 AM, in 11h");
         // A time the clocks skip has no schedule.
-        let night = zone.with_ymd_and_hms(2026, 3, 8, 1, 0, 0).unwrap();
-        assert!(super::preview("shutdown at 2:30am", night).is_none());
+        let night = new_york((3, 8), 1, 0);
+        assert!(super::preview("shutdown at 2:30am", &night).is_none());
         // A time that happens twice is the first of them.
-        let fall = zone.with_ymd_and_hms(2026, 11, 1, 0, 30, 0).unwrap();
-        let at = super::preview("shutdown at 1:30am", fall).unwrap().at;
-        assert_eq!(
-            at,
-            Some(
-                chrono::Utc
-                    .with_ymd_and_hms(2026, 11, 1, 5, 30, 0)
-                    .unwrap()
-                    .timestamp()
-            )
-        );
+        let fall = new_york((11, 1), 0, 30);
+        let at = super::preview("shutdown at 1:30am", &fall).unwrap().at;
+        assert_eq!(at, Some(utc(11, 1, 5, 30)));
     }
 
     #[test]
     fn a_huge_delay_is_capped_instead_of_overflowing() {
         let now = at(20, 0);
-        let preview = preview("shutdown in 99999999999999999999h", now).unwrap();
-        assert_eq!(preview.at, Some(now.timestamp() + MAX_DELAY));
+        let preview = preview("shutdown in 99999999999999999999h", &now).unwrap();
+        assert_eq!(preview.at, Some(now.timestamp().as_second() + MAX_DELAY));
     }
 
     #[test]
     fn cancelling_is_its_own_preview() {
-        let preview = preview("cancel shutdown", at(20, 0)).unwrap();
+        let preview = preview("cancel shutdown", &at(20, 0)).unwrap();
         assert!(preview.cancel && !preview.confirm);
         assert_eq!(preview.label, "Cancel the scheduled shutdown");
     }
