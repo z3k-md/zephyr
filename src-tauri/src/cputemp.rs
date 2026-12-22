@@ -58,13 +58,8 @@ mod imp {
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use windows::Win32::Foundation::{
-        CloseHandle, ERROR_SUCCESS, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, LocalFree,
-        WAIT_ABANDONED, WAIT_OBJECT_0,
+        CloseHandle, ERROR_SUCCESS, HANDLE, INVALID_HANDLE_VALUE, WAIT_ABANDONED, WAIT_OBJECT_0,
     };
-    use windows::Win32::Security::Authorization::{
-        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
-    };
-    use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
     use windows::Win32::Storage::Packaging::Appx::{
         GetPackagePathByFullName, GetPackagesByPackageFamily,
     };
@@ -446,40 +441,28 @@ mod imp {
             log::error!("cpu temperature helper: PawnIO didn't open");
             return;
         };
-        // SAFETY: the security descriptor is freed after the mapping is made; the view stays
-        // mapped for the helper's life.
-        let view = unsafe {
-            // Everyone signed in may read it; only SYSTEM and administrators write.
-            let mut descriptor = PSECURITY_DESCRIPTOR::default();
-            if ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                &HSTRING::from("D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;IU)"),
-                SDDL_REVISION_1,
-                &mut descriptor,
-                None,
-            )
-            .is_err()
-            {
-                return;
-            }
-            let attributes = SECURITY_ATTRIBUTES {
-                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-                lpSecurityDescriptor: descriptor.0,
-                bInheritHandle: false.into(),
-            };
-            let mapping = CreateFileMappingW(
-                INVALID_HANDLE_VALUE,
-                Some(&attributes),
-                PAGE_READWRITE,
-                0,
-                size_of::<Reading>() as u32,
-                &HSTRING::from(MAPPING),
-            );
-            let _ = LocalFree(Some(HLOCAL(descriptor.0)));
-            let Ok(mapping) = mapping else {
-                return;
-            };
-            MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, size_of::<Reading>())
+        // Everyone signed in may read it; only SYSTEM and administrators write.
+        let mapping = crate::elevated::with_security(
+            "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;IU)",
+            |attributes| {
+                // SAFETY: a named mapping, made with the attributes it's given.
+                unsafe {
+                    CreateFileMappingW(
+                        INVALID_HANDLE_VALUE,
+                        Some(attributes),
+                        PAGE_READWRITE,
+                        0,
+                        size_of::<Reading>() as u32,
+                        &HSTRING::from(MAPPING),
+                    )
+                }
+            },
+        );
+        let Some(Ok(mapping)) = mapping else {
+            return;
         };
+        // SAFETY: the mapping from above; the view stays mapped for the helper's life.
+        let view = unsafe { MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, size_of::<Reading>()) };
         if view.Value.is_null() {
             return;
         }

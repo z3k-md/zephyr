@@ -80,15 +80,9 @@ mod imp {
 
     use windows::Win32::Foundation::{
         CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_ACCESS_DENIED,
-        ERROR_PIPE_CONNECTED, FILETIME, HANDLE, HLOCAL, LocalFree, WAIT_OBJECT_0,
+        ERROR_PIPE_CONNECTED, FILETIME, HANDLE, WAIT_OBJECT_0,
     };
-    use windows::Win32::Security::Authorization::{
-        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
-    };
-    use windows::Win32::Security::{
-        GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
-        TokenUser,
-    };
+    use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
     use windows::Win32::Storage::FileSystem::{
         FILE_FLAG_FIRST_PIPE_INSTANCE, FlushFileBuffers, PIPE_ACCESS_DUPLEX,
     };
@@ -373,45 +367,27 @@ mod imp {
         let (Some(name), Some(sid), Some(serving)) = (pipe_name(), user_sid(), watchdog()) else {
             return;
         };
-        // SAFETY: the security descriptor is freed once the pipe is made; the pipe's handle
-        // lives as long as the helper.
-        let pipe = unsafe {
-            // SYSTEM, administrators and this user; nothing below medium integrity can write.
-            let mut descriptor = PSECURITY_DESCRIPTOR::default();
-            if ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                &HSTRING::from(format!(
-                    "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;{sid})S:(ML;;NW;;;ME)"
-                )),
-                SDDL_REVISION_1,
-                &mut descriptor,
-                None,
-            )
-            .is_err()
-            {
-                return;
-            }
-            let attributes = SECURITY_ATTRIBUTES {
-                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-                lpSecurityDescriptor: descriptor.0,
-                bInheritHandle: false.into(),
-            };
+        // SYSTEM, administrators and this user; nothing below medium integrity can write.
+        let sddl = format!("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;{sid})S:(ML;;NW;;;ME)");
+        let pipe = crate::elevated::with_security(&sddl, |attributes| {
             // The first and only instance: a pipe already there (another helper, or a fake)
             // makes this fail rather than share the name.
-            let pipe = CreateNamedPipeW(
-                &HSTRING::from(name),
-                PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
-                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                1,
-                64 * 1024,
-                64 * 1024,
-                0,
-                Some(&attributes),
-            );
-            let _ = LocalFree(Some(HLOCAL(descriptor.0)));
-            if pipe.is_invalid() {
-                return;
+            // SAFETY: the pipe's handle lives as long as the helper.
+            unsafe {
+                CreateNamedPipeW(
+                    &HSTRING::from(name),
+                    PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                    PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                    1,
+                    64 * 1024,
+                    64 * 1024,
+                    0,
+                    Some(attributes),
+                )
             }
-            pipe
+        });
+        let Some(pipe) = pipe.filter(|pipe| !pipe.is_invalid()) else {
+            return;
         };
         loop {
             // SAFETY: the helper's pipe, waited on for the next caller.

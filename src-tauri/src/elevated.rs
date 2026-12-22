@@ -158,11 +158,12 @@ mod imp {
 
     use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HLOCAL, LocalFree};
     use windows::Win32::Security::Authorization::{
-        ConvertSidToStringSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT,
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+        GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
     };
     use windows::Win32::Security::{
         ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, GetAce,
-        OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+        OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
     };
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::System::LibraryLoader::{
@@ -315,6 +316,33 @@ mod imp {
             let _ = LocalFree(Some(HLOCAL(text.0.cast())));
             result
         }
+    }
+
+    /// Makes a named object with the security an SDDL string describes: `make` gets the
+    /// attributes, and the descriptor is freed once it returns. None when `sddl` doesn't parse.
+    pub fn with_security<T>(sddl: &str, make: impl FnOnce(&SECURITY_ATTRIBUTES) -> T) -> Option<T> {
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        // SAFETY: the descriptor is made here and freed once `make` is done with it.
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                &HSTRING::from(sddl),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                None,
+            )
+            .ok()?;
+        }
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor.0,
+            bInheritHandle: false.into(),
+        };
+        let made = make(&attributes);
+        // SAFETY: the descriptor from above, which nothing holds any more.
+        unsafe {
+            let _ = LocalFree(Some(HLOCAL(descriptor.0)));
+        }
+        Some(made)
     }
 
     /// Whether `path` and the folder it's in are both `admin_only`, logging which isn't.
@@ -567,7 +595,7 @@ mod imp {
 #[cfg(windows)]
 pub use imp::{
     detach, locked_down, mark_running, program_files, same_path, sid_string, system_tool,
-    zephyr_running,
+    with_security, zephyr_running,
 };
 
 #[cfg(test)]
