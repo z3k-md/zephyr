@@ -6,7 +6,10 @@ use crate::bar;
 /// What typed text like "shutdown in 30m" would do, for the bar's Power row.
 #[tauri::command]
 pub fn power_preview(query: String) -> Option<crate::power::Preview> {
-    crate::power::preview(&query, &jiff::Timestamp::now().to_zoned(crate::zones::local()))
+    crate::power::preview(
+        &query,
+        &jiff::Timestamp::now().to_zoned_datetime(crate::zones::local()),
+    )
 }
 
 /// Runs a power action now, or schedules it for `at` (unix seconds).
