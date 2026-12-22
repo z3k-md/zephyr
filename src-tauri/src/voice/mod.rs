@@ -33,12 +33,9 @@ use std::sync::OnceLock;
 
 static MODELS_ROOT: OnceLock<PathBuf> = OnceLock::new();
 
-/// Remembers where the speech model lives and shares an already-installed CPU runtime.
-/// Does not open the microphone or load the model.
+/// Remembers where the speech model lives. Does not open the microphone or load the model.
 pub fn init(app_local_data_dir: impl AsRef<Path>) {
-    let root = model::models_root(app_local_data_dir);
-    model::share_runtime(&root);
-    let _ = MODELS_ROOT.set(root);
+    let _ = MODELS_ROOT.set(model::models_root(app_local_data_dir));
 }
 
 pub(crate) fn models_root() -> Result<PathBuf, String> {

@@ -160,29 +160,6 @@ fn runtime_candidates(model_dir: &Path) -> Vec<PathBuf> {
     paths
 }
 
-/// Copies a runtime an older install left inside the model folder up to
-/// `<models>/ort-1.31.0` when that shared copy is missing. The original stays put, so a
-/// running process that already mapped it is left alone, and deleting the model does not
-/// take the runtime with it.
-pub(crate) fn share_runtime(models_root: &Path) {
-    let shared = models_root.join(RUNTIME.dir).join(RUNTIME.name);
-    if file_len(&shared) == Some(RUNTIME.size) {
-        return;
-    }
-    let legacy = models_root
-        .join(MODEL_ID)
-        .join(RUNTIME.dir)
-        .join(RUNTIME.name);
-    if file_len(&legacy) != Some(RUNTIME.size) {
-        return;
-    }
-    if let Some(parent) = shared.parent()
-        && fs::create_dir_all(parent).is_ok()
-    {
-        let _ = fs::copy(&legacy, &shared);
-    }
-}
-
 /// The weights and a resolvable CPU runtime are on disk.
 pub fn installed(dir: &Path) -> bool {
     files_present(dir, FILES) && resolve_runtime_library(dir).is_some()
