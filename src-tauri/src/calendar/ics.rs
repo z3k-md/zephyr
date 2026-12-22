@@ -1,6 +1,8 @@
 //! iCalendar text to the events in the window the bar shows: content lines, time zones,
 //! recurrence, overrides and cancellations.
 
+use std::collections::HashSet;
+
 use jiff::civil::{Date, DateTime, Time, Weekday};
 use jiff::tz::{AmbiguousOffset, Offset, TimeZone};
 use jiff::{SignedDuration, Span, Timestamp};
@@ -959,13 +961,25 @@ fn add_duration(start: Stamp, duration: CalDuration, anchor: &Anchor, zone: &Tim
     }
 }
 
+/// The stamps in order, less any that [`same_stamp`] calls the same as one already kept. Kept
+/// stamps are looked up by key, since a series a minute apart has tens of thousands.
 fn dedup_stamps(stamps: Vec<Stamp>, anchor: &Anchor, zone: &TimeZone) -> Vec<Stamp> {
+    let mut dates = HashSet::new();
+    let mut seconds = HashSet::new();
+    let mut instant_dates = HashSet::new();
     let mut kept = Vec::new();
     for stamp in stamps {
-        if !kept
-            .iter()
-            .any(|have| same_stamp(*have, stamp, anchor, zone))
-        {
+        let new = match stamp {
+            Stamp::Date(date) => !instant_dates.contains(&date) && dates.insert(date),
+            Stamp::Instant(instant) => {
+                let date = to_naive(instant, anchor, zone).date();
+                !dates.contains(&date) && seconds.insert(instant.as_second()) && {
+                    instant_dates.insert(date);
+                    true
+                }
+            }
+        };
+        if new {
             kept.push(stamp);
         }
     }
@@ -2187,6 +2201,45 @@ END:VCALENDAR\n";
                 utc(2026, 11, 2, 15, 0, 0).as_millisecond(),
                 utc(2026, 11, 4, 15, 0, 0).as_millisecond(),
             ]
+        );
+    }
+
+    #[test]
+    fn rdates_already_in_the_series_are_dropped() {
+        let ics = feed(&[
+            "UID:r\nDTSTART:20261102T150000Z\nDURATION:PT1H\nRRULE:FREQ=DAILY;COUNT=2\nRDATE:20261103T150000Z,20261104T150000Z,20261104T150000Z\nRDATE;VALUE=DATE:20261102,20261105\nSUMMARY:R\n",
+        ]);
+        let events = parse_at(&ics, None, &TimeZone::UTC);
+        assert_eq!(
+            events
+                .iter()
+                .map(|event| (event.start_ms, event.start_date.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (utc(2026, 11, 2, 15, 0, 0).as_millisecond(), ""),
+                (utc(2026, 11, 3, 15, 0, 0).as_millisecond(), ""),
+                (utc(2026, 11, 4, 15, 0, 0).as_millisecond(), ""),
+                (utc(2026, 11, 5, 0, 0, 0).as_millisecond(), "2026-11-05"),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_endless_minutely_series_fills_the_window() {
+        // Zoned, so every minute since DTSTART is walked rather than jumped over.
+        let ics = feed(&[
+            "UID:m\nDTSTART;TZID=Europe/London:20260901T000000\nDURATION:PT1M\nRRULE:FREQ=MINUTELY\nSUMMARY:M\n",
+        ]);
+        let events = parse_at(&ics, None, &TimeZone::UTC);
+        // From the minute that ends as the window opens to its last minute.
+        assert_eq!(events.len(), 4 * 1440 + 1);
+        assert_eq!(
+            events[0].start_ms,
+            utc(2026, 11, 1, 23, 59, 0).as_millisecond()
+        );
+        assert_eq!(
+            events.last().unwrap().start_ms,
+            utc(2026, 11, 5, 23, 59, 0).as_millisecond()
         );
     }
 
