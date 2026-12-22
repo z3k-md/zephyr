@@ -3810,7 +3810,6 @@ button.res-tile:hover,
   right: 0;
   left: 0;
   height: 4px;
-  overflow: hidden;
   border-radius: 4px;
   background: var(--chip-hover);
 }
