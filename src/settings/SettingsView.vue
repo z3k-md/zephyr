@@ -58,7 +58,6 @@
   import { useEvent } from '../events';
   import { isMac } from '../keys';
   import { loadSnapshot, snapshot } from '../snapshot';
-  import { usePoll } from '../poll';
   import { useWindowListener } from '../windowEvents';
   import Keys from '../components/Keys.vue';
   import ShortcutRecorder from '../components/ShortcutRecorder.vue';
@@ -68,6 +67,7 @@
   import { vTip } from '../tip';
   import ShortcutsSection from './ShortcutsSection.vue';
   import BootChoice from './BootChoice.vue';
+  import { useHelperSwitch } from './helperSwitch';
   import { saved, saves } from './saves';
   import WeatherSection from './WeatherSection.vue';
   import FocusSection from './FocusSection.vue';
@@ -578,80 +578,49 @@
     await save((settings) => saveShowStats(!settings.showStats));
   }
 
-  // Windows CPU temperature: turning it on or off waits on Windows' permission prompt, so it
-  // saves apart from the window's other saves and has its own line for what went wrong. While
-  // Resources is open, that line says what the helper last read.
+  // The Windows helpers' switches, each with its own line. Their status is asked for only
+  // while Resources is open; a closed Settings is only hidden.
+  const watchingHelpers = () => !isMac && active.value === 'resources';
   const {
     busy: cpuTempBusy,
-    error: cpuTempError,
-    save: saveCpuTempChoice,
-  } = saves({ apart: true });
-  const cpuTempNow = ref<number | null>(null);
-  // The helper's copy is missing or from an older Zephyr; setting it up again refreshes it.
-  const cpuTempStale = ref(false);
+    stale: cpuTempStale,
+    line: cpuTempLine,
+    set: setCpuTemp,
+  } = useHelperSwitch({
+    enabled: () => !!snapshot.value?.cpuTemp,
+    save: saveCpuTemp,
+    watching: watchingHelpers,
+    status: cpuTempStatus,
+    ms: 2000,
+    // A reading that still comes through is shown rather than the call to set it up again.
+    stale: (status) => status.needsSetup && status.celsius === null,
+    lines: {
+      off: 'Off. Some anti-cheat and antivirus tools are wary of hardware drivers.',
+      on: (status) =>
+        status && status.celsius !== null
+          ? `Reading ${Math.round(status.celsius)} °C`
+          : 'Starting the helper…',
+    },
+  });
   async function toggleCpuTemp() {
     if (snapshot.value) await setCpuTemp(!snapshot.value.cpuTemp);
   }
-  async function setCpuTemp(next: boolean) {
-    if (await saveCpuTempChoice(() => saveCpuTemp(next))) cpuTempStale.value = false;
-  }
-  // The reading every 2 seconds while its page shows; a closed Settings is only hidden.
-  usePoll(
-    () =>
-      cpuTempStatus()
-        .then((status) => {
-          cpuTempNow.value = status.celsius;
-          cpuTempStale.value = status.needsSetup;
-        })
-        .catch(() => undefined),
-    2000,
-    () => !isMac && active.value === 'resources' && !!snapshot.value?.cpuTemp
-  );
-  const cpuTempLine = computed(() => {
-    if (cpuTempBusy.value) return 'Waiting for Windows to ask for permission…';
-    if (cpuTempError.value) return cpuTempError.value;
-    if (!snapshot.value?.cpuTemp) {
-      return 'Off. Some anti-cheat and antivirus tools are wary of hardware drivers.';
-    }
-    if (cpuTempStale.value && cpuTempNow.value === null) {
-      return 'The helper needs setting up again for this version of Zephyr.';
-    }
-    return cpuTempNow.value !== null
-      ? `Reading ${Math.round(cpuTempNow.value)} °C`
-      : 'Starting the helper…';
-  });
-
-  // Windows force quit helper: like the CPU temperature, turning it on or off waits on
-  // Windows' permission prompt, so it saves apart and has its own line.
   const {
     busy: forceQuitBusy,
-    error: forceQuitError,
-    save: saveForceQuitChoice,
-  } = saves({ apart: true });
-  // The helper's copy is missing or from an older Zephyr; setting it up again refreshes it.
-  const forceQuitStale = ref(false);
-  async function setForceQuitAny(next: boolean) {
-    if (await saveForceQuitChoice(() => saveForceQuitAny(next))) forceQuitStale.value = false;
-  }
-  usePoll(
-    () =>
-      forceQuitStatus()
-        .then((stale) => {
-          forceQuitStale.value = stale;
-        })
-        .catch(() => undefined),
-    5000,
-    () => !isMac && active.value === 'resources' && !!snapshot.value?.forceQuitAny
-  );
-  const forceQuitLine = computed(() => {
-    if (forceQuitBusy.value) return 'Waiting for Windows to ask for permission…';
-    if (forceQuitError.value) return forceQuitError.value;
-    if (!snapshot.value?.forceQuitAny) {
-      return 'Off. Zephyr force quits your own apps without it.';
-    }
-    if (forceQuitStale.value)
-      return 'The helper needs setting up again for this version of Zephyr.';
-    return 'On. Force quit ends anything an administrator could, without asking.';
+    stale: forceQuitStale,
+    line: forceQuitLine,
+    set: setForceQuitAny,
+  } = useHelperSwitch({
+    enabled: () => !!snapshot.value?.forceQuitAny,
+    save: saveForceQuitAny,
+    watching: watchingHelpers,
+    status: forceQuitStatus,
+    ms: 5000,
+    stale: (stale) => stale,
+    lines: {
+      off: 'Off. Zephyr force quits your own apps without it.',
+      on: () => 'On. Force quit ends anything an administrator could, without asking.',
+    },
   });
 
   async function toggleWatch() {
@@ -1377,7 +1346,7 @@
           </label>
           <p class="hint-text cpu-temp-line">{{ cpuTempLine }}</p>
           <button
-            v-if="snapshot.cpuTemp && cpuTempStale && cpuTempNow === null"
+            v-if="snapshot.cpuTemp && cpuTempStale"
             type="button"
             :disabled="cpuTempBusy"
             @click="setCpuTemp(true)"

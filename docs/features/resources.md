@@ -16,6 +16,7 @@ code:
   - src-tauri/src/commands/resources.rs
   - src/bar/Resource*.vue
   - src/bar/resourceHistory*.ts
+  - src/settings/helperSwitch*.ts
 ---
 
 Type `top` or select **System Resources**. Apps appear above background processes. The overview charts fill as readings arrive and show up to 15 minutes of history. Select CPU, Memory or GPU for a closer look, or Network to check your connection.
