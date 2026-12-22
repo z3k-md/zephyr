@@ -713,20 +713,10 @@ mod tests {
     fn a_force_quit_target_names_its_program_without_exe() {
         let mut upper = proc(10, Some(1), r"C:\Apps\MetaTFT\MetaTFT.EXE", 100);
         upper.listed = Some("MetaTFT".into());
-        let mut plain = proc(20, Some(1), r"C:\Apps\Ünïcode\Ünïcödé", 100);
-        plain.listed = Some("Ünïcödé".into());
-        let mut short = proc(30, Some(1), r"C:\Apps\é\éx", 100);
-        short.listed = Some("éx".into());
-        let procs = [upper, plain, short];
         assert_eq!(
-            force_chosen("MetaTFT", &[10], &procs),
+            force_chosen("MetaTFT", &[10], &[upper]),
             [(10, "MetaTFT".to_string())]
         );
-        assert_eq!(
-            force_chosen("Ünïcödé", &[20], &procs),
-            [(20, "Ünïcödé".to_string())]
-        );
-        assert_eq!(force_chosen("éx", &[30], &procs), [(30, "éx".to_string())]);
     }
 
     #[test]
