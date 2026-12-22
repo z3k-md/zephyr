@@ -58,7 +58,7 @@ fi
 bun install --frozen-lockfile --silent
 
 step "Prettier"
-bunx prettier --check .
+bunx prettier --check --cache .
 
 # Warnings only: docs-check always exits 0, and a failed site build doesn't stop the other checks.
 step "Docs"
