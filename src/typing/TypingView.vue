@@ -348,8 +348,9 @@
           >
             <span v-for="(char, at) in word" :key="at" :class="letterClass(wordIndex, at)">{{
               char
-            }}</span
-            ><span v-if="extras(wordIndex)" class="letter extra">{{ extras(wordIndex) }}</span>
+            }}</span><span v-if="extras(wordIndex)" class="letter extra">{{
+              extras(wordIndex)
+            }}</span>
           </span>
         </div>
         <span

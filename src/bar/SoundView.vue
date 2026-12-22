@@ -621,8 +621,7 @@
             class="sound-find-dest"
             @click="found && send(found, index)"
           >
-            <kbd>{{ index + 1 }}</kbd
-            >{{ channel.name }}
+            <kbd>{{ index + 1 }}</kbd>{{ channel.name }}
           </button>
         </template>
       </div>

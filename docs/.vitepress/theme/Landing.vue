@@ -60,8 +60,7 @@
       </div>
       <div class="examples">
         <a v-for="[query, label, path] in examples" :key="query" :href="withBase(path)">
-          <code>{{ query }}</code
-          ><span>{{ label }}</span
+          <code>{{ query }}</code><span>{{ label }}</span
           ><span aria-hidden="true">→</span>
         </a>
         <a class="more" :href="withBase('/features')">Browse all features →</a>

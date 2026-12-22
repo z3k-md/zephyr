@@ -136,16 +136,14 @@
               <path d="m15 15 6 6" />
             </g>
           </svg>
-          <span>{{ label }}</span
-          ><small>{{ detail }}</small
+          <span>{{ label }}</span><small>{{ detail }}</small
           ><kbd v-if="!index">↵</kbd>
         </li>
       </ul>
       <div v-else-if="active === 'Accents'" class="accents">
         <div v-for="(row, rowIndex) in ['èéêëēĕėęě', 'ÈÉÊËĒĔĖĘĚ']" :key="row">
           <span v-for="(letter, index) in row" :key="letter">
-            <small v-if="rowIndex === 0">{{ index + 1 }}</small
-            >{{ letter }}
+            <small v-if="rowIndex === 0">{{ index + 1 }}</small>{{ letter }}
           </span>
         </div>
       </div>

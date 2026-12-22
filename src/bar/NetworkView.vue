@@ -458,8 +458,7 @@
     <div class="net-head">
       <div class="net-status">
         <div>
-          <span class="net-pill" :class="tone">{{ pill }}</span
-          ><strong>{{ diagnosis }}</strong>
+          <span class="net-pill" :class="tone">{{ pill }}</span><strong>{{ diagnosis }}</strong>
         </div>
         <div class="net-verdict" v-tip="verdict">{{ verdict }}</div>
       </div>

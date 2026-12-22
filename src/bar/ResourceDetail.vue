@@ -85,8 +85,7 @@
       :class="metric.className"
     >
       <div>
-        <span>{{ metric.label }}</span
-        ><b>{{ metric.value }}</b>
+        <span>{{ metric.label }}</span><b>{{ metric.value }}</b>
       </div>
       <ResourceSpark v-if="history.length > 1" :points="metric.points" />
     </div>
