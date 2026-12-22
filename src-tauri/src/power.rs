@@ -535,10 +535,24 @@ fn execute(commands: &[Vec<String>]) -> Result<(), String> {
 
 static TIMER: AtomicU64 = AtomicU64::new(0);
 
-fn save(app: &AppHandle, schedule: Option<Schedule>) {
+/// Saves the schedule, telling every window. False when the file couldn't be written, in
+/// which case the change was not kept.
+fn save(app: &AppHandle, schedule: Option<Schedule>) -> bool {
     crate::saved::record(app, "the power schedule", |persisted| {
         persisted.power = schedule;
-    });
+    })
+}
+
+/// The schedule to arm. A timer the settings file doesn't hold would run a shutdown the bar
+/// can neither show nor cancel, so a write that failed arms nothing.
+fn ready_to_arm(saved: bool, schedule: Schedule) -> Result<Schedule, String> {
+    if !saved {
+        return Err(format!(
+            "couldn't save the scheduled {}",
+            schedule.action.noun()
+        ));
+    }
+    Ok(schedule)
 }
 
 /// Runs an action now, or schedules it for `at` (unix seconds).
@@ -556,9 +570,11 @@ pub fn run(app: &AppHandle, action: Action, at: Option<i64>) -> Result<(), Strin
         Some(delay) => {
             // One schedule at a time; a new one replaces the old.
             cancel(app);
-            let at = now + delay;
-            save(app, Some(Schedule { action, at }));
-            arm(app, Schedule { action, at });
+            let schedule = Schedule {
+                action,
+                at: now + delay,
+            };
+            arm(app, ready_to_arm(save(app, Some(schedule)), schedule)?);
             log::info!("power: {} scheduled in {delay}s", action.label());
             Ok(())
         }
@@ -745,6 +761,19 @@ mod tests {
         assert_eq!(due(100, 100 + GRACE_SECS), Due::Now);
         assert_eq!(due(100, 101 + GRACE_SECS), Due::Missed);
         assert_eq!(due(100, 100 + 3600), Due::Missed);
+    }
+
+    #[test]
+    fn a_schedule_that_wasnt_saved_isnt_armed() {
+        let schedule = Schedule {
+            action: Action::Shutdown,
+            at: 100,
+        };
+        assert_eq!(ready_to_arm(true, schedule), Ok(schedule));
+        assert_eq!(
+            ready_to_arm(false, schedule),
+            Err("couldn't save the scheduled shutdown".into())
+        );
     }
 
     #[test]
