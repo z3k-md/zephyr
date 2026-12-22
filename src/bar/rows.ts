@@ -102,7 +102,7 @@ const VIEW_SLOTS = 3;
 
 /** The views to offer: most opened lately first (uses, fading over days, as apps rank),
  *  then the fresh-install order. */
-function offeredViews(ctx: RowCtx): string[] {
+function offeredViews(ctx: RowCtx): Command[] {
   const settings = ctx.snapshot;
   const opens = settings?.viewOpens ?? [];
   const now = Date.now() / 1000;
@@ -112,12 +112,12 @@ function offeredViews(ctx: RowCtx): string[] {
     const ageDays = Math.max(0, now - entry.lastUsed) / 86400;
     return entry.uses / (1 + ageDays);
   };
-  return VIEW_IDS.filter((id) => id !== 'clip' || settings?.clipboard.enabled)
-    .filter((id) => !commandFor(id)?.windowsOnly || !isMac)
-    .map((id, order) => ({ id, order, score: score(id) }))
+  return VIEW_IDS.flatMap((id) => commandFor(id) ?? [])
+    .filter((command) => offered(command, settings))
+    .map((command, order) => ({ command, order, score: score(command.id) }))
     .sort((a, b) => b.score - a.score || a.order - b.order)
     .slice(0, VIEW_SLOTS)
-    .map((entry) => entry.id);
+    .map((entry) => entry.command);
 }
 
 /** Rows on the empty bar that open a view (or type in a question with an answer). */
@@ -132,13 +132,9 @@ function jumpRows(ctx: RowCtx): SuggestionRow[] {
       })
     );
   }
-  for (const id of offeredViews(ctx)) {
-    const command = COMMANDS.find((item) => item.id === id);
-    if (!command) continue;
-    const shortcut =
-      id === 'clip' ? settings?.clipboard.shortcut : id === 'notes' ? settings?.notesShortcut : '';
-    const keys = shortcut ? shortcutKeys(shortcut) : [];
-    rows.push(view(id, command.label, command.icon, keys.length ? { keys } : {}));
+  for (const command of offeredViews(ctx)) {
+    const keys = commandKeys(command.id, settings);
+    rows.push(view(command.id, command.label, command.icon, keys.length ? { keys } : {}));
   }
   // Types "ip" in, so the addresses answer below it.
   rows.push(view('ip', 'IP address', 'glyph:network', {}));
@@ -155,6 +151,23 @@ interface Command {
   keywords?: string[];
   /** Only offered on Windows (per-app volume needs a virtual driver on macOS). */
   windowsOnly?: boolean;
+}
+
+/** Whether this platform has the command at all. */
+function onPlatform(command: Command): boolean {
+  return !command.windowsOnly || !isMac;
+}
+
+/** Whether the bar offers the command: Clipboard history only while it's on. */
+function offered(command: Command, settings: Snapshot | null): boolean {
+  return onPlatform(command) && (command.id !== 'clip' || !!settings?.clipboard.enabled);
+}
+
+/** The shortcut Settings gives a command, as keys: only Clipboard history and Notes have one. */
+function commandKeys(id: string, settings: Snapshot | null): string[] {
+  const shortcut =
+    id === 'clip' ? settings?.clipboard.shortcut : id === 'notes' ? settings?.notesShortcut : '';
+  return shortcut ? shortcutKeys(shortcut) : [];
 }
 
 // Every mode and scoped search, by name, so none needs a bang: typing "files" offers the
@@ -245,8 +258,7 @@ function commandRows(ctx: RowCtx): { rows: SuggestionRow[]; exact: number | null
   const rows: SuggestionRow[] = [];
   let exact: number | null = null;
   for (const command of COMMANDS) {
-    if (command.id === 'clip' && !settings?.clipboard.enabled) continue;
-    if (command.windowsOnly && isMac) continue;
+    if (!offered(command, settings)) continue;
     const names = [command.label.toLowerCase(), ...command.names];
     const words = command.label.toLowerCase().split(' ');
     const keyword = (command.keywords ?? []).some(
@@ -263,12 +275,7 @@ function commandRows(ctx: RowCtx): { rows: SuggestionRow[]; exact: number | null
     if (exact === null && names.includes(typed) && command.id !== 'scope:settings') {
       exact = rows.length;
     }
-    let keys: string[] = [];
-    if (command.id === 'clip' && settings?.clipboard.shortcut) {
-      keys = shortcutKeys(settings.clipboard.shortcut);
-    } else if (command.id === 'notes' && settings?.notesShortcut) {
-      keys = shortcutKeys(settings.notesShortcut);
-    }
+    const keys = commandKeys(command.id, settings);
     rows.push(view(command.id, command.label, command.icon, keys.length ? { keys } : {}));
   }
   // Launch groups by name; Enter on one opens all of it.
@@ -288,10 +295,6 @@ const NET_WORDS = ['network', 'net', 'ping', 'internet', 'connection', 'latency'
 /** The network card as the list's first row; `ip` makes it the addresses card. */
 function netCard(target: 'network' | 'ip'): SuggestionRow {
   return { kind: 'netCard', target, label: 'Network', query: '', hint: '', section: 'card' };
-}
-
-function commandRow(command: Command): SuggestionRow {
-  return view(command.id, command.label, command.icon, {});
 }
 
 /** A launch group's row: its name, its icon, and its apps' icons small beside it. */
@@ -362,7 +365,8 @@ export function buildRows(
   if (NET_WORDS.includes(typed) && !appNamed) {
     const kept = rows.filter((row) => !(row.kind === 'view' && row.target === 'network'));
     if (!kept.some((row) => row.kind === 'view' && row.target === 'speedtest')) {
-      kept.unshift(commandRow(COMMANDS.find((command) => command.id === 'speedtest')!));
+      const speed = commandFor('speedtest')!;
+      kept.unshift(view(speed.id, speed.label, speed.icon, {}));
     }
     rows.splice(0, rows.length, netCard('network'), ...kept);
     preselect = 0;
@@ -503,7 +507,7 @@ export function bindingTarget(row: SuggestionRow): { target: string; label: stri
 
 /** Every mode and scoped search, as binding targets, for Settings > Shortcuts. */
 export function commandTargets(): { target: string; label: string }[] {
-  return COMMANDS.filter((command) => !command.windowsOnly || !isMac).map((command) => ({
+  return COMMANDS.filter(onPlatform).map((command) => ({
     target: command.id.startsWith('scope:') ? command.id : `view:${command.id}`,
     label: command.label,
   }));
