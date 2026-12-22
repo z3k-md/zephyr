@@ -28,7 +28,7 @@ Run `bun run check` before pushing. It compares your branch with `origin/develop
 
 | Changes                                       | Additional checks                                                                                        |
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| Frontend                                      | Vue type checking and frontend tests                                                                     |
+| Frontend                                      | Vue type checking, frontend tests and the frontend build                                                 |
 | Rust                                          | Rust formatting, Clippy, Rust tests and a test that compares command and event names across Rust and Vue |
 | Toolchain, package configuration or workflows | Both sets of checks                                                                                      |
 

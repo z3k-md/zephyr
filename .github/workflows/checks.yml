@@ -75,10 +75,11 @@ jobs:
           drive-size: 12GB
           mount-path: ${{ github.workspace }}/src-tauri/target
 
-      # Only develop writes the cargo cache; PR runs read it.
+      # Only develop writes the cargo cache; PR runs read it. Windows runs only the Rust steps.
       - uses: ./.github/actions/setup
         with:
           rust: ${{ steps.changes.outputs.rust }}
+          js: ${{ runner.os != 'Windows' }}
           save-cache: ${{ github.ref == 'refs/heads/develop' }}
 
       # The frontend checks and formatting are the same on both systems, so only macOS runs them.
@@ -99,15 +100,15 @@ jobs:
         if: runner.os == 'macOS' && steps.changes.outputs.web == 'true'
         run: bun run test:web
 
+      # The Rust steps don't need dist/: a dev build embeds no frontend, as devUrl is set.
+      - name: Build frontend
+        if: runner.os == 'macOS' && steps.changes.outputs.web == 'true'
+        run: bun run vite build
+
       # A Rust change can rename a command or an event the page uses, and only this test sees it.
       - name: Command and event names
         if: runner.os == 'macOS' && steps.changes.outputs.rust == 'true' && steps.changes.outputs.web != 'true'
         run: bunx vitest run src/ipcNames.test.js
-
-      # tauri::generate_context! embeds dist/, so the Rust steps need it built first.
-      - name: Build frontend
-        if: steps.changes.outputs.web == 'true' || steps.changes.outputs.rust == 'true'
-        run: bun run vite build
 
       - name: Clippy
         if: steps.changes.outputs.rust == 'true'

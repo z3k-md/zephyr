@@ -83,6 +83,9 @@ if $web; then
   fi
   step "Frontend tests"
   bun run test:web
+  # The Rust steps don't need it: a dev build embeds no frontend, as devUrl is set.
+  step "Frontend build"
+  bun run vite build
 elif $rust; then
   # A Rust change can rename a command or an event the page uses, and only this test sees it.
   step "Command and event names"
@@ -95,10 +98,6 @@ if $node_ok && { $all || ! git diff --quiet "${base:-HEAD}" -- scripts; }; then
 fi
 
 if $rust; then
-  if $web || [ ! -f dist/index.html ]; then
-    step "Frontend build"
-    bun run vite build
-  fi
   manifest=src-tauri/Cargo.toml
   step "rustfmt"
   cargo fmt --manifest-path $manifest --check
