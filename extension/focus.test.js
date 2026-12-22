@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hostBlocked, tabsToBlock } from '../../extension/focus.js';
+import { hostBlocked, tabsToBlock } from './focus.js';
 
 describe('hostBlocked', () => {
   const sites = ['youtube.com', 'x.com'];

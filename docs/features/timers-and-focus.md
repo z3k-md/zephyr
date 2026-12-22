@@ -14,7 +14,7 @@ code:
   - src/bar/timers.test.ts
   - src/bar/useTimers.ts
   - src/bar/FocusStrip.vue
-  - src/bar/focusBlock.test.ts
+  - extension/focus.test.js
   - src/settings/FocusSection.vue
 ---
 
