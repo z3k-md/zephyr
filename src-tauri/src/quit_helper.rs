@@ -553,10 +553,40 @@ mod imp_other {
 #[cfg(not(windows))]
 pub use imp_other::{helper, needs_setup, set, start};
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    // The helper's copy stays as it was set up, so these are what it reads and writes:
+    // changing a golden string means raising `HELPER.protocol`.
+    #[test]
+    fn the_wire_format_holds() {
+        let request =
+            r#"{"protocol":1,"targets":[{"pid":42,"name":"MetaTFT","started":1700000000}]}"#;
+        let parsed: Request = serde_json::from_str(request).unwrap();
+        #[cfg(windows)]
+        assert_eq!(parsed.protocol, HELPER.protocol);
+        assert_eq!(
+            parsed.targets,
+            [Target {
+                pid: 42,
+                name: "MetaTFT".into(),
+                started: 1_700_000_000,
+            }]
+        );
+        assert_eq!(serde_json::to_string(&parsed).unwrap(), request);
+
+        let undated: Target = serde_json::from_str(r#"{"pid":42,"name":"x"}"#).unwrap();
+        assert_eq!(undated.started, 0);
+
+        let reply = r#"{"ended":[1],"denied":[{"pid":2,"name":"svc","started":0}],"critical":[4],"gone":[]}"#;
+        let parsed: Ended = serde_json::from_str(reply).unwrap();
+        assert_eq!(parsed.ended, [1]);
+        assert_eq!(parsed.critical, [4]);
+        assert_eq!(serde_json::to_string(&parsed).unwrap(), reply);
+    }
+
+    #[cfg(windows)]
     #[test]
     fn only_the_process_that_started_then_is_ended() {
         let mut child = std::process::Command::new(crate::elevated::system_tool("PING.EXE"))
