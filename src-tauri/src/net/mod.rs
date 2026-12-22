@@ -474,7 +474,8 @@ fn snapshot() -> Option<Snapshot> {
     })
 }
 
-fn summarize(snapshot: &Snapshot) -> Summary {
+/// The card, from the snapshot and its internet hop and chart, worked out once by the caller.
+fn summarize(snapshot: &Snapshot, internet: &HopStats, buckets: &[Bucket]) -> Summary {
     let Snapshot {
         samples,
         now,
@@ -482,13 +483,11 @@ fn summarize(snapshot: &Snapshot) -> Summary {
         dns,
         alert,
     } = snapshot;
-    let internet = metrics::hop(samples.iter().map(|s| s.internet));
     let link = link_word(route);
-    let buckets = metrics::buckets(samples, *now, BUCKETS, BUCKET_SECONDS);
     Summary {
         watching: enabled(),
         measured: internet.sent > 0,
-        grade: metrics::grade(&internet),
+        grade: metrics::grade(internet),
         median: internet.median,
         jitter: internet.jitter,
         loss: internet.loss,
@@ -505,8 +504,19 @@ fn summarize(snapshot: &Snapshot) -> Summary {
     }
 }
 
+fn internet_hop(samples: &[Sample]) -> HopStats {
+    metrics::hop(samples.iter().map(|s| s.internet))
+}
+
+fn chart(samples: &[Sample], now: f64) -> Vec<Bucket> {
+    metrics::buckets(samples, now, BUCKETS, BUCKET_SECONDS)
+}
+
 pub fn summary() -> Option<Summary> {
-    Some(summarize(&snapshot()?))
+    let snapshot = snapshot()?;
+    let internet = internet_hop(&snapshot.samples);
+    let buckets = chart(&snapshot.samples, snapshot.now);
+    Some(summarize(&snapshot, &internet, &buckets))
 }
 
 pub fn history() -> Option<History> {
@@ -520,11 +530,13 @@ pub fn history() -> Option<History> {
             past_router: drop.past_router,
         })
         .collect();
+    let internet = internet_hop(samples);
+    let buckets = chart(samples, now);
     Some(History {
-        summary: summarize(&snapshot),
-        buckets: metrics::buckets(samples, now, BUCKETS, BUCKET_SECONDS),
+        summary: summarize(&snapshot, &internet, &buckets),
+        buckets,
         router: metrics::hop(samples.iter().map(|s| s.router)),
-        internet: metrics::hop(samples.iter().map(|s| s.internet)),
+        internet,
         dns_hop: metrics::hop(samples.iter().map(|s| s.dns)),
         drops,
         used_down: samples.iter().map(|s| s.down).sum(),
