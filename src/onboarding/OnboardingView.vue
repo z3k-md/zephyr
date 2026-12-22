@@ -1,6 +1,6 @@
 <script setup lang="ts">
   import '../settings/settings.css';
-  import { computed, nextTick, onMounted, ref, watch } from 'vue';
+  import { nextTick, onMounted, ref, watch } from 'vue';
   import {
     errorMessage,
     finishOnboarding,
@@ -12,7 +12,7 @@
     saveTheme,
   } from '../api';
   import { GLYPHS } from '../glyphs';
-  import { LIGHT_SCHEME, MODES, STYLES, THEMES, resolveMode } from '../themes';
+  import { MODES, STYLES, THEMES, resolveMode, useLightSwatches } from '../themes';
   import BootChoice from '../settings/BootChoice.vue';
   import { saves } from '../settings/saves';
   import Keys from '../components/Keys.vue';
@@ -88,12 +88,7 @@
     void save(() => saveMode(id));
   }
 
-  const lightQuery = window.matchMedia(LIGHT_SCHEME);
-  const osLight = ref(lightQuery.matches);
-  lightQuery.addEventListener('change', (event) => (osLight.value = event.matches));
-  const lightSwatches = computed(
-    () => resolveMode(snapshot.value?.mode, osLight.value) === 'light'
-  );
+  const { osLight, lightSwatches } = useLightSwatches(() => snapshot.value?.mode);
 
   function recordShortcut(event: KeyboardEvent) {
     if (!snapshot.value) return;

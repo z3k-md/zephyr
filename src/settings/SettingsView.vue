@@ -54,7 +54,7 @@
   import SyncSection from './SyncSection.vue';
   import PermissionsSection from './PermissionsSection.vue';
   import LaunchGroupsSection from './LaunchGroupsSection.vue';
-  import { LIGHT_SCHEME, MODES, STYLES, THEMES, resolveMode } from '../themes';
+  import { MODES, STYLES, THEMES, useLightSwatches } from '../themes';
   import { useEvent } from '../events';
   import { isMac } from '../keys';
   import { loadSnapshot, snapshot } from '../snapshot';
@@ -538,13 +538,7 @@
     await save(() => saveMode(id));
   }
 
-  // The palette swatches show the light tints while the windows are light.
-  const lightQuery = window.matchMedia(LIGHT_SCHEME);
-  const osLight = ref(lightQuery.matches);
-  lightQuery.addEventListener('change', (event) => (osLight.value = event.matches));
-  const lightSwatches = computed(
-    () => resolveMode(snapshot.value?.mode, osLight.value) === 'light'
-  );
+  const { lightSwatches } = useLightSwatches(() => snapshot.value?.mode);
 
   // A switch saves the opposite of what is saved when its turn comes.
   async function toggleOnboardingEveryLaunch() {

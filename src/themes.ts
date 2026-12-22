@@ -1,3 +1,5 @@
+import { computed, ref, type ComputedRef, type Ref } from 'vue';
+
 // The palettes in Settings and first-run setup; ids match THEMES in state.rs (and stay, so
 // a saved choice survives a rename). `lightTint` is the swatch in light mode.
 export const THEMES = [
@@ -36,4 +38,19 @@ export function resolveMode(
   if (mode === 'light') return 'light';
   if (mode === 'system') return osLight ? 'light' : 'dark';
   return 'dark';
+}
+
+/**
+ * Whether the palette swatches show their light tints: while `mode` draws the windows light,
+ * following the OS as it changes. `osLight` is the OS's own choice.
+ */
+export function useLightSwatches(mode: () => string | undefined): {
+  osLight: Ref<boolean>;
+  lightSwatches: ComputedRef<boolean>;
+} {
+  const lightQuery = window.matchMedia(LIGHT_SCHEME);
+  const osLight = ref(lightQuery.matches);
+  lightQuery.addEventListener('change', (event) => (osLight.value = event.matches));
+  const lightSwatches = computed(() => resolveMode(mode(), osLight.value) === 'light');
+  return { osLight, lightSwatches };
 }
