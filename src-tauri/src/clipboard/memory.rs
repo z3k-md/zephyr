@@ -17,6 +17,8 @@ struct Board {
     concealed: bool,
     paste_denied: bool,
     keys_blocked: bool,
+    /// The next write panics, as a platform call that blows up partway.
+    crash_next_write: bool,
     prompts: u32,
     /// The keys of each paste sent, with what the clipboard held at the time.
     pasted: Vec<(PasteKeys, Option<Content>)>,
@@ -79,6 +81,11 @@ impl MemoryClipboard {
         self.board().keys_blocked = true;
     }
 
+    /// Makes the next write panic.
+    pub fn crash_next_write(&self) {
+        self.board().crash_next_write = true;
+    }
+
     /// Sets the text recognition finds in any image.
     pub fn recognize(&self, text: &str) {
         self.board().recognized = Some(text.into());
@@ -102,6 +109,9 @@ impl Platform for MemoryClipboard {
     }
 
     fn write(&self, content: &Content, plain: bool) -> Result<(), String> {
+        // Taken before panicking, so the board's own lock isn't poisoned with it.
+        let crash = std::mem::take(&mut self.board().crash_next_write);
+        assert!(!crash, "the clipboard blew up");
         let content = match content {
             Content::Image { .. } if plain => {
                 return Err("Images can't be pasted as plain text".into());

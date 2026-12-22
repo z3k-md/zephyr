@@ -129,10 +129,8 @@ impl History {
         })
     }
 
-    fn lock(&self) -> Result<MutexGuard<'_, State>, String> {
-        self.state
-            .lock()
-            .map_err(|_| "Clipboard history is unavailable".to_string())
+    fn state(&self) -> MutexGuard<'_, State> {
+        lock(&self.state)
     }
 
     fn seen(&self) -> MutexGuard<'_, Seen> {
@@ -141,17 +139,16 @@ impl History {
 
     /// Sets where the history is saved and the settings it starts with. Nothing is read yet.
     pub fn open(&self, dir: PathBuf, settings: ClipboardSettings) {
-        if let Ok(mut state) = self.lock() {
-            state.dir = dir;
-            state.settings = settings;
-        }
+        let mut state = self.state();
+        state.dir = dir;
+        state.settings = settings;
     }
 
     /// Reads the key and the saved history when history is on, then counts copies from what
     /// the clipboard holds now. The keychain can stop to ask the user, so the app calls this
     /// on the watcher's thread rather than at startup.
     pub fn start_watching(&self) {
-        if self.lock().is_ok_and(|state| state.settings.enabled) {
+        if self.state().settings.enabled {
             self.unlock();
         }
         let mut seen = self.seen();
@@ -162,9 +159,7 @@ impl History {
 
     pub fn apply_settings(&self, settings: ClipboardSettings) {
         let enabling = {
-            let Ok(mut state) = self.lock() else {
-                return;
-            };
+            let mut state = self.state();
             let enabling = settings.enabled && !state.settings.enabled;
             state.settings = settings;
             enabling
@@ -172,10 +167,9 @@ impl History {
         if enabling {
             self.unlock();
         }
-        if let Ok(mut state) = self.lock() {
-            state.prune(self.clock.now());
-            self.save(&state);
-        }
+        let mut state = self.state();
+        state.prune(self.clock.now());
+        self.save(&state);
     }
 
     /// Reads the key and the saved history. Until this succeeds nothing is recorded.
@@ -183,21 +177,20 @@ impl History {
     /// The keychain can stop to ask the user for access, so the slow part runs without the
     /// history lock; only installing the result takes it.
     fn unlock(&self) {
-        let Ok(_unlocking) = self.unlocking.lock() else {
-            return;
-        };
-        let dir = match self.lock() {
-            Ok(state) if state.cipher.is_none() => state.dir.clone(),
-            _ => return,
+        let _unlocking = lock(&self.unlocking);
+        let dir = {
+            let state = self.state();
+            if state.cipher.is_some() {
+                return;
+            }
+            state.dir.clone()
         };
         // Nothing is recorded or saved while there's no key, so the file can't change under us.
         let result = (self.keychain)().map(|cipher| {
             let saved = read_saved(&dir, &cipher);
             (cipher, saved)
         });
-        let Ok(mut state) = self.lock() else {
-            return;
-        };
+        let mut state = self.state();
         // Unlocked some other way meanwhile: keep that key and what it loaded.
         if state.cipher.is_some() {
             return;
@@ -274,16 +267,15 @@ impl History {
     fn check(self: &Arc<Self>, last: &mut i64, ticks: u32) {
         // The keychain refuses while the Mac is asleep or locked; try again every ~30 s, but
         // never re-ask after the user declined.
-        if ticks.is_multiple_of(75)
-            && self.lock().is_ok_and(|state| {
-                state.settings.enabled
-                    && state.cipher.is_none()
-                    && state
-                        .problem
-                        .as_deref()
-                        .is_some_and(|problem| problem.contains("UI"))
-            })
-        {
+        if ticks.is_multiple_of(75) && {
+            let state = self.state();
+            state.settings.enabled
+                && state.cipher.is_none()
+                && state
+                    .problem
+                    .as_deref()
+                    .is_some_and(|problem| problem.contains("UI"))
+        } {
             self.unlock();
         }
         let current = self.platform.change_count();
@@ -292,9 +284,7 @@ impl History {
         }
         *last = current;
         {
-            let Ok(mut state) = self.lock() else {
-                return;
-            };
+            let mut state = self.state();
             if !state.settings.enabled || state.cipher.is_none() {
                 return;
             }
@@ -307,9 +297,7 @@ impl History {
         let Some(capture) = self.platform.read() else {
             return;
         };
-        let Ok(mut state) = self.lock() else {
-            return;
-        };
+        let mut state = self.state();
         if state.ignores(capture.source.as_ref()) {
             return;
         }
@@ -335,9 +323,8 @@ impl History {
                 let Some(text) = history.platform.recognize_text(&png) else {
                     return;
                 };
-                if let Ok(mut state) = history.lock()
-                    && let Some(item) = state.items.iter_mut().find(|item| item.id == id)
-                {
+                let mut state = history.state();
+                if let Some(item) = state.items.iter_mut().find(|item| item.id == id) {
                     item.ocr = Some(text);
                     history.save(&state);
                 }
@@ -348,13 +335,7 @@ impl History {
     // Queries
 
     pub fn list(&self, query: &str, filter: &str, limit: usize) -> ClipList {
-        let Ok(state) = self.lock() else {
-            return ClipList {
-                items: Vec::new(),
-                problem: Some("Clipboard history is unavailable".into()),
-                enabled: false,
-            };
-        };
+        let state = self.state();
         let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
         let mut matches: Vec<&ClipItem> = state
             .items
@@ -386,9 +367,7 @@ impl History {
     /// Unpinned history, newest first. Empty when history is off or still locked.
     #[cfg(any(windows, test))]
     pub fn recent(&self, limit: usize) -> Vec<ClipSummary> {
-        let Ok(state) = self.lock() else {
-            return Vec::new();
-        };
+        let state = self.state();
         if !state.settings.enabled || state.cipher.is_none() {
             return Vec::new();
         }
@@ -398,7 +377,7 @@ impl History {
     }
 
     pub fn detail(&self, id: u64) -> Result<ClipDetail, String> {
-        let state = self.lock()?;
+        let state = self.state();
         let item = state
             .items
             .iter()
@@ -430,7 +409,7 @@ impl History {
     /// Files to drag a history item out as: a files item's own paths, an image as a PNG and text
     /// (or a link or color) as a .txt, both written into `dir`.
     pub fn drag_files(&self, id: u64, dir: &Path) -> Result<Vec<String>, String> {
-        let state = self.lock()?;
+        let state = self.state();
         let item = state
             .items
             .iter()
@@ -511,7 +490,7 @@ impl History {
     fn put(&self, what: Put<'_>) -> Result<i64, String> {
         match what {
             Put::Item { id, plain } => {
-                let mut state = self.lock()?;
+                let mut state = self.state();
                 let item = state
                     .items
                     .iter()
@@ -541,7 +520,7 @@ impl History {
                 if blank || text.len() > MAX_TEXT_BYTES {
                     return Err("Nothing to copy".into());
                 }
-                let mut state = self.lock()?;
+                let mut state = self.state();
                 let written =
                     self.write_own(&mut state, &Content::Text(text.to_string()), false)?;
                 let source = Some(("Zephyr".to_string(), "zephyr".to_string()));
@@ -620,9 +599,7 @@ impl History {
     /// Puts back what the clipboard held before a paste, unless something was copied since.
     fn restore(&self, previous: &Content, written: i64) {
         // Held across the write so the watcher can't record the restore before it's marked ours.
-        let Ok(mut state) = self.lock() else {
-            return;
-        };
+        let mut state = self.state();
         // Checked under the lock: a copy made while waiting for it stays.
         if self.platform.change_count() != written {
             return;
@@ -656,7 +633,7 @@ impl History {
     }
 
     pub fn set_pinned(&self, id: u64, pinned: bool) -> Result<(), String> {
-        let mut state = self.lock()?;
+        let mut state = self.state();
         let item = state
             .items
             .iter_mut()
@@ -668,7 +645,7 @@ impl History {
     }
 
     pub fn delete(&self, id: u64) -> Result<(), String> {
-        let mut state = self.lock()?;
+        let mut state = self.state();
         let _ = fs::remove_file(state.image_path(id));
         state.items.retain(|item| item.id != id);
         self.save(&state);
@@ -677,7 +654,7 @@ impl History {
 
     /// Clears history; pinned items stay unless `pinned_too`.
     pub fn clear(&self, pinned_too: bool) -> Result<usize, String> {
-        let mut state = self.lock()?;
+        let mut state = self.state();
         let doomed: Vec<u64> = state
             .items
             .iter()
@@ -695,13 +672,12 @@ impl History {
     /// Counts by kind, for the settings page.
     pub fn stats(&self) -> HashMap<&'static str, usize> {
         let mut counts = HashMap::new();
-        if let Ok(state) = self.lock() {
-            counts.insert("total", state.items.len());
-            counts.insert(
-                "pinned",
-                state.items.iter().filter(|item| item.pinned).count(),
-            );
-        }
+        let state = self.state();
+        counts.insert("total", state.items.len());
+        counts.insert(
+            "pinned",
+            state.items.iter().filter(|item| item.pinned).count(),
+        );
         counts
     }
 }

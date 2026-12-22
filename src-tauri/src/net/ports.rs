@@ -88,9 +88,7 @@ static SOCKETS: Mutex<Option<(Instant, Vec<Socket>)>> = Mutex::new(None);
 
 /// The sockets, read at most once per `FRESH_FOR`.
 fn sockets_cached() -> Vec<Socket> {
-    let Ok(mut cached) = SOCKETS.lock() else {
-        return imp::sockets();
-    };
+    let mut cached = lock(&SOCKETS);
     if let Some((at, sockets)) = cached.as_ref()
         && at.elapsed() < FRESH_FOR
     {

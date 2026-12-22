@@ -209,6 +209,20 @@ fn a_copy_is_listed_with_the_app_it_came_from() {
 }
 
 #[test]
+fn a_panic_partway_through_a_copy_leaves_history_working() {
+    let f = Fixture::new();
+    f.copy("before");
+    f.clipboard.crash_next_write();
+    let history = Arc::clone(&f.history);
+    let crashed = std::thread::spawn(move || history.copy_text("boom")).join();
+    assert!(crashed.is_err());
+    assert_eq!(f.history.list("", "all", 10).problem, None);
+    f.copy("after");
+    assert_eq!(f.titles(), ["after", "before"]);
+    assert_eq!(f.history.copy_text("again"), Ok(()));
+}
+
+#[test]
 fn links_and_colors_get_their_own_kinds() {
     let f = Fixture::new();
     for text in [

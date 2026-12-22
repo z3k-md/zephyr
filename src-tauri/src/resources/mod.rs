@@ -524,12 +524,12 @@ fn mark_windowed(rows: &mut [Row]) {
     // The window list is otherwise only read as the bar is summoned; while Resources is open
     // it's read again every few seconds, so a window opened meanwhile moves its app up.
     static LISTED: Mutex<Option<Instant>> = Mutex::new(None);
-    if let Ok(mut listed) = LISTED.lock()
-        && listed.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(5))
-    {
+    let mut listed = lock(&LISTED);
+    if listed.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(5)) {
         *listed = Some(Instant::now());
         crate::running::refresh();
     }
+    drop(listed);
     let programs: HashSet<String> = crate::running::all()
         .into_iter()
         .map(|window| window.exe.to_lowercase())
@@ -803,7 +803,7 @@ pub struct Battery {
 
 fn battery() -> Option<Battery> {
     static CACHE: Mutex<Option<(Instant, Option<Battery>)>> = Mutex::new(None);
-    let mut cache = CACHE.lock().ok()?;
+    let mut cache = lock(&CACHE);
     if let Some((at, battery)) = cache.as_ref()
         && at.elapsed().as_secs() < 30
     {
