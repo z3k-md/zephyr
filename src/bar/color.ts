@@ -327,12 +327,22 @@ function parseNum(token: string): Num | null {
   return { n, percent, none: false };
 }
 
+/** Alpha reads like lightness: 0–1, or a percent of that. Opaque when not given. */
 function alphaOf(token: string | null): number | null {
-  if (token === null) return 1;
-  const parsed = parseNum(token);
-  if (!parsed) return null;
-  const value = parsed.percent ? parsed.n / 100 : parsed.n;
-  return clamp(value, 0, 1);
+  return token === null ? 1 : oklchL(token);
+}
+
+/** The channels and alpha of a function whose alpha may come fourth, comma-style, rather
+ *  than after a slash; null unless there are three channels and one alpha at most. */
+function withAlpha(
+  parts: string[],
+  alphaToken: string | null
+): { channels: string[]; alphaToken: string | null } | null {
+  if (parts.length === 4) {
+    if (alphaToken !== null) return null;
+    return { channels: parts.slice(0, 3), alphaToken: parts[3] };
+  }
+  return parts.length === 3 ? { channels: parts, alphaToken } : null;
 }
 
 /** A percent, or a unitless number on the same 0–100 scale, as 0–1. */
@@ -343,38 +353,28 @@ function percentUnit(token: string): number | null {
 }
 
 function parseRgb(parts: string[], alphaToken: string | null, legacy: boolean): Rgba | null {
-  let channels = parts;
-  if (parts.length === 4) {
-    if (alphaToken !== null) return null;
-    alphaToken = parts[3];
-    channels = parts.slice(0, 3);
-  }
-  if (channels.length !== 3) return null;
-  const nums = channels.map(parseNum);
+  const split = withAlpha(parts, alphaToken);
+  if (!split) return null;
+  const nums = split.channels.map(parseNum);
   if (nums.some((num) => num === null)) return null;
   const values = nums as Num[];
   const specified = values.filter((num) => !num.none);
   if (legacy && specified.some((num) => num.percent) && specified.some((num) => !num.percent)) {
     return null;
   }
-  const a = alphaOf(alphaToken);
+  const a = alphaOf(split.alphaToken);
   if (a === null) return null;
   const [r, g, b] = values.map((num) => byte(num.percent ? (num.n / 100) * 255 : num.n));
   return { r, g, b, a };
 }
 
 function parseHsl(parts: string[], alphaToken: string | null): Rgba | null {
-  let channels = parts;
-  if (parts.length === 4) {
-    if (alphaToken !== null) return null;
-    alphaToken = parts[3];
-    channels = parts.slice(0, 3);
-  }
-  if (channels.length !== 3) return null;
-  const h = angle(channels[0]);
-  const s = percentUnit(channels[1]);
-  const l = percentUnit(channels[2]);
-  const a = alphaOf(alphaToken);
+  const split = withAlpha(parts, alphaToken);
+  if (!split) return null;
+  const h = angle(split.channels[0]);
+  const s = percentUnit(split.channels[1]);
+  const l = percentUnit(split.channels[2]);
+  const a = alphaOf(split.alphaToken);
   if (h === null || s === null || l === null || a === null) return null;
   const [r, g, b] = hslToRgb(h, s, l).map((channel) => byte(channel * 255));
   return { r, g, b, a };
@@ -431,9 +431,8 @@ function oklchL(token: string): number | null {
 
 /** Chroma: a number, or a percent where 100% is 0.4, as CSS defines it. */
 function oklchC(token: string): number | null {
-  const parsed = parseNum(token);
-  if (!parsed) return null;
-  return Math.max(0, parsed.percent ? (parsed.n / 100) * 0.4 : parsed.n);
+  const c = labAB(token);
+  return c === null ? null : Math.max(0, c);
 }
 
 /** OKLab a or b: a number, or a percent where 100% is 0.4. */
@@ -612,7 +611,7 @@ function formatOklch(rgba: Rgba): string {
 /** Digits rise until the text parses back to the same 8-bit channels. A short form
  *  (`#010101` as `hsl(0 0% 0%)`, `#0000fa` as a coarse oklch) is a different color. */
 function precise(rgba: Rgba, render: (digits: number) => string): string {
-  let text = render(1);
+  let text = '';
   for (let digits = 1; digits <= 10; digits++) {
     text = render(digits);
     const parsed = parseFunction(text);
@@ -655,13 +654,10 @@ function luminance(rgba: Rgba): number {
 
 function luminanceChannels(channels: [number, number, number]): number {
   return (
-    0.2126 * linearOf(channels[0]) + 0.7152 * linearOf(channels[1]) + 0.0722 * linearOf(channels[2])
+    0.2126 * srgbToLinear(channels[0] / 255) +
+    0.7152 * srgbToLinear(channels[1] / 255) +
+    0.0722 * srgbToLinear(channels[2] / 255)
   );
-}
-
-function linearOf(channel: number): number {
-  const s = channel / 255;
-  return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
 }
 
 function srgbToLinear(c: number): number {
