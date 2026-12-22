@@ -1,6 +1,6 @@
 <script setup lang="ts">
   import { vFit } from '../fit';
-  import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+  import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
   import {
     clipClear,
     clipCopy,
@@ -20,6 +20,7 @@
   import { MENU_HINTS, useActionMenu, type MenuAction } from '../components/actionMenu';
   import KeyHints from '../components/KeyHints.vue';
   import BackButton from './BackButton.vue';
+  import { useViewShown } from './viewShown';
 
   const props = defineProps<{ initialQuery: string }>();
   // `picked` means an item was pasted or copied, which ends the clipboard picker.
@@ -106,8 +107,13 @@
     return list;
   });
 
-  onMounted(async () => {
+  // Each time it comes on screen, the latest copies, including those made while the bar was
+  // hidden; the first time, then the search box.
+  let focused = false;
+  useViewShown(async () => {
     await refresh();
+    if (focused) return;
+    focused = true;
     await nextTick();
     inputEl.value?.focus();
   });
@@ -288,7 +294,7 @@
     return { text: '¶', link: '↗', color: '●', image: '▣', files: '▤' }[kind];
   }
 
-  defineExpose({ onKey, refresh, reopen });
+  defineExpose({ onKey, reopen });
 </script>
 
 <template>

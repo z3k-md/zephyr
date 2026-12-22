@@ -564,11 +564,7 @@
       void focusInput();
       return;
     }
-    if (place.open === 'view') {
-      // Copies made while the bar was hidden.
-      if (view.value === 'clip') void clipView.value?.refresh();
-      return;
-    }
+    if (place.open === 'view') return;
     if (place.open === 'workspace') {
       enter(place.id);
       return;
