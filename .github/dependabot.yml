@@ -33,6 +33,9 @@ updates:
       # versions in the build and the COM interfaces stop compiling.
       - dependency-name: windows-core
         update-types: [version-update:semver-major]
+      # Held with windows-core: tao, wry, tauri, cpal and sysinfo still require windows 0.62.
+      - dependency-name: windows
+        update-types: [version-update:semver-major]
 
   - package-ecosystem: bun
     directory: /
