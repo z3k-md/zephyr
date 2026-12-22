@@ -753,7 +753,7 @@ fn string_list(value: Option<&Value>, query: &str) -> Vec<String> {
     items
 }
 
-// What Enter takes for each text is tested with the ranking, in query.rs; these are the
+// What Enter takes for each text is tested with the ranking, in query/; these are the
 // rows around it.
 #[cfg(test)]
 mod tests {

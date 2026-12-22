@@ -4,7 +4,7 @@
 //! [`model::download`], which fetches the model files and the speech runtime. Logs record
 //! durations, sample counts and timings, never samples or text.
 //!
-//! [`Engine`] is [`Send`] so it can live on a worker thread. Load it on that thread and call
+//! [`Engine`] lives on a worker thread: load it on that thread and call
 //! [`Engine::transcribe`] from the same thread. [`model::download`] is synchronous and uses a
 //! blocking HTTP client, so it also belongs on a worker (`spawn_blocking`), not on Tauri's
 //! async runtime.

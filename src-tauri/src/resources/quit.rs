@@ -63,7 +63,7 @@ pub fn quit(name: &str, pids: &[u32], force: bool, helper: bool) -> Result<usize
     let targets = polite_targets(&pids, force);
     let mut failed = 0;
     for pid in &targets {
-        if !quit_one(*pid, force, name) {
+        if !quit_one(*pid, force) {
             failed += 1;
         }
     }
@@ -437,7 +437,7 @@ fn polite_targets(pids: &[u32], _force: bool) -> Vec<u32> {
 }
 
 #[cfg(target_os = "macos")]
-fn quit_one(pid: u32, force: bool, _name: &str) -> bool {
+fn quit_one(pid: u32, force: bool) -> bool {
     use objc2_app_kit::NSRunningApplication;
     let asked = objc2::rc::autoreleasepool(|_| {
         NSRunningApplication::runningApplicationWithProcessIdentifier(pid as i32).map(|app| {
@@ -463,12 +463,12 @@ fn quit_one(pid: u32, force: bool, _name: &str) -> bool {
 /// Windows: asking politely closes the program's windows, as their close buttons would. A
 /// force quit never comes here: `quit` hands it to `force_quit`.
 #[cfg(windows)]
-fn quit_one(pid: u32, _force: bool, _name: &str) -> bool {
+fn quit_one(pid: u32, _force: bool) -> bool {
     crate::running::close_process_windows(pid)
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-fn quit_one(pid: u32, force: bool, _name: &str) -> bool {
+fn quit_one(pid: u32, force: bool) -> bool {
     // SAFETY: kill only signals the pid.
     unsafe {
         libc::kill(
