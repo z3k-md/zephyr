@@ -3,6 +3,6 @@
 # build on rust-version, and nothing checks an older compiler. scripts/versions.test.mjs fails
 # Checks when the two differ.
 [toolchain]
-channel = "1.99.1"
+channel = "1.100.1"
 components = ["clippy", "rustfmt", "rust-src"] # rust-src for editors
 profile = "minimal"
