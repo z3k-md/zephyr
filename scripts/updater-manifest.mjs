@@ -7,7 +7,7 @@
 // DRY_RUN=1 to print the manifest without uploading. Nightlies also set VERSION (their tags
 // aren't versions), MANIFEST_NAME (nightly.json) and MANIFEST_RELEASE_ID, the fixed release
 // the manifest goes on.
-import { github, loadRelease, manifestFor, signedBundles } from './release-assets.mjs';
+import { github, loadRelease, manifestFor, releaseById, signedBundles } from './release-assets.mjs';
 
 const {
   GITHUB_REPOSITORY,
@@ -39,14 +39,10 @@ console.log(body);
 
 if (DRY_RUN) process.exit(0);
 
-const target =
+const { release: target, assets: targetAssets } =
   MANIFEST_RELEASE_ID === RELEASE_ID
-    ? release
-    : await (await github(`${repo}/releases/${MANIFEST_RELEASE_ID}`)).json();
-const targetAssets =
-  target === release
-    ? assets
-    : await (await github(`${repo}/releases/${MANIFEST_RELEASE_ID}/assets?per_page=100`)).json();
+    ? { release, assets }
+    : await releaseById(repo, MANIFEST_RELEASE_ID);
 const existing = targetAssets.find((asset) => asset.name === MANIFEST_NAME);
 if (existing) {
   await github(`${repo}/releases/assets/${existing.id}`, { method: 'DELETE' });

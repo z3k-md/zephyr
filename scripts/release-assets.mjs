@@ -30,6 +30,13 @@ export function releaseVersion(release, override) {
   return override || release.tag_name.replace(/^v/, '');
 }
 
+/** A release and its files, by id. `repo` is the repository's API path. */
+export async function releaseById(repo, id) {
+  const release = await (await github(`${repo}/releases/${id}`)).json();
+  const assets = await (await github(`${repo}/releases/${id}/assets?per_page=100`)).json();
+  return { release, assets };
+}
+
 /**
  * The release RELEASE_ID names in GITHUB_REPOSITORY, its files, its version and the API path of
  * the repository.
@@ -40,8 +47,7 @@ export async function loadRelease(env = process.env) {
     if (!value) throw new Error(`${name} is required`);
   }
   const repo = `/repos/${GITHUB_REPOSITORY}`;
-  const release = await (await github(`${repo}/releases/${RELEASE_ID}`)).json();
-  const assets = await (await github(`${repo}/releases/${RELEASE_ID}/assets?per_page=100`)).json();
+  const { release, assets } = await releaseById(repo, RELEASE_ID);
   return { repo, release, assets, version: releaseVersion(release, VERSION) };
 }
 
