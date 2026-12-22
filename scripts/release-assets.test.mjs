@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { installerFor, platformsFor, updaterLabel, withDownloads } from './release-assets.mjs';
+import {
+  downloadUrl,
+  installerFor,
+  manifestFor,
+  platformsFor,
+  releaseVersion,
+  updaterLabel,
+  withDownloads,
+} from './release-assets.mjs';
 
 // The files on the v2.10.0 release, as tauri-action named them.
 const V2_10_0 = [
@@ -12,14 +20,75 @@ const V2_10_0 = [
   'Zephyr_2.10.0_x64-setup.exe.sig',
 ];
 
+/** A manifest for a release with these files, each .sig holding "sig of <its name>". */
+function manifest(names, { required = [], tag = 'v2.10.0' } = {}) {
+  const signatures = new Map(names.map((name) => [name, `  sig of ${name}\n`]));
+  return manifestFor({
+    release: { tag_name: tag, body: 'notes' },
+    assets: names.map((name) => ({ name })),
+    signatures,
+    required,
+    version: '2.10.0',
+    repository: 'z3k-md/zephyr',
+    pubDate: '2026-01-01T00:00:00.000Z',
+  });
+}
+
 test('every platform the release requires has a signed bundle', () => {
-  // The same pairing updater-manifest.mjs does: a bundle counts once its .sig is uploaded.
-  const platforms = V2_10_0.filter((name) => name.endsWith('.sig'))
-    .map((sig) => sig.slice(0, -'.sig'.length))
-    .filter((bundle) => V2_10_0.includes(bundle))
-    .flatMap(platformsFor);
   // REQUIRED_PLATFORMS in release.yml.
-  assert.deepEqual(platforms.sort(), ['darwin-aarch64', 'windows-x86_64']);
+  const { platforms } = manifest(V2_10_0, { required: ['windows-x86_64', 'darwin-aarch64'] });
+  assert.deepEqual(Object.keys(platforms).sort(), ['darwin-aarch64', 'windows-x86_64']);
+});
+
+test('manifestFor: a native Mac bundle overrides the universal one', () => {
+  const { platforms } = manifest([
+    'Zephyr_2.10.0_aarch64.app.tar.gz',
+    'Zephyr_2.10.0_aarch64.app.tar.gz.sig',
+    'Zephyr_2.10.0_universal.app.tar.gz',
+    'Zephyr_2.10.0_universal.app.tar.gz.sig',
+  ]);
+  assert.equal(
+    platforms['darwin-aarch64'].signature,
+    'sig of Zephyr_2.10.0_aarch64.app.tar.gz.sig'
+  );
+  assert.equal(
+    platforms['darwin-x86_64'].signature,
+    'sig of Zephyr_2.10.0_universal.app.tar.gz.sig'
+  );
+});
+
+test('manifestFor: a missing required platform throws, naming it', () => {
+  assert.throws(
+    () => manifest(V2_10_0, { required: ['windows-x86_64', 'windows-aarch64', ''] }),
+    /release v2\.10\.0 has no signed bundle for windows-aarch64$/
+  );
+});
+
+test('manifestFor: a bundle without its .sig is left out', () => {
+  const { platforms } = manifest([
+    'Zephyr_2.10.0_x64-setup.exe',
+    'Zephyr_2.10.0_aarch64.app.tar.gz',
+    'Zephyr_2.10.0_aarch64.app.tar.gz.sig',
+  ]);
+  assert.deepEqual(Object.keys(platforms), ['darwin-aarch64']);
+});
+
+test('manifestFor: bundles link to the tag, never a draft path', () => {
+  const { platforms } = manifest(V2_10_0, { tag: 'nightly' });
+  for (const { url } of Object.values(platforms)) {
+    assert.match(url, /^https:\/\/github\.com\/z3k-md\/zephyr\/releases\/download\/nightly\//);
+    assert.doesNotMatch(url, /untagged/);
+  }
+  assert.equal(
+    downloadUrl('z3k-md/zephyr', 'v2.10.0', 'Zephyr 2.10.0.exe'),
+    'https://github.com/z3k-md/zephyr/releases/download/v2.10.0/Zephyr%202.10.0.exe'
+  );
+});
+
+test('releaseVersion: VERSION wins over the tag, which loses its v', () => {
+  assert.equal(releaseVersion({ tag_name: 'v2.10.0' }), '2.10.0');
+  assert.equal(releaseVersion({ tag_name: 'v2.10.0' }, ''), '2.10.0');
+  assert.equal(releaseVersion({ tag_name: 'nightly' }, '2.11.0-nightly.3'), '2.11.0-nightly.3');
 });
 
 test('platformsFor', () => {

@@ -7,49 +7,24 @@
 //
 // Env: GITHUB_TOKEN, GITHUB_REPOSITORY, RELEASE_ID, DRY_RUN=1 to print without changing
 // anything. Safe to run again on the same release.
-import { installerFor, updaterLabel, withDownloads } from './release-assets.mjs';
+import {
+  downloadUrl,
+  github,
+  installerFor,
+  loadRelease,
+  updaterLabel,
+  withDownloads,
+} from './release-assets.mjs';
 
-const API = 'https://api.github.com';
-// VERSION: for nightlies, whose tags aren't versions.
-const { GITHUB_TOKEN, GITHUB_REPOSITORY, RELEASE_ID, VERSION, DRY_RUN } = process.env;
+const { GITHUB_REPOSITORY, RELEASE_ID, DRY_RUN } = process.env;
 
-for (const [name, value] of Object.entries({ GITHUB_REPOSITORY, RELEASE_ID })) {
-  if (!value) throw new Error(`${name} is required`);
-}
-
-const headers = {
-  Accept: 'application/vnd.github+json',
-  'X-GitHub-Api-Version': '2022-11-28',
-  ...(GITHUB_TOKEN ? { Authorization: `Bearer ${GITHUB_TOKEN}` } : {}),
-};
-
-async function github(path, init = {}) {
-  const response = await fetch(`${API}${path}`, {
-    ...init,
-    headers: { ...headers, ...init.headers },
-  });
-  if (!response.ok) {
-    throw new Error(
-      `${init.method ?? 'GET'} ${path} failed: ${response.status} ${await response.text()}`
-    );
-  }
-  return response;
-}
-
-const repo = `/repos/${GITHUB_REPOSITORY}`;
-const release = await (await github(`${repo}/releases/${RELEASE_ID}`)).json();
-const version = VERSION || release.tag_name.replace(/^v/, '');
-const assets = await (await github(`${repo}/releases/${RELEASE_ID}/assets?per_page=100`)).json();
+const { repo, release, assets, version } = await loadRelease();
 
 const links = [];
 for (const asset of assets) {
   const installer = installerFor(asset.name, version);
   const label = installer?.label ?? updaterLabel(asset.name);
-  // Built from the tag: a draft's browser_download_url names an "untagged-…" path that 404s
-  // once the release is published.
-  const url = `https://github.com/${GITHUB_REPOSITORY}/releases/download/${encodeURIComponent(
-    release.tag_name
-  )}/${encodeURIComponent(asset.name)}`;
+  const url = downloadUrl(GITHUB_REPOSITORY, release.tag_name, asset.name);
   if (installer) links.push({ ...installer, url });
   if (!label || asset.label === label) continue;
   console.log(`${asset.name} -> ${label}`);

@@ -1,6 +1,59 @@
-// What each file Tauri uploads to a release is, by its name. updater-manifest.mjs and
-// release-downloads.mjs read the names through these; release-assets.test.mjs pins them to
-// real release file names, so a change in Tauri's naming fails Checks instead of a release.
+// What each file Tauri uploads to a release is, by its name, and the GitHub calls that read a
+// release. updater-manifest.mjs and release-downloads.mjs go through these;
+// release-assets.test.mjs pins them to real release file names, so a change in Tauri's naming
+// fails Checks instead of a release.
+
+const API = 'https://api.github.com';
+
+/** A GitHub request that throws on a failed response. `path` is an API path or a full URL. */
+export async function github(path, init = {}) {
+  const { GITHUB_TOKEN } = process.env;
+  const response = await fetch(path.startsWith('https://') ? path : `${API}${path}`, {
+    ...init,
+    headers: {
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      ...(GITHUB_TOKEN ? { Authorization: `Bearer ${GITHUB_TOKEN}` } : {}),
+      ...init.headers,
+    },
+  });
+  if (!response.ok) {
+    throw new Error(
+      `${init.method ?? 'GET'} ${path} failed: ${response.status} ${await response.text()}`
+    );
+  }
+  return response;
+}
+
+/** The version a release is for: VERSION when set (nightly tags aren't versions), else its tag. */
+export function releaseVersion(release, override) {
+  return override || release.tag_name.replace(/^v/, '');
+}
+
+/**
+ * The release RELEASE_ID names in GITHUB_REPOSITORY, its files, its version and the API path of
+ * the repository.
+ */
+export async function loadRelease(env = process.env) {
+  const { GITHUB_REPOSITORY, RELEASE_ID, VERSION } = env;
+  for (const [name, value] of Object.entries({ GITHUB_REPOSITORY, RELEASE_ID })) {
+    if (!value) throw new Error(`${name} is required`);
+  }
+  const repo = `/repos/${GITHUB_REPOSITORY}`;
+  const release = await (await github(`${repo}/releases/${RELEASE_ID}`)).json();
+  const assets = await (await github(`${repo}/releases/${RELEASE_ID}/assets?per_page=100`)).json();
+  return { repo, release, assets, version: releaseVersion(release, VERSION) };
+}
+
+/**
+ * Where a release file downloads from once the release is published. Built from the tag: a
+ * draft's browser_download_url names an "untagged-…" path that 404s after publishing.
+ */
+export function downloadUrl(repository, tag, name) {
+  return `https://github.com/${repository}/releases/download/${encodeURIComponent(
+    tag
+  )}/${encodeURIComponent(name)}`;
+}
 
 const MAC_ARCHES = { universal: ['aarch64', 'x86_64'], aarch64: ['aarch64'], x64: ['x86_64'] };
 const WINDOWS_ARCHES = { x64: 'x86_64', arm64: 'aarch64', x86: 'i686' };
@@ -12,6 +65,46 @@ export function platformsFor(name) {
   const windows = name.match(/_(x64|arm64|x86)-setup\.exe$/);
   if (windows) return [`windows-${WINDOWS_ARCHES[windows[1]]}`];
   return [];
+}
+
+/**
+ * The updater bundles whose .sig is uploaded too, each with its signature file. Universal ones
+ * come first so a native build for the same architecture overwrites them.
+ */
+export function signedBundles(assets) {
+  const byName = new Map(assets.map((asset) => [asset.name, asset]));
+  return assets
+    .filter((asset) => asset.name.endsWith('.sig'))
+    .sort((a, b) => Number(b.name.includes('_universal')) - Number(a.name.includes('_universal')))
+    .map((sig) => ({ sig, bundle: byName.get(sig.name.slice(0, -'.sig'.length)) }))
+    .filter(({ bundle }) => bundle && platformsFor(bundle.name).length > 0);
+}
+
+/**
+ * The updater's manifest for a release. `signatures` maps each signature file's name to its
+ * text; it throws when a platform in `required` has no signed bundle.
+ */
+export function manifestFor({
+  release,
+  assets,
+  signatures,
+  required,
+  version,
+  repository,
+  pubDate = new Date().toISOString(),
+}) {
+  const platforms = {};
+  for (const { sig, bundle } of signedBundles(assets)) {
+    const url = downloadUrl(repository, release.tag_name, bundle.name);
+    for (const key of platformsFor(bundle.name)) {
+      platforms[key] = { signature: signatures.get(sig.name).trim(), url };
+    }
+  }
+  const missing = required.filter((key) => key && !platforms[key]);
+  if (missing.length > 0) {
+    throw new Error(`release ${release.tag_name} has no signed bundle for ${missing.join(', ')}`);
+  }
+  return { version, notes: release.body ?? '', pub_date: pubDate, platforms };
 }
 
 const MAC_CHIPS = {
