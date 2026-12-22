@@ -147,18 +147,16 @@ fn force_outcome(
             _ => Ok(ended),
         };
     }
-    let (some, it) = if ended > 0 {
-        (
-            format!("Ended {ended} of {name}'s processes, but {denied} more"),
-            if denied == 1 { "it" } else { "them" },
-        )
+    let some = if ended > 0 {
+        format!("Ended {ended} of {name}'s processes, but {denied} more")
     } else {
-        (name.to_string(), "it")
+        name.to_string()
     };
-    let (runs, needs, is) = if it == "it" {
-        ("runs", "needs", "is")
+    let plural = ended > 0 && denied != 1;
+    let (it, runs, needs, is) = if plural {
+        ("them", "run", "need", "are")
     } else {
-        ("run", "need", "are")
+        ("it", "runs", "needs", "is")
     };
     Err(match (helper, failed) {
         (_, Some(err)) => {
