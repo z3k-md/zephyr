@@ -1217,20 +1217,27 @@ fn gen_yearly(start: DateTime, hard_end: DateTime, rule: &Rule, when: &When) -> 
     let mut out = Vec::new();
     let mut seen = 0u32;
     let mut year = i32::from(start.year());
+    // A year's weeks are its own, so its first can start in the December before it.
+    let by_week = rule.by_month.is_empty() && !rule.by_week_no.is_empty();
+    let last = i32::from(hard_end.year()) + i32::from(by_week);
     let mut guard = 0i32;
-    while year <= i32::from(hard_end.year()) && guard < 500 {
+    while year <= last && guard < 500 {
         guard += 1;
         let Ok(this) = i16::try_from(year) else {
             break;
         };
-        let months = if rule.by_month.is_empty() {
-            vec![start.month()]
-        } else {
-            rule.by_month.clone()
-        };
         let mut batch = Vec::new();
-        for month in months {
-            batch.extend(month_times(this, month, start, rule));
+        if by_week {
+            batch.extend(week_no_times(this, start, rule));
+        } else {
+            let months = if rule.by_month.is_empty() {
+                vec![start.month()]
+            } else {
+                rule.by_month.clone()
+            };
+            for month in months {
+                batch.extend(month_times(this, month, start, rule));
+            }
         }
         batch.sort();
         batch.dedup();
@@ -1241,6 +1248,36 @@ fn gen_yearly(start: DateTime, hard_end: DateTime, rule: &Rule, when: &When) -> 
         year += rule.interval as i32;
     }
     out
+}
+
+/// The days of the year's weeks that BYWEEKNO names. Without a day to pick, each week gives
+/// DTSTART's weekday.
+fn week_no_times(year: i16, start: DateTime, rule: &Rule) -> Vec<DateTime> {
+    let Some(first) = week1_start(year, rule.wkst) else {
+        return Vec::new();
+    };
+    let Some(total) = weeks_in_year(year.into(), rule.wkst) else {
+        return Vec::new();
+    };
+    let any_day =
+        !rule.by_day.is_empty() || !rule.by_month_day.is_empty() || !rule.by_year_day.is_empty();
+    let mut batch = Vec::new();
+    for want in &rule.by_week_no {
+        let number = if *want > 0 { *want } else { total + *want + 1 };
+        if !(1..=total).contains(&number) {
+            continue;
+        }
+        for day in 0..7 {
+            let Some(date) = add_days(first, i64::from(number - 1) * 7 + day) else {
+                continue;
+            };
+            let time = date.to_datetime(start.time());
+            if (any_day || date.weekday() == start.weekday()) && occurrence_ok(time, rule) {
+                batch.push(time);
+            }
+        }
+    }
+    batch
 }
 
 fn month_ok_month(month: i8, rule: &Rule) -> bool {
@@ -2306,7 +2343,6 @@ END:VCALENDAR\n";
             "UID:d\nDTSTART;VALUE=DATE:20261101\nDTEND;VALUE=DATE:20261102\nRRULE:FREQ=DAILY;COUNT=4\nEXDATE;VALUE=DATE:20261103\nSUMMARY:Day\n",
             "UID:h\nDTSTART:20250101T000000Z\nDURATION:PT10M\nRRULE:FREQ=HOURLY;INTERVAL=7;COUNT=3000\nSUMMARY:Hourly\n",
             "UID:y\nDTSTART:20201101T150000Z\nDURATION:PT1H\nRRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1TU\nSUMMARY:Yearly\n",
-            // Only DTSTART's month is expanded, so week 45 never comes round.
             "UID:n\nDTSTART:20260105T150000Z\nDURATION:PT1H\nRRULE:FREQ=YEARLY;BYWEEKNO=45;BYDAY=WE\nSUMMARY:Weekno\n",
             "UID:m\nDTSTART:20260131T150000Z\nDURATION:PT1H\nRRULE:FREQ=MONTHLY;BYMONTHDAY=-28\nSUMMARY:Monthday\n",
         ]);
@@ -2351,8 +2387,46 @@ END:VCALENDAR\n";
                     zoned(&tokyo, 2026, 11, 3, 9, 0, 0).as_millisecond(),
                     ""
                 ),
+                ("Weekno", utc(2026, 11, 4, 15, 0, 0).as_millisecond(), ""),
                 ("Yearly", utc(2026, 11, 3, 15, 0, 0).as_millisecond(), ""),
             ]
+        );
+    }
+
+    #[test]
+    fn a_yearly_week_number_counts_the_years_own_weeks() {
+        let starts = |ics: &str, now: Timestamp| -> Vec<i64> {
+            parse_in(ics, None, now, &TimeZone::UTC)
+                .iter()
+                .map(|event| event.start_ms)
+                .collect()
+        };
+        let may = feed(&[
+            "UID:a\nDTSTART:20240101T090000Z\nDURATION:PT1H\nRRULE:FREQ=YEARLY;BYWEEKNO=20;BYDAY=MO\nSUMMARY:A\n",
+        ]);
+        assert_eq!(
+            starts(&may, utc(2026, 5, 11, 12, 0, 0)),
+            [utc(2026, 5, 11, 9, 0, 0).as_millisecond()]
+        );
+        // 2026's first week starts in December 2025, and its last one is week 53.
+        let edges = feed(&[
+            "UID:b\nDTSTART:20250106T090000Z\nDURATION:PT1H\nRRULE:FREQ=YEARLY;BYWEEKNO=1,-1;BYDAY=MO\nSUMMARY:B\n",
+        ]);
+        assert_eq!(
+            starts(&edges, utc(2025, 12, 29, 12, 0, 0)),
+            [utc(2025, 12, 29, 9, 0, 0).as_millisecond()]
+        );
+        assert_eq!(
+            starts(&edges, utc(2026, 12, 28, 12, 0, 0)),
+            [utc(2026, 12, 28, 9, 0, 0).as_millisecond()]
+        );
+        // Weeks starting on Sunday: 2026's first is the one starting 4 January.
+        let sunday = feed(&[
+            "UID:c\nDTSTART:20240101T090000Z\nDURATION:PT1H\nRRULE:FREQ=YEARLY;BYWEEKNO=20;BYDAY=SA;WKST=SU\nSUMMARY:C\n",
+        ]);
+        assert_eq!(
+            starts(&sunday, utc(2026, 5, 23, 12, 0, 0)),
+            [utc(2026, 5, 23, 9, 0, 0).as_millisecond()]
         );
     }
 
