@@ -2,8 +2,7 @@
   "explorer.fileNesting.enabled": true,
   "explorer.fileNesting.patterns": {
     "vite.config.*": "vite.config.*, tsconfig.*",
-    "package.json": "bun.lock, package-lock.json, .gitignore, .prettierrc, .prettierignore, .releaserc.json",
-    "README.md": "TODO.md",
+    "package.json": "bun.lock, .gitignore, .prettierrc, .prettierignore, .releaserc.json",
     ".env": ".env.*"
   },
   "editor.formatOnSave": true,
