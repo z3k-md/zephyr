@@ -579,6 +579,33 @@ describe('what puts text in the bar', () => {
     expect(box()[1]).not.toBe('');
   });
 
+  it.each(['!type', '!f !type'])(
+    'a zephyr:// link (bar-input) stays link text until it is edited: %s',
+    (text) => {
+      const { entry, opened, box } = setup();
+      entry.enter(text, { link: true });
+      // Enter, and text that leaves the box as it was, are not edits.
+      expect(entry.submit()).toBeNull();
+      entry.enter(box()[1]!);
+      entry.enter(box()[1]!, { unscoped: true });
+      expect(entry.submit()).toBeNull();
+      expect(opened).toEqual([]);
+      // Once the user changes it, it is typed text.
+      entry.enter('!typ');
+      entry.enter('!type');
+      expect(entry.submit()).toEqual({ kind: 'view', id: 'typing', text: '' });
+    }
+  );
+
+  it('a zephyr:// link (bar-input): an alias it holds fires once the text is edited', () => {
+    const { entry, opened } = setup([binding('t', 'view:shell')]);
+    entry.enter('t', { link: true });
+    entry.enter('t');
+    expect(opened).toEqual([]);
+    entry.enter('t ');
+    expect(opened).toEqual([['shell', '']]);
+  });
+
   it('a hotkey (bar-open): a view opens without the text that was in the box', () => {
     const { entry, box, opened } = setup();
     entry.enter('git status');

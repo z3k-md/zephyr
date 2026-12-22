@@ -57,7 +57,8 @@ export interface Interpreter {
    * `unscoped` takes the bar out of its scope first, so `enter('', { unscoped: true })`
    * clears the bar and `enter(query.value, { unscoped: true })` only drops the scope.
    * `link` is text from a zephyr:// link, which nobody typed: it may enter a scope, but
-   * never fires an alias or opens a view, so it is searched or left in the box as text.
+   * never fires an alias or opens a view, so it is searched or left in the box as text. It
+   * stays link text until other text replaces it: the user's first edit.
    */
   enter(text: string, options?: { unscoped?: boolean; link?: boolean }): Became;
   /**
@@ -67,7 +68,8 @@ export interface Interpreter {
    */
   open(id: string, text?: string): void;
   /** Enter on `!sh`, `!shell` or `!type`: the view opens without the space that would open
-   *  it while typing. Null when the text is none of them, so Enter is the rows'. */
+   *  it while typing. Null when the text is none of them, or is a link's, so Enter is the
+   *  rows'. */
   submit(): Became | null;
   /** Resolves once the rows on screen are the ones for what is in the box. At once when
    *  they already are, or when the emoji grid answers instead. */
@@ -87,6 +89,8 @@ export function createInterpreter(bar: InterpreterPorts): Interpreter {
   );
   /** What the rows on screen were fetched for. */
   let shownFor: string | null = null;
+  /** The box holds a link's text, which the user hasn't edited yet. */
+  let linked = false;
   let waiting: (() => void)[] = [];
 
   const typed = () => scopedText(scope.value, query.value);
@@ -207,7 +211,9 @@ export function createInterpreter(bar: InterpreterPorts): Interpreter {
     const flat = flattenQueryNewlines(text);
     return settle(flat, () => {
       if (options.unscoped) scope.value = null;
-      return flat === query.value ? standing() : interpret(flat, !!options.link);
+      if (flat === query.value) return standing();
+      linked = !!options.link;
+      return interpret(flat, linked);
     });
   }
 
@@ -220,12 +226,14 @@ export function createInterpreter(bar: InterpreterPorts): Interpreter {
     settle('', () => {
       const had = text ?? query.value;
       query.value = '';
+      linked = false;
       if (id.startsWith('scope:')) enterScope(id.slice(6));
       else bar.open(id, handed(id, had));
     });
   }
 
   function submit(): Became | null {
+    if (linked) return null;
     const word = query.value.trim();
     const id = /^!(?:sh|shell)$/i.test(word) ? 'shell' : /^!type$/i.test(word) ? 'typing' : null;
     return id ? settle('', () => view(id, '')) : null;
