@@ -442,6 +442,7 @@ mod tests {
             Some("2:30 PM BST")
         );
         assert_eq!(value("time in narnia"), None);
+        assert_eq!(value("time in factory"), None);
     }
 
     #[test]

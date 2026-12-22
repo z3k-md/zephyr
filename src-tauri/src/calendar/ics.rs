@@ -2280,6 +2280,7 @@ END:VCALENDAR\n";
         assert_eq!(at("america/new_york"), floating);
         assert_eq!(at("AMERICA/NEW_YORK"), floating);
         assert_eq!(at("Mars/Olympus_Mons"), floating);
+        assert_eq!(at("Factory"), floating);
     }
 
     #[test]
