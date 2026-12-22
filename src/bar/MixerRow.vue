@@ -5,27 +5,25 @@
   import { vTip } from '../tip';
   import { percent, type MixerLevel } from './mixer';
 
-  // One level in the mixer, in the Sound view and the bar's drawer alike: the icon, the name
-  // (with whatever the view puts under it), a slider to press or drag, the percent and mute.
-  defineProps<{ row: MixerLevel; selected: boolean; master: boolean }>();
-  defineEmits<{ slide: [PointerEvent]; wheel: [WheelEvent]; mute: []; hover: [] }>();
+  // One level in the bar's volume drawer: the icon, the name, a slider to press or drag, the
+  // percent and mute.
+  defineProps<{ row: MixerLevel; selected: boolean }>();
+  defineEmits<{ slide: [PointerEvent]; wheel: [WheelEvent]; mute: [] }>();
 </script>
 
 <template>
   <div
     class="sound-row"
-    :class="{ selected, muted: row.muted, master }"
+    :class="{ selected, muted: row.muted }"
     role="option"
     :aria-selected="selected"
     :aria-label="`${row.name}, ${row.muted ? 'muted' : `${percent(row.volume)}%`}`"
-    @mousemove="$emit('hover')"
     @wheel="$emit('wheel', $event)"
   >
     <SpeakerIcon v-if="row.key === 'master'" :volume="row.volume" :muted="row.muted" />
     <RowIcon v-else :icon="row.icon" :label="row.name" :size="20" />
     <span class="sound-name">
       {{ row.name }}
-      <slot />
     </span>
     <span
       class="sound-slider"

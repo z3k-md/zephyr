@@ -84,7 +84,6 @@
         :key="row.key"
         :row="row"
         :selected="row.key === shown.key"
-        :master="false"
         @wheel="wheel(row, $event)"
         @slide="startSlide(row, $event)"
         @mute="toggleMute(row)"
