@@ -26,6 +26,13 @@ impl Ping {
     }
 }
 
+/// A probe that was sent: its time, or none when nothing came back.
+impl From<Option<f32>> for Ping {
+    fn from(ms: Option<f32>) -> Self {
+        ms.map_or(Ping::Lost, Ping::Ms)
+    }
+}
+
 /// A tick after more than a few seconds (the computer asleep): a gap, not loss.
 pub const GAP: u8 = 1;
 /// The network changed (another router): latency starts a new baseline here.

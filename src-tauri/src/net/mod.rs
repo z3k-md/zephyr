@@ -123,10 +123,7 @@ fn run() {
         (tick, router.ping(ip, TIMEOUT))
     });
     let (dns_jobs, dns_answers) = worker("net-dns", |server: Ipv4Addr| {
-        match platform::dns_rtt(server, DNS_TIMEOUT) {
-            Some(ms) => Ping::Ms(ms),
-            None => Ping::Lost,
-        }
+        Ping::from(platform::dns_rtt(server, DNS_TIMEOUT))
     });
     let mut route_watch = platform::RouteWatch::new();
     let mut tick = 0u64;
@@ -134,11 +131,7 @@ fn run() {
     let mut dns: Option<Ipv4Addr> = None;
     let mut reread: Option<Instant> = None;
     let mut last_tick: Option<Instant> = None;
-    // Internet probes lost in a row, until when ICMP is swapped for a TCP connect (some
-    // networks drop ICMP past the router), and until when 8.8.8.8 stands in for 1.1.1.1.
-    let mut lost_in_a_row = 0u32;
-    let mut tcp_until: Option<Instant> = None;
-    let mut second_until: Option<Instant> = None;
+    let mut probe = Probe::default();
     loop {
         if !enabled() {
             last_tick = None;
@@ -162,9 +155,7 @@ fn run() {
                 let next = platform::route();
                 if next.gateway != route.gateway && route.online {
                     flags |= metrics::NET_CHANGE;
-                    lost_in_a_row = 0;
-                    tcp_until = None;
-                    second_until = None;
+                    probe = Probe::default();
                     ip::forget_public();
                 }
                 route = next;
@@ -195,78 +186,32 @@ fn run() {
         if !route.online {
             sample.flags |= metrics::OFFLINE;
         } else {
-            let now = Instant::now();
-            // While ICMP seems blocked past the router, a TCP connect times the internet
-            // instead, with ICMP tried again once a minute.
-            let retry_icmp = tcp_until.is_some_and(|until| now >= until);
-            let use_tcp = tcp_until.is_some() && !retry_icmp;
-            let target = if second_until.is_some_and(|until| now < until) {
-                SECOND_OPINION
-            } else {
-                INTERNET
-            };
             if read_now && let Some(server) = dns {
                 let _ = dns_jobs.send(server);
             }
             let asked_router = route
                 .gateway
                 .is_some_and(|ip| router_jobs.send((tick, ip)).is_ok());
-            let internet_ping = if use_tcp {
-                platform::tcp_rtt(target, TIMEOUT)
-            } else {
-                internet.ping(target, TIMEOUT)
-            };
-            let router_ping = asked_router.then(|| answer_for(&router_answers, tick));
-            sample.router = outcome(router_ping);
-            if let Some(ping) = dns_answers.try_iter().last() {
-                sample.dns = ping;
-            }
-            let mut internet_ping = internet_ping;
-            let mut forgive = 0;
-            if retry_icmp {
-                if internet_ping.is_some() {
-                    tcp_until = None;
-                } else {
-                    // Still blocked: back to TCP for another minute, and this tick by TCP too.
-                    tcp_until = Some(now + Duration::from_secs(60));
-                    internet_ping = platform::tcp_rtt(target, TIMEOUT);
-                    sample.flags |= metrics::FALLBACK;
-                }
-            } else if use_tcp {
-                sample.flags |= metrics::FALLBACK;
-            }
-            if internet_ping.is_some() {
-                lost_in_a_row = 0;
-            } else if !use_tcp {
-                lost_in_a_row += 1;
-                // 1.1.1.1 alone may be the one not answering: ask 8.8.8.8, and if it answers,
-                // ping it for five minutes and don't count 1.1.1.1's silence as loss.
-                if lost_in_a_row == 3 && target == INTERNET {
-                    internet_ping = internet.ping(SECOND_OPINION, TIMEOUT);
-                    if internet_ping.is_some() {
-                        second_until = Some(now + Duration::from_secs(300));
-                        forgive = 2;
-                        lost_in_a_row = 0;
+            let Probed {
+                router,
+                internet: internet_ping,
+                flags,
+                forgive,
+            } = probe.step(
+                Instant::now(),
+                || {
+                    let router = outcome(asked_router.then(|| answer_for(&router_answers, tick)));
+                    if let Some(ping) = dns_answers.try_iter().last() {
+                        sample.dns = ping;
                     }
-                }
-                // Ten in a row while the router answers: if a TCP connect gets through, the
-                // network drops ICMP past the router, which isn't loss.
-                if lost_in_a_row >= 10
-                    && lost_in_a_row.is_multiple_of(10)
-                    && sample.router.ms().is_some()
-                    && let Some(ms) = platform::tcp_rtt(target, TIMEOUT)
-                {
-                    internet_ping = Some(ms);
-                    tcp_until = Some(now + Duration::from_secs(60));
-                    sample.flags |= metrics::FALLBACK;
-                    forgive = lost_in_a_row as usize - 1;
-                    lost_in_a_row = 0;
-                }
-            }
-            sample.internet = match internet_ping {
-                Some(ms) => Ping::Ms(ms),
-                None => Ping::Lost,
-            };
+                    router
+                },
+                |ip| internet.ping(ip, TIMEOUT),
+                |ip| platform::tcp_rtt(ip, TIMEOUT),
+            );
+            sample.router = router;
+            sample.internet = internet_ping;
+            sample.flags |= flags;
             if forgive > 0
                 && let Ok(mut guard) = monitor().lock()
                 && let Some(state) = guard.as_mut()
@@ -292,6 +237,97 @@ fn run() {
 
         if let Some(wait) = TICK.checked_sub(started.elapsed()) {
             std::thread::sleep(wait);
+        }
+    }
+}
+
+/// How the internet is probed: internet probes lost in a row, until when ICMP is swapped for
+/// a TCP connect (some networks drop ICMP past the router), and until when 8.8.8.8 stands in
+/// for 1.1.1.1. A new network starts afresh.
+#[derive(Default)]
+struct Probe {
+    lost_in_a_row: u32,
+    tcp_until: Option<Instant>,
+    second_until: Option<Instant>,
+}
+
+/// One tick's probes: the hops, the sample's flags, and how many earlier internet losses
+/// turned out not to be loss.
+struct Probed {
+    router: Ping,
+    internet: Ping,
+    flags: u8,
+    forgive: usize,
+}
+
+impl Probe {
+    /// Pings the internet with `icmp` or `tcp`, and while that's under way waits on `router`
+    /// for the router's answer.
+    fn step(
+        &mut self,
+        now: Instant,
+        router: impl FnOnce() -> Ping,
+        mut icmp: impl FnMut(Ipv4Addr) -> Option<f32>,
+        mut tcp: impl FnMut(Ipv4Addr) -> Option<f32>,
+    ) -> Probed {
+        // While ICMP seems blocked past the router, a TCP connect times the internet
+        // instead, with ICMP tried again once a minute.
+        let retry_icmp = self.tcp_until.is_some_and(|until| now >= until);
+        let use_tcp = self.tcp_until.is_some() && !retry_icmp;
+        let target = if self.second_until.is_some_and(|until| now < until) {
+            SECOND_OPINION
+        } else {
+            INTERNET
+        };
+        let mut ping = if use_tcp { tcp(target) } else { icmp(target) };
+        let router = router();
+        let mut flags = 0;
+        let mut forgive = 0;
+        if retry_icmp {
+            if ping.is_some() {
+                self.tcp_until = None;
+            } else {
+                // Still blocked: back to TCP for another minute, and this tick by TCP too.
+                self.tcp_until = Some(now + Duration::from_secs(60));
+                ping = tcp(target);
+                flags |= metrics::FALLBACK;
+            }
+        } else if use_tcp {
+            flags |= metrics::FALLBACK;
+        }
+        if ping.is_some() {
+            self.lost_in_a_row = 0;
+        } else if !use_tcp {
+            self.lost_in_a_row += 1;
+            // 1.1.1.1 alone may be the one not answering: ask 8.8.8.8, and if it answers,
+            // ping it for five minutes and don't count 1.1.1.1's silence as loss.
+            if self.lost_in_a_row == 3 && target == INTERNET {
+                ping = icmp(SECOND_OPINION);
+                if ping.is_some() {
+                    self.second_until = Some(now + Duration::from_secs(300));
+                    forgive = 2;
+                    self.lost_in_a_row = 0;
+                }
+            }
+            // Ten in a row while the router answers: if a TCP connect gets through, the
+            // network drops ICMP past the router, which isn't loss.
+            if self.lost_in_a_row >= 10
+                && self.lost_in_a_row.is_multiple_of(10)
+                && router.ms().is_some()
+                && let Some(ms) = tcp(target)
+            {
+                ping = Some(ms);
+                self.tcp_until = Some(now + Duration::from_secs(60));
+                flags |= metrics::FALLBACK;
+                forgive = self.lost_in_a_row as usize - 1;
+                self.lost_in_a_row = 0;
+            }
+        }
+        Probed {
+            router,
+            internet: ping.into(),
+            flags,
+            forgive,
         }
     }
 }
@@ -549,11 +585,7 @@ fn answer_for(answers: &mpsc::Receiver<(u64, Option<f32>)>, tick: u64) -> Option
 }
 
 fn outcome(ping: Option<Option<f32>>) -> Ping {
-    match ping {
-        None => Ping::Skipped,
-        Some(Some(ms)) => Ping::Ms(ms),
-        Some(None) => Ping::Lost,
-    }
+    ping.map_or(Ping::Skipped, Ping::from)
 }
 
 #[cfg(test)]
@@ -588,6 +620,103 @@ mod tests {
         state.samples.push_back(sample);
         update_alert(state, sample.at);
         state.alert
+    }
+
+    /// One tick of `probe` at `at` seconds, with ICMP and TCP answering as told; says what
+    /// came of it and which probes went out.
+    fn probe_at(
+        probe: &mut Probe,
+        start: Instant,
+        at: u64,
+        router: Ping,
+        icmp: impl Fn(Ipv4Addr) -> Option<f32>,
+        tcp: impl Fn(Ipv4Addr) -> Option<f32>,
+    ) -> (Probed, Vec<String>) {
+        let sent = std::cell::RefCell::new(Vec::new());
+        let probed = probe.step(
+            start + Duration::from_secs(at),
+            || router,
+            |ip| {
+                sent.borrow_mut().push(format!("icmp {ip}"));
+                icmp(ip)
+            },
+            |ip| {
+                sent.borrow_mut().push(format!("tcp {ip}"));
+                tcp(ip)
+            },
+        );
+        (probed, sent.into_inner())
+    }
+
+    #[test]
+    fn a_silent_1_1_1_1_hands_over_to_8_8_8_8_for_five_minutes() {
+        let (mut probe, start) = (Probe::default(), Instant::now());
+        let only_google = |ip: Ipv4Addr| (ip == SECOND_OPINION).then_some(15.0);
+        let none = |_| None;
+        for at in 0..2 {
+            let (probed, sent) = probe_at(&mut probe, start, at, Ping::Ms(2.0), only_google, none);
+            assert_eq!((probed.internet, probed.forgive), (Ping::Lost, 0));
+            assert_eq!(sent, ["icmp 1.1.1.1"]);
+        }
+        let (probed, sent) = probe_at(&mut probe, start, 2, Ping::Ms(2.0), only_google, none);
+        assert_eq!((probed.internet, probed.forgive), (Ping::Ms(15.0), 2));
+        assert_eq!(sent, ["icmp 1.1.1.1", "icmp 8.8.8.8"]);
+        let (_, sent) = probe_at(&mut probe, start, 301, Ping::Ms(2.0), only_google, none);
+        assert_eq!(sent, ["icmp 8.8.8.8"]);
+        let (_, sent) = probe_at(&mut probe, start, 302, Ping::Ms(2.0), only_google, none);
+        assert_eq!(sent, ["icmp 1.1.1.1"]);
+    }
+
+    #[test]
+    fn icmp_blocked_past_the_router_falls_back_to_tcp_for_a_minute() {
+        let (mut probe, start) = (Probe::default(), Instant::now());
+        let tcp = |_| Some(30.0);
+        for at in 0..9 {
+            let (probed, _) = probe_at(&mut probe, start, at, Ping::Ms(2.0), |_| None, tcp);
+            assert_eq!(probed.internet, Ping::Lost);
+        }
+        let (probed, sent) = probe_at(&mut probe, start, 9, Ping::Ms(2.0), |_| None, tcp);
+        assert_eq!(probed.internet, Ping::Ms(30.0));
+        assert_eq!(probed.flags, metrics::FALLBACK);
+        assert_eq!(probed.forgive, 9);
+        assert_eq!(sent, ["icmp 1.1.1.1", "tcp 1.1.1.1"]);
+        // The next minute goes by TCP.
+        let (probed, sent) = probe_at(&mut probe, start, 68, Ping::Ms(2.0), |_| None, tcp);
+        assert_eq!(
+            (probed.internet, probed.flags),
+            (Ping::Ms(30.0), metrics::FALLBACK)
+        );
+        assert_eq!(sent, ["tcp 1.1.1.1"]);
+        // Then ICMP is tried again; still blocked, back to TCP for this tick and a minute more.
+        let (probed, sent) = probe_at(&mut probe, start, 69, Ping::Ms(2.0), |_| None, tcp);
+        assert_eq!(
+            (probed.internet, probed.flags),
+            (Ping::Ms(30.0), metrics::FALLBACK)
+        );
+        assert_eq!(sent, ["icmp 1.1.1.1", "tcp 1.1.1.1"]);
+        let (_, sent) = probe_at(&mut probe, start, 128, Ping::Ms(2.0), |_| None, tcp);
+        assert_eq!(sent, ["tcp 1.1.1.1"]);
+        // ICMP answering again ends the fallback.
+        let icmp = |_| Some(20.0);
+        let (probed, sent) = probe_at(&mut probe, start, 129, Ping::Ms(2.0), icmp, tcp);
+        assert_eq!((probed.internet, probed.flags), (Ping::Ms(20.0), 0));
+        assert_eq!(sent, ["icmp 1.1.1.1"]);
+        let (_, sent) = probe_at(&mut probe, start, 130, Ping::Ms(2.0), icmp, tcp);
+        assert_eq!(sent, ["icmp 1.1.1.1"]);
+    }
+
+    #[test]
+    fn losses_while_the_router_is_down_are_never_forgiven() {
+        let (mut probe, start) = (Probe::default(), Instant::now());
+        for at in 0..30 {
+            let (probed, sent) =
+                probe_at(&mut probe, start, at, Ping::Lost, |_| None, |_| Some(30.0));
+            assert_eq!(
+                (probed.internet, probed.flags, probed.forgive),
+                (Ping::Lost, 0, 0)
+            );
+            assert!(sent.iter().all(|probe| probe.starts_with("icmp")));
+        }
     }
 
     #[test]
