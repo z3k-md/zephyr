@@ -4,9 +4,9 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
-use chrono_tz::Tz;
 use futures_util::StreamExt;
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::feeds::{SECRET_SERVICE, normalize_feed_url, owner_email};
@@ -82,7 +82,7 @@ impl Host for Live {
             .ok_or_else(|| "The calendar link is missing".to_string())?;
         let ics = tauri::async_runtime::block_on(fetch_ics(&url))?;
         let (now, zone) = local_clock();
-        parse_events(&ics, owner.as_deref(), now, zone)
+        parse_events(&ics, owner.as_deref(), now, &zone)
     }
 
     fn emit(&self, agenda: &Agenda) {
@@ -90,16 +90,16 @@ impl Host for Live {
     }
 }
 
-fn local_clock() -> (DateTime<Utc>, Tz) {
-    (Utc::now(), local_zone())
+fn local_clock() -> (Timestamp, TimeZone) {
+    (Timestamp::now(), local_zone())
 }
 
 /// The machine's zone. Floating times use the offset in effect on their own date.
-fn local_zone() -> Tz {
-    iana_time_zone::get_timezone()
+fn local_zone() -> TimeZone {
+    TimeZone::try_system()
         .ok()
-        .and_then(|name| name.parse().ok())
-        .unwrap_or(chrono_tz::UTC)
+        .and_then(|zone| zone.iana_name().and_then(crate::zones::named))
+        .unwrap_or(TimeZone::UTC)
 }
 
 async fn fetch_ics(url: &str) -> Result<String, String> {

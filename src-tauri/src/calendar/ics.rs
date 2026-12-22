@@ -1,24 +1,22 @@
 //! iCalendar text to the events in the window the bar shows: content lines, time zones,
 //! recurrence, overrides and cancellations.
 
-use chrono::{
-    DateTime, Datelike, Days, Duration as ChronoDuration, LocalResult, NaiveDate, NaiveDateTime,
-    NaiveTime, TimeZone, Timelike, Utc, Weekday,
-};
-use chrono_tz::Tz;
+use jiff::civil::{Date, DateTime, Time, Weekday};
+use jiff::tz::{AmbiguousOffset, Offset, TimeZone};
+use jiff::{SignedDuration, Span, Timestamp};
 
 use super::meeting::meeting_link;
 use super::{Event, strip_prefix_ignore_ascii};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stamp {
-    Instant(DateTime<Utc>),
-    Date(NaiveDate),
+    Instant(Timestamp),
+    Date(Date),
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum Anchor {
-    Zoned(Tz),
+    Zoned(TimeZone),
     Utc,
     Floating,
 }
@@ -86,18 +84,18 @@ struct RawEvent {
 }
 
 struct Window {
-    start: DateTime<Utc>,
-    end: DateTime<Utc>,
-    start_date: NaiveDate,
-    end_date: NaiveDate,
+    start: Timestamp,
+    end: Timestamp,
+    start_date: Date,
+    end_date: Date,
 }
 
 /// Events in the window around `now`. `owner`, when known, drops events that address declined.
 pub(super) fn parse_events(
     ics: &str,
     owner: Option<&str>,
-    now: DateTime<Utc>,
-    zone: Tz,
+    now: Timestamp,
+    zone: &TimeZone,
 ) -> Result<Vec<Event>, String> {
     if !looks_like_ics(ics) {
         return Err("That link isn't an iCal feed".into());
@@ -119,29 +117,45 @@ fn looks_like_ics(text: &str) -> bool {
     lower.contains("begin:vcalendar") || lower.contains("begin:vevent")
 }
 
-fn window_for(now: DateTime<Utc>, zone: Tz) -> Window {
-    let today = now.with_timezone(&zone).date_naive();
-    let start_date = today.checked_sub_days(Days::new(1)).unwrap_or(today);
-    let end_date = today.checked_add_days(Days::new(2)).unwrap_or(today);
+fn window_for(now: Timestamp, zone: &TimeZone) -> Window {
+    let today = zone.to_datetime(now).date();
+    let start_date = add_days(today, -1).unwrap_or(today);
+    let end_date = add_days(today, 2).unwrap_or(today);
     Window {
-        start: at_local(start_date, NaiveTime::MIN, zone).unwrap_or(now),
-        end: at_local(
-            end_date,
-            NaiveTime::from_hms_opt(23, 59, 59).unwrap_or(NaiveTime::MIN),
-            zone,
-        )
-        .unwrap_or(now),
+        start: earliest(zone, start_date.to_datetime(Time::MIN)).unwrap_or(now),
+        end: earliest(zone, end_date.to_datetime(Time::constant(23, 59, 59, 0))).unwrap_or(now),
         start_date,
         end_date,
     }
 }
 
-fn at_local(date: NaiveDate, time: NaiveTime, zone: Tz) -> Option<DateTime<Utc>> {
-    let naive = date.and_time(time);
-    match zone.from_local_datetime(&naive) {
-        LocalResult::Single(dt) | LocalResult::Ambiguous(dt, _) => Some(dt.with_timezone(&Utc)),
-        LocalResult::None => None,
-    }
+/// The moment a local time names; the earlier one when it happens twice.
+fn earliest(zone: &TimeZone, local: DateTime) -> Option<Timestamp> {
+    crate::zones::earliest(zone, local)
+}
+
+/// A local time read as UTC, held to the moments a timestamp can name.
+fn utc(local: DateTime) -> Timestamp {
+    Offset::UTC
+        .to_timestamp(local)
+        .unwrap_or(if local.year() > 0 {
+            Timestamp::MAX
+        } else {
+            Timestamp::MIN
+        })
+}
+
+fn ymd(year: i32, month: u32, day: u32) -> Option<Date> {
+    Date::new(
+        year.try_into().ok()?,
+        month.try_into().ok()?,
+        day.try_into().ok()?,
+    )
+    .ok()
+}
+
+fn add_days(date: Date, days: i64) -> Option<Date> {
+    date.checked_add(Span::new().try_days(days).ok()?).ok()
 }
 
 struct Group {
@@ -181,7 +195,7 @@ fn group_events(raws: Vec<RawEvent>) -> Vec<Group> {
     groups
 }
 
-fn read_events(ics: &str, owner: Option<&str>, zone: Tz) -> Vec<RawEvent> {
+fn read_events(ics: &str, owner: Option<&str>, zone: &TimeZone) -> Vec<RawEvent> {
     let mut events = Vec::new();
     for props in extract_vevents(ics) {
         if let Some(raw) = build_raw(&props, owner, zone) {
@@ -335,12 +349,12 @@ fn param<'a>(params: &'a [(String, String)], name: &str) -> Option<&'a str> {
         .map(|(_, value)| value.as_str())
 }
 
-fn build_raw(props: &[ContentLine], owner: Option<&str>, zone: Tz) -> Option<RawEvent> {
+fn build_raw(props: &[ContentLine], owner: Option<&str>, zone: &TimeZone) -> Option<RawEvent> {
     let start_prop = props
         .iter()
         .find(|(name, _, _)| name.eq_ignore_ascii_case("DTSTART"))?;
     let anchor = anchor_of(&start_prop.1, &start_prop.2);
-    let start = parse_stamp(&start_prop.2, &start_prop.1, anchor, zone)?;
+    let start = parse_stamp(&start_prop.2, &start_prop.1, &anchor, zone)?;
     let mut raw = RawEvent {
         uid: String::new(),
         summary: String::new(),
@@ -353,7 +367,7 @@ fn build_raw(props: &[ContentLine], owner: Option<&str>, zone: Tz) -> Option<Raw
         start,
         end: None,
         duration: None,
-        anchor,
+        anchor: anchor.clone(),
         rule: None,
         exdates: Vec::new(),
         rdates: Vec::new(),
@@ -363,7 +377,7 @@ fn build_raw(props: &[ContentLine], owner: Option<&str>, zone: Tz) -> Option<Raw
         if name.eq_ignore_ascii_case("DTSTART") {
             continue;
         } else if name.eq_ignore_ascii_case("DTEND") {
-            raw.end = parse_stamp(value, params, anchor, zone);
+            raw.end = parse_stamp(value, params, &anchor, zone);
         } else if name.eq_ignore_ascii_case("DURATION") {
             raw.duration = parse_duration(value);
         } else if name.eq_ignore_ascii_case("UID") {
@@ -381,15 +395,15 @@ fn build_raw(props: &[ContentLine], owner: Option<&str>, zone: Tz) -> Option<Raw
         } else if name.eq_ignore_ascii_case("STATUS") {
             raw.status = value.trim().to_string();
         } else if name.eq_ignore_ascii_case("RRULE") && raw.rule.is_none() {
-            raw.rule = parse_rule(value, anchor, zone);
+            raw.rule = parse_rule(value, &anchor, zone);
         } else if name.eq_ignore_ascii_case("EXDATE") {
             raw.exdates
-                .extend(parse_stamp_list(value, params, anchor, zone));
+                .extend(parse_stamp_list(value, params, &anchor, zone));
         } else if name.eq_ignore_ascii_case("RDATE") {
             raw.rdates
-                .extend(parse_stamp_list(value, params, anchor, zone));
+                .extend(parse_stamp_list(value, params, &anchor, zone));
         } else if name.eq_ignore_ascii_case("RECURRENCE-ID") {
-            raw.recurrence_id = parse_stamp(value, params, anchor, zone);
+            raw.recurrence_id = parse_stamp(value, params, &anchor, zone);
         } else if name.eq_ignore_ascii_case("ATTENDEE") && attendee_declined(params, value, owner) {
             raw.declined = true;
         }
@@ -434,8 +448,8 @@ fn is_cancelled(status: &str) -> bool {
 fn parse_stamp_list(
     value: &str,
     params: &[(String, String)],
-    anchor: Anchor,
-    zone: Tz,
+    anchor: &Anchor,
+    zone: &TimeZone,
 ) -> Vec<Stamp> {
     value
         .split(',')
@@ -446,8 +460,8 @@ fn parse_stamp_list(
 fn parse_stamp(
     value: &str,
     params: &[(String, String)],
-    anchor: Anchor,
-    zone: Tz,
+    anchor: &Anchor,
+    zone: &TimeZone,
 ) -> Option<Stamp> {
     let value = value.trim();
     if value.is_empty() {
@@ -460,31 +474,38 @@ fn parse_stamp(
     }
     let naive = parse_naive(value)?;
     if value.ends_with(['Z', 'z']) {
-        return Some(Stamp::Instant(naive.and_utc()));
+        return Some(Stamp::Instant(Offset::UTC.to_timestamp(naive).ok()?));
     }
     if let Some(tzid) = param(params, "TZID")
         && let Some(tz) = zone_from_tzid(tzid)
     {
-        return Some(Stamp::Instant(from_naive(naive, Anchor::Zoned(tz), zone)));
+        return Some(Stamp::Instant(from_naive(naive, &Anchor::Zoned(tz), zone)));
     }
     Some(Stamp::Instant(from_naive(naive, anchor, zone)))
 }
 
-fn parse_date(value: &str) -> Option<NaiveDate> {
+fn parse_date(value: &str) -> Option<Date> {
     let year: i32 = value.get(0..4)?.parse().ok()?;
     let month: u32 = value.get(4..6)?.parse().ok()?;
     let day: u32 = value.get(6..8)?.parse().ok()?;
-    NaiveDate::from_ymd_opt(year, month, day)
+    ymd(year, month, day)
 }
 
-fn parse_naive(value: &str) -> Option<NaiveDateTime> {
+fn parse_naive(value: &str) -> Option<DateTime> {
     let value = value.trim_end_matches(['Z', 'z']);
     let (date, time) = value.split_once('T')?;
     let date = parse_date(date)?;
     let hour: u32 = time.get(0..2)?.parse().ok()?;
     let minute: u32 = time.get(2..4)?.parse().ok()?;
     let second: u32 = time.get(4..6)?.parse().ok()?;
-    date.and_hms_opt(hour, minute, second)
+    let time = Time::new(
+        hour.try_into().ok()?,
+        minute.try_into().ok()?,
+        second.try_into().ok()?,
+        0,
+    )
+    .ok()?;
+    Some(date.to_datetime(time))
 }
 
 fn parse_duration(value: &str) -> Option<CalDuration> {
@@ -530,27 +551,31 @@ fn parse_duration(value: &str) -> Option<CalDuration> {
     })
 }
 
-fn zone_from_tzid(tzid: &str) -> Option<Tz> {
+fn zone_from_tzid(tzid: &str) -> Option<TimeZone> {
     let tzid = tzid.trim().trim_matches('"');
-    if let Ok(tz) = tzid.parse::<Tz>() {
+    if let Some(tz) = named(tzid) {
         return Some(tz);
     }
     if tzid.eq_ignore_ascii_case("GMT") || tzid.eq_ignore_ascii_case("UTC") {
-        return "UTC".parse().ok();
+        return named("UTC");
     }
     if let Some(mapped) = windows_zone(tzid)
-        && let Ok(tz) = mapped.parse::<Tz>()
+        && let Some(tz) = named(mapped)
     {
         return Some(tz);
     }
     let parts: Vec<&str> = tzid.split('/').filter(|part| !part.is_empty()).collect();
     if parts.len() >= 2 {
         let candidate = format!("{}/{}", parts[parts.len() - 2], parts[parts.len() - 1]);
-        if let Ok(tz) = candidate.parse::<Tz>() {
+        if let Some(tz) = named(&candidate) {
             return Some(tz);
         }
     }
     None
+}
+
+fn named(name: &str) -> Option<TimeZone> {
+    crate::zones::named(name)
 }
 
 fn windows_zone(name: &str) -> Option<&'static str> {
@@ -605,39 +630,33 @@ fn windows_zone(name: &str) -> Option<&'static str> {
     })
 }
 
-fn from_naive(naive: NaiveDateTime, anchor: Anchor, zone: Tz) -> DateTime<Utc> {
+fn from_naive(naive: DateTime, anchor: &Anchor, zone: &TimeZone) -> Timestamp {
     match anchor {
-        Anchor::Zoned(tz) => zone_to_utc(naive, &tz),
-        Anchor::Utc => naive.and_utc(),
-        Anchor::Floating => zone_to_utc(naive, &zone),
+        Anchor::Zoned(tz) => zone_to_utc(naive, tz),
+        Anchor::Utc => utc(naive),
+        Anchor::Floating => zone_to_utc(naive, zone),
     }
 }
 
-fn zone_to_utc(naive: NaiveDateTime, tz: &Tz) -> DateTime<Utc> {
-    match tz.from_local_datetime(&naive) {
-        LocalResult::Single(dt) => dt.with_timezone(&Utc),
-        LocalResult::Ambiguous(early, _) => early.with_timezone(&Utc),
-        LocalResult::None => naive
-            .checked_add_signed(ChronoDuration::hours(1))
-            .and_then(|next| match tz.from_local_datetime(&next) {
-                LocalResult::Single(dt) | LocalResult::Ambiguous(dt, _) => {
-                    Some(dt.with_timezone(&Utc))
-                }
-                LocalResult::None => None,
-            })
-            .unwrap_or_else(|| naive.and_utc()),
-    }
+/// A local time the clocks skip moves an hour later.
+fn zone_to_utc(naive: DateTime, tz: &TimeZone) -> Timestamp {
+    earliest(tz, naive)
+        .or_else(|| {
+            let next = naive.checked_add(SignedDuration::from_secs(3600)).ok()?;
+            earliest(tz, next)
+        })
+        .unwrap_or_else(|| utc(naive))
 }
 
-fn to_naive(instant: DateTime<Utc>, anchor: Anchor, zone: Tz) -> NaiveDateTime {
+fn to_naive(instant: Timestamp, anchor: &Anchor, zone: &TimeZone) -> DateTime {
     match anchor {
-        Anchor::Zoned(tz) => instant.with_timezone(&tz).naive_local(),
-        Anchor::Utc => instant.naive_utc(),
-        Anchor::Floating => instant.with_timezone(&zone).naive_local(),
+        Anchor::Zoned(tz) => tz.to_datetime(instant),
+        Anchor::Utc => Offset::UTC.to_datetime(instant),
+        Anchor::Floating => zone.to_datetime(instant),
     }
 }
 
-fn parse_rule(value: &str, anchor: Anchor, zone: Tz) -> Option<Rule> {
+fn parse_rule(value: &str, anchor: &Anchor, zone: &TimeZone) -> Option<Rule> {
     let mut freq = None;
     let mut interval = 1i64;
     let mut count = None;
@@ -650,7 +669,7 @@ fn parse_rule(value: &str, anchor: Anchor, zone: Tz) -> Option<Rule> {
     let mut by_hour = Vec::new();
     let mut by_minute = Vec::new();
     let mut by_set_pos = Vec::new();
-    let mut wkst = Weekday::Mon;
+    let mut wkst = Weekday::Monday;
     let mut unhonored = None;
     for part in value.split(';') {
         let Some((key, val)) = part.split_once('=') else {
@@ -696,7 +715,7 @@ fn parse_rule(value: &str, anchor: Anchor, zone: Tz) -> Option<Rule> {
                 Some(positions) => by_set_pos = positions,
                 None => note_unhonored(&mut unhonored, &key),
             },
-            "WKST" => wkst = weekday_token(val).unwrap_or(Weekday::Mon),
+            "WKST" => wkst = weekday_token(val).unwrap_or(Weekday::Monday),
             _ => note_unhonored(&mut unhonored, &key),
         }
     }
@@ -771,13 +790,13 @@ fn parse_byday_token(token: &str) -> Option<ByDay> {
 
 fn weekday_token(token: &str) -> Option<Weekday> {
     Some(match token.to_ascii_uppercase().as_str() {
-        "MO" => Weekday::Mon,
-        "TU" => Weekday::Tue,
-        "WE" => Weekday::Wed,
-        "TH" => Weekday::Thu,
-        "FR" => Weekday::Fri,
-        "SA" => Weekday::Sat,
-        "SU" => Weekday::Sun,
+        "MO" => Weekday::Monday,
+        "TU" => Weekday::Tuesday,
+        "WE" => Weekday::Wednesday,
+        "TH" => Weekday::Thursday,
+        "FR" => Weekday::Friday,
+        "SA" => Weekday::Saturday,
+        "SU" => Weekday::Sunday,
         _ => return None,
     })
 }
@@ -793,7 +812,7 @@ fn expand_group(
     master: &RawEvent,
     overrides: &[RawEvent],
     window: &Window,
-    zone: Tz,
+    zone: &TimeZone,
 ) -> Vec<Event> {
     let Some((start, end)) = span(master, zone) else {
         return Vec::new();
@@ -808,23 +827,23 @@ fn expand_group(
         None => vec![start],
     };
     produced.extend(master.rdates.iter().copied());
-    produced = dedup_stamps(produced, master.anchor, zone);
+    produced = dedup_stamps(produced, &master.anchor, zone);
     produced.retain(|stamp| {
         !master
             .exdates
             .iter()
-            .any(|ex| same_stamp(*stamp, *ex, master.anchor, zone))
+            .any(|ex| same_stamp(*stamp, *ex, &master.anchor, zone))
     });
     let mut events = Vec::new();
     for stamp in produced {
         if overrides.iter().any(|extra| {
             extra
                 .recurrence_id
-                .is_some_and(|id| same_stamp(stamp, id, master.anchor, zone))
+                .is_some_and(|id| same_stamp(stamp, id, &master.anchor, zone))
         }) {
             continue;
         }
-        let end = add_duration(stamp, duration, master.anchor, zone);
+        let end = add_duration(stamp, duration, &master.anchor, zone);
         if let Some(event) = build_event(master, stamp, end, window) {
             events.push(event);
         }
@@ -838,7 +857,7 @@ fn expand_group(
             continue;
         };
         let end = if extra.end.is_none() && extra.duration.is_none() {
-            add_duration(start, duration, merged.anchor, zone)
+            add_duration(start, duration, &merged.anchor, zone)
         } else {
             end
         };
@@ -880,16 +899,16 @@ fn overlay(master: &RawEvent, extra: &RawEvent) -> RawEvent {
     event
 }
 
-fn span(raw: &RawEvent, zone: Tz) -> Option<(Stamp, Stamp)> {
+fn span(raw: &RawEvent, zone: &TimeZone) -> Option<(Stamp, Stamp)> {
     let start = raw.start;
     if let Some(end) = raw.end {
         return Some((start, end));
     }
     if let Some(duration) = raw.duration {
-        return Some((start, add_duration(start, duration, raw.anchor, zone)));
+        return Some((start, add_duration(start, duration, &raw.anchor, zone)));
     }
     let end = match start {
-        Stamp::Date(date) => Stamp::Date(date.checked_add_days(Days::new(1)).unwrap_or(date)),
+        Stamp::Date(date) => Stamp::Date(add_days(date, 1).unwrap_or(date)),
         Stamp::Instant(instant) => Stamp::Instant(instant),
     };
     Some((start, end))
@@ -899,10 +918,10 @@ fn duration_between(start: Stamp, end: Stamp) -> CalDuration {
     match (start, end) {
         (Stamp::Instant(start), Stamp::Instant(end)) => CalDuration {
             days: 0,
-            seconds: end.signed_duration_since(start).num_seconds(),
+            seconds: end.duration_since(start).as_secs(),
         },
         (Stamp::Date(start), Stamp::Date(end)) => CalDuration {
-            days: end.signed_duration_since(start).num_days(),
+            days: end.duration_since(start).as_secs() / 86_400,
             seconds: 0,
         },
         _ => CalDuration {
@@ -923,31 +942,29 @@ fn positive_duration(duration: CalDuration) -> CalDuration {
     }
 }
 
-fn add_duration(start: Stamp, duration: CalDuration, anchor: Anchor, zone: Tz) -> Stamp {
+fn add_duration(start: Stamp, duration: CalDuration, anchor: &Anchor, zone: &TimeZone) -> Stamp {
     match start {
         Stamp::Date(date) => {
             let days = if duration.days > 0 {
-                duration.days as u64
+                duration.days
             } else if duration.seconds > 0 {
                 1
             } else {
                 0
             };
-            Stamp::Date(date.checked_add_days(Days::new(days)).unwrap_or(date))
+            Stamp::Date(add_days(date, days).unwrap_or(date))
         }
         Stamp::Instant(instant) => {
             if duration.days == 0 {
-                return Stamp::Instant(instant + ChronoDuration::seconds(duration.seconds));
+                let seconds = SignedDuration::from_secs(duration.seconds);
+                return Stamp::Instant(instant.checked_add(seconds).unwrap_or(instant));
             }
             let naive = to_naive(instant, anchor, zone);
-            let Some(shifted) = naive
-                .date()
-                .checked_add_signed(ChronoDuration::days(duration.days))
-                .and_then(|date| {
-                    date.and_time(naive.time())
-                        .checked_add_signed(ChronoDuration::seconds(duration.seconds))
-                })
-            else {
+            let Some(shifted) = add_days(naive.date(), duration.days).and_then(|date| {
+                date.to_datetime(naive.time())
+                    .checked_add(SignedDuration::from_secs(duration.seconds))
+                    .ok()
+            }) else {
                 return Stamp::Instant(instant);
             };
             Stamp::Instant(from_naive(shifted, anchor, zone))
@@ -955,7 +972,7 @@ fn add_duration(start: Stamp, duration: CalDuration, anchor: Anchor, zone: Tz) -
     }
 }
 
-fn dedup_stamps(stamps: Vec<Stamp>, anchor: Anchor, zone: Tz) -> Vec<Stamp> {
+fn dedup_stamps(stamps: Vec<Stamp>, anchor: &Anchor, zone: &TimeZone) -> Vec<Stamp> {
     let mut kept = Vec::new();
     for stamp in stamps {
         if !kept
@@ -968,10 +985,10 @@ fn dedup_stamps(stamps: Vec<Stamp>, anchor: Anchor, zone: Tz) -> Vec<Stamp> {
     kept
 }
 
-fn same_stamp(a: Stamp, b: Stamp, anchor: Anchor, zone: Tz) -> bool {
+fn same_stamp(a: Stamp, b: Stamp, anchor: &Anchor, zone: &TimeZone) -> bool {
     match (a, b) {
         (Stamp::Date(a), Stamp::Date(b)) => a == b,
-        (Stamp::Instant(a), Stamp::Instant(b)) => a.timestamp() == b.timestamp(),
+        (Stamp::Instant(a), Stamp::Instant(b)) => a.as_second() == b.as_second(),
         (Stamp::Date(date), Stamp::Instant(instant))
         | (Stamp::Instant(instant), Stamp::Date(date)) => {
             to_naive(instant, anchor, zone).date() == date
@@ -979,28 +996,32 @@ fn same_stamp(a: Stamp, b: Stamp, anchor: Anchor, zone: Tz) -> bool {
     }
 }
 
-struct When {
-    anchor: Anchor,
-    zone: Tz,
+struct When<'a> {
+    anchor: &'a Anchor,
+    zone: &'a TimeZone,
     date_only: bool,
 }
 
-fn generate(master: &RawEvent, rule: &Rule, window: &Window, zone: Tz) -> Vec<Stamp> {
+fn generate(master: &RawEvent, rule: &Rule, window: &Window, zone: &TimeZone) -> Vec<Stamp> {
     if let Some(part) = &rule.unhonored {
         log::warn!("calendar recurrence skips {part}");
         return vec![master.start];
     }
-    let Some(start_naive) = stamp_naive(master.start, master.anchor, zone) else {
+    let Some(start_naive) = stamp_naive(master.start, &master.anchor, zone) else {
         return vec![master.start];
     };
     let hard_end = rule
         .until
-        .and_then(|until| stamp_naive(until, master.anchor, zone))
-        .unwrap_or_else(|| to_naive(window.end, master.anchor, zone));
-    let hard_end = hard_end.min(to_naive(window.end, master.anchor, zone));
-    let not_before = to_naive(window.start - ChronoDuration::days(2), master.anchor, zone);
+        .and_then(|until| stamp_naive(until, &master.anchor, zone))
+        .unwrap_or_else(|| to_naive(window.end, &master.anchor, zone));
+    let hard_end = hard_end.min(to_naive(window.end, &master.anchor, zone));
+    let two_days_before = window
+        .start
+        .checked_sub(SignedDuration::from_secs(2 * 86_400))
+        .unwrap_or(Timestamp::MIN);
+    let not_before = to_naive(two_days_before, &master.anchor, zone);
     let when = When {
-        anchor: master.anchor,
+        anchor: &master.anchor,
         zone,
         date_only: matches!(master.start, Stamp::Date(_)),
     };
@@ -1009,7 +1030,7 @@ fn generate(master: &RawEvent, rule: &Rule, window: &Window, zone: Tz) -> Vec<St
             start_naive,
             hard_end,
             not_before,
-            ChronoDuration::minutes(rule.interval),
+            SignedDuration::from_secs(rule.interval.saturating_mul(60)),
             rule,
             &when,
             true,
@@ -1018,7 +1039,7 @@ fn generate(master: &RawEvent, rule: &Rule, window: &Window, zone: Tz) -> Vec<St
             start_naive,
             hard_end,
             not_before,
-            ChronoDuration::hours(rule.interval),
+            SignedDuration::from_secs(rule.interval.saturating_mul(3600)),
             rule,
             &when,
             true,
@@ -1027,7 +1048,7 @@ fn generate(master: &RawEvent, rule: &Rule, window: &Window, zone: Tz) -> Vec<St
             start_naive,
             hard_end,
             not_before,
-            ChronoDuration::days(rule.interval),
+            SignedDuration::from_secs(rule.interval.saturating_mul(86_400)),
             rule,
             &when,
             false,
@@ -1044,16 +1065,16 @@ fn generate(master: &RawEvent, rule: &Rule, window: &Window, zone: Tz) -> Vec<St
             if when.date_only {
                 Stamp::Date(naive.date())
             } else {
-                Stamp::Instant(from_naive(naive, master.anchor, zone))
+                Stamp::Instant(from_naive(naive, &master.anchor, zone))
             }
         })
         .collect()
 }
 
-fn stamp_naive(stamp: Stamp, anchor: Anchor, zone: Tz) -> Option<NaiveDateTime> {
+fn stamp_naive(stamp: Stamp, anchor: &Anchor, zone: &TimeZone) -> Option<DateTime> {
     Some(match stamp {
         Stamp::Instant(instant) => to_naive(instant, anchor, zone),
-        Stamp::Date(date) => date.and_time(NaiveTime::MIN),
+        Stamp::Date(date) => date.to_datetime(Time::MIN),
     })
 }
 
@@ -1069,14 +1090,14 @@ fn filters_empty(rule: &Rule) -> bool {
 }
 
 fn gen_stepped(
-    start: NaiveDateTime,
-    hard_end: NaiveDateTime,
-    not_before: NaiveDateTime,
-    step: ChronoDuration,
+    start: DateTime,
+    hard_end: DateTime,
+    not_before: DateTime,
+    step: SignedDuration,
     rule: &Rule,
     when: &When,
     jump: bool,
-) -> Vec<NaiveDateTime> {
+) -> Vec<DateTime> {
     let mut out = Vec::new();
     let mut seen = 0u32;
     let mut cursor = start;
@@ -1103,7 +1124,7 @@ fn gen_stepped(
                 out.push(time);
             }
         }
-        let Some(next) = cursor.checked_add_signed(step) else {
+        let Ok(next) = cursor.checked_add(step) else {
             break;
         };
         if next <= cursor {
@@ -1114,25 +1135,20 @@ fn gen_stepped(
     out
 }
 
-fn steps_between(start: NaiveDateTime, target: NaiveDateTime, step: ChronoDuration) -> i64 {
-    let step_secs = step.num_seconds();
+fn steps_between(start: DateTime, target: DateTime, step: SignedDuration) -> i64 {
+    let step_secs = step.as_secs();
     if step_secs <= 0 || target <= start {
         return 0;
     }
-    (target - start).num_seconds() / step_secs
+    target.duration_since(start).as_secs() / step_secs
 }
 
-fn add_steps(start: NaiveDateTime, step: ChronoDuration, steps: i64) -> Option<NaiveDateTime> {
-    let secs = step.num_seconds().checked_mul(steps)?;
-    start.checked_add_signed(ChronoDuration::seconds(secs))
+fn add_steps(start: DateTime, step: SignedDuration, steps: i64) -> Option<DateTime> {
+    let secs = step.as_secs().checked_mul(steps)?;
+    start.checked_add(SignedDuration::from_secs(secs)).ok()
 }
 
-fn gen_weekly(
-    start: NaiveDateTime,
-    hard_end: NaiveDateTime,
-    rule: &Rule,
-    when: &When,
-) -> Vec<NaiveDateTime> {
+fn gen_weekly(start: DateTime, hard_end: DateTime, rule: &Rule, when: &When) -> Vec<DateTime> {
     let days: Vec<Weekday> = if rule.by_day.is_empty() {
         vec![start.weekday()]
     } else {
@@ -1143,7 +1159,7 @@ fn gen_weekly(
     let mut seen = 0u32;
     let mut week = 0i64;
     while week < 20_000 {
-        let Some(week_date) = origin.checked_add_days(Days::new((week * 7) as u64)) else {
+        let Some(week_date) = add_days(origin, week * 7) else {
             break;
         };
         if week_date > hard_end.date() {
@@ -1152,10 +1168,10 @@ fn gen_weekly(
         let mut batch = Vec::new();
         for day in &days {
             let offset = weekday_offset(*day, rule.wkst);
-            let Some(date) = origin.checked_add_days(Days::new((week * 7 + offset) as u64)) else {
+            let Some(date) = add_days(origin, week * 7 + offset) else {
                 continue;
             };
-            let time = date.and_time(start.time());
+            let time = date.to_datetime(start.time());
             if occurrence_ok(time, rule) {
                 batch.push(time);
             }
@@ -1171,29 +1187,24 @@ fn gen_weekly(
     out
 }
 
-fn week_start(date: NaiveDate, wkst: Weekday) -> NaiveDate {
-    let back = weekday_offset(date.weekday(), wkst) as u64;
-    date.checked_sub_days(Days::new(back)).unwrap_or(date)
+fn week_start(date: Date, wkst: Weekday) -> Date {
+    let back = weekday_offset(date.weekday(), wkst);
+    add_days(date, -back).unwrap_or(date)
 }
 
 fn weekday_offset(day: Weekday, wkst: Weekday) -> i64 {
-    let day = day.num_days_from_monday() as i64;
-    let start = wkst.num_days_from_monday() as i64;
+    let day = i64::from(day.to_monday_zero_offset());
+    let start = i64::from(wkst.to_monday_zero_offset());
     (day - start).rem_euclid(7)
 }
 
-fn gen_monthly(
-    start: NaiveDateTime,
-    hard_end: NaiveDateTime,
-    rule: &Rule,
-    when: &When,
-) -> Vec<NaiveDateTime> {
+fn gen_monthly(start: DateTime, hard_end: DateTime, rule: &Rule, when: &When) -> Vec<DateTime> {
     let mut out = Vec::new();
     let mut seen = 0u32;
     let mut step = 0i32;
     while step < 2_400 {
-        let (year, month) = add_months(start.year(), start.month(), step);
-        let Some(month_start) = NaiveDate::from_ymd_opt(year, month, 1) else {
+        let (year, month) = add_months(start.year().into(), month_of(start.date()), step);
+        let Some(month_start) = ymd(year, month, 1) else {
             break;
         };
         if month_start > hard_end.date() {
@@ -1210,20 +1221,15 @@ fn gen_monthly(
     out
 }
 
-fn gen_yearly(
-    start: NaiveDateTime,
-    hard_end: NaiveDateTime,
-    rule: &Rule,
-    when: &When,
-) -> Vec<NaiveDateTime> {
+fn gen_yearly(start: DateTime, hard_end: DateTime, rule: &Rule, when: &When) -> Vec<DateTime> {
     let mut out = Vec::new();
     let mut seen = 0u32;
-    let mut year = start.year();
+    let mut year = i32::from(start.year());
     let mut guard = 0i32;
-    while year <= hard_end.year() && guard < 500 {
+    while year <= i32::from(hard_end.year()) && guard < 500 {
         guard += 1;
         let months = if rule.by_month.is_empty() {
-            vec![start.month()]
+            vec![month_of(start.date())]
         } else {
             rule.by_month.clone()
         };
@@ -1246,10 +1252,10 @@ fn month_ok_month(month: u32, rule: &Rule) -> bool {
     rule.by_month.is_empty() || rule.by_month.contains(&month)
 }
 
-fn month_times(year: i32, month: u32, start: NaiveDateTime, rule: &Rule) -> Vec<NaiveDateTime> {
+fn month_times(year: i32, month: u32, start: DateTime, rule: &Rule) -> Vec<DateTime> {
     let mut batch = Vec::new();
     for date in month_dates(year, month, start, rule) {
-        let time = date.and_time(start.time());
+        let time = date.to_datetime(start.time());
         if occurrence_ok(time, rule) {
             batch.push(time);
         }
@@ -1262,11 +1268,11 @@ fn month_times(year: i32, month: u32, start: NaiveDateTime, rule: &Rule) -> Vec<
 /// Keeps occurrences inside the window and the count. Times the zone skips are not counted.
 /// False means the series is finished.
 fn accept_times(
-    out: &mut Vec<NaiveDateTime>,
+    out: &mut Vec<DateTime>,
     seen: &mut u32,
-    times: Vec<NaiveDateTime>,
-    start: NaiveDateTime,
-    hard_end: NaiveDateTime,
+    times: Vec<DateTime>,
+    start: DateTime,
+    hard_end: DateTime,
     rule: &Rule,
     when: &When,
 ) -> bool {
@@ -1289,7 +1295,7 @@ fn accept_times(
     true
 }
 
-fn time_exists(naive: NaiveDateTime, when: &When) -> bool {
+fn time_exists(naive: DateTime, when: &When) -> bool {
     if when.date_only {
         return true;
     }
@@ -1298,10 +1304,13 @@ fn time_exists(naive: NaiveDateTime, when: &When) -> bool {
         Anchor::Zoned(tz) => tz,
         Anchor::Floating => when.zone,
     };
-    !matches!(zone.from_local_datetime(&naive), LocalResult::None)
+    !matches!(
+        zone.to_ambiguous_timestamp(naive).offset(),
+        AmbiguousOffset::Gap { .. }
+    )
 }
 
-fn select_setpos(times: Vec<NaiveDateTime>, positions: &[i32]) -> Vec<NaiveDateTime> {
+fn select_setpos(times: Vec<DateTime>, positions: &[i32]) -> Vec<DateTime> {
     if positions.is_empty() {
         return times;
     }
@@ -1318,36 +1327,40 @@ fn select_setpos(times: Vec<NaiveDateTime>, positions: &[i32]) -> Vec<NaiveDateT
     picked
 }
 
-fn occurrence_ok(time: NaiveDateTime, rule: &Rule) -> bool {
-    (rule.by_month.is_empty() || rule.by_month.contains(&time.month()))
+fn occurrence_ok(time: DateTime, rule: &Rule) -> bool {
+    (rule.by_month.is_empty() || rule.by_month.contains(&month_of(time.date())))
         && month_day_matches(time.date(), &rule.by_month_day)
         && year_day_matches(time.date(), &rule.by_year_day)
         && week_matches(time.date(), &rule.by_week_no, rule.wkst)
-        && (rule.by_hour.is_empty() || rule.by_hour.contains(&time.hour()))
-        && (rule.by_minute.is_empty() || rule.by_minute.contains(&time.minute()))
+        && (rule.by_hour.is_empty() || rule.by_hour.contains(&(time.hour() as u32)))
+        && (rule.by_minute.is_empty() || rule.by_minute.contains(&(time.minute() as u32)))
         && byday_matches(time.date(), rule)
 }
 
-fn month_day_matches(date: NaiveDate, days: &[i32]) -> bool {
+fn month_of(date: Date) -> u32 {
+    date.month() as u32
+}
+
+fn month_day_matches(date: Date, days: &[i32]) -> bool {
     days.is_empty()
         || days
             .iter()
-            .any(|day| month_day(date.year(), date.month(), *day) == Some(date))
+            .any(|day| month_day(date.year().into(), month_of(date), *day) == Some(date))
 }
 
-fn year_day_matches(date: NaiveDate, days: &[i32]) -> bool {
+fn year_day_matches(date: Date, days: &[i32]) -> bool {
     if days.is_empty() {
         return true;
     }
-    let last = NaiveDate::from_ymd_opt(date.year(), 12, 31).map_or(365, |end| end.ordinal() as i32);
-    let ordinal = date.ordinal() as i32;
+    let last = ymd(date.year().into(), 12, 31).map_or(365, |end| i32::from(end.day_of_year()));
+    let ordinal = i32::from(date.day_of_year());
     days.iter().any(|day| {
         let want = if *day > 0 { *day } else { last + *day + 1 };
         want == ordinal
     })
 }
 
-fn week_matches(date: NaiveDate, weeks: &[i32], wkst: Weekday) -> bool {
+fn week_matches(date: Date, weeks: &[i32], wkst: Weekday) -> bool {
     if weeks.is_empty() {
         return true;
     }
@@ -1361,7 +1374,7 @@ fn week_matches(date: NaiveDate, weeks: &[i32], wkst: Weekday) -> bool {
     })
 }
 
-fn byday_matches(date: NaiveDate, rule: &Rule) -> bool {
+fn byday_matches(date: Date, rule: &Rule) -> bool {
     rule.by_day.is_empty()
         || rule
             .by_day
@@ -1369,20 +1382,21 @@ fn byday_matches(date: NaiveDate, rule: &Rule) -> bool {
             .any(|day| day.weekday == date.weekday() && nth_matches(date, day.nth))
 }
 
-fn nth_matches(date: NaiveDate, nth: Option<i8>) -> bool {
+fn nth_matches(date: Date, nth: Option<i8>) -> bool {
     let Some(nth) = nth else {
         return true;
     };
-    nth_weekday(date.year(), date.month(), nth, date.weekday()) == Some(date)
+    nth_weekday(date.year().into(), month_of(date), nth, date.weekday()) == Some(date)
 }
 
 /// Week 1 is the first week, starting on `wkst`, with at least four days in the year.
-fn week_no(date: NaiveDate, wkst: Weekday) -> Option<(i32, i32)> {
-    for year in [date.year() + 1, date.year(), date.year() - 1] {
+fn week_no(date: Date, wkst: Weekday) -> Option<(i32, i32)> {
+    let this = i32::from(date.year());
+    for year in [this + 1, this, this - 1] {
         let start = week1_start(year, wkst)?;
         let next = week1_start(year + 1, wkst)?;
         if date >= start && date < next {
-            let week = ((date - start).num_days() / 7) as i32 + 1;
+            let week = (days_between(start, date) / 7) as i32 + 1;
             return Some((year, week));
         }
     }
@@ -1392,20 +1406,24 @@ fn week_no(date: NaiveDate, wkst: Weekday) -> Option<(i32, i32)> {
 fn weeks_in_year(year: i32, wkst: Weekday) -> Option<i32> {
     let start = week1_start(year, wkst)?;
     let next = week1_start(year + 1, wkst)?;
-    Some(((next - start).num_days() / 7) as i32)
+    Some((days_between(start, next) / 7) as i32)
 }
 
-fn week1_start(year: i32, wkst: Weekday) -> Option<NaiveDate> {
-    let jan1 = NaiveDate::from_ymd_opt(year, 1, 1)?;
+fn days_between(start: Date, end: Date) -> i64 {
+    end.duration_since(start).as_secs() / 86_400
+}
+
+fn week1_start(year: i32, wkst: Weekday) -> Option<Date> {
+    let jan1 = ymd(year, 1, 1)?;
     let start = week_start(jan1, wkst);
     if weekday_offset(jan1.weekday(), wkst) <= 3 {
         Some(start)
     } else {
-        start.checked_add_days(Days::new(7))
+        add_days(start, 7)
     }
 }
 
-fn month_dates(year: i32, month: u32, start: NaiveDateTime, rule: &Rule) -> Vec<NaiveDate> {
+fn month_dates(year: i32, month: u32, start: DateTime, rule: &Rule) -> Vec<Date> {
     if !rule.by_day.is_empty() {
         let mut dates = Vec::new();
         for day in &rule.by_day {
@@ -1428,26 +1446,24 @@ fn month_dates(year: i32, month: u32, start: NaiveDateTime, rule: &Rule) -> Vec<
             .filter_map(|day| month_day(year, month, *day))
             .collect();
     }
-    NaiveDate::from_ymd_opt(year, month, start.day())
-        .into_iter()
-        .collect()
+    ymd(year, month, start.day() as u32).into_iter().collect()
 }
 
-fn nth_weekday(year: i32, month: u32, nth: i8, weekday: Weekday) -> Option<NaiveDate> {
+fn nth_weekday(year: i32, month: u32, nth: i8, weekday: Weekday) -> Option<Date> {
     if nth == 0 {
         return None;
     }
     if nth > 0 {
-        let mut date = NaiveDate::from_ymd_opt(year, month, 1)?;
+        let mut date = ymd(year, month, 1)?;
         let mut seen = 0i8;
-        while date.month() == month {
+        while month_of(date) == month {
             if date.weekday() == weekday {
                 seen += 1;
                 if seen == nth {
                     return Some(date);
                 }
             }
-            date = date.checked_add_days(Days::new(1))?;
+            date = add_days(date, 1)?;
         }
         return None;
     }
@@ -1464,20 +1480,20 @@ fn nth_weekday(year: i32, month: u32, nth: i8, weekday: Weekday) -> Option<Naive
         if date.day() == 1 {
             return None;
         }
-        date = date.checked_sub_days(Days::new(1))?;
+        date = add_days(date, -1)?;
     }
 }
 
-fn weekdays_in_month(year: i32, month: u32, weekday: Weekday) -> Vec<NaiveDate> {
+fn weekdays_in_month(year: i32, month: u32, weekday: Weekday) -> Vec<Date> {
     let mut out = Vec::new();
-    let Some(mut date) = NaiveDate::from_ymd_opt(year, month, 1) else {
+    let Some(mut date) = ymd(year, month, 1) else {
         return out;
     };
-    while date.month() == month {
+    while month_of(date) == month {
         if date.weekday() == weekday {
             out.push(date);
         }
-        let Some(next) = date.checked_add_days(Days::new(1)) else {
+        let Some(next) = add_days(date, 1) else {
             break;
         };
         date = next;
@@ -1485,21 +1501,21 @@ fn weekdays_in_month(year: i32, month: u32, weekday: Weekday) -> Vec<NaiveDate> 
     out
 }
 
-fn month_day(year: i32, month: u32, day: i32) -> Option<NaiveDate> {
+fn month_day(year: i32, month: u32, day: i32) -> Option<Date> {
     if day > 0 {
-        return NaiveDate::from_ymd_opt(year, month, day as u32);
+        return ymd(year, month, day as u32);
     }
     if day == 0 {
         return None;
     }
     let last = last_of_month(year, month)?;
-    let number = last.day() as i32 + day + 1;
-    NaiveDate::from_ymd_opt(year, month, number as u32)
+    let number = i32::from(last.day()) + day + 1;
+    ymd(year, month, number as u32)
 }
 
-fn last_of_month(year: i32, month: u32) -> Option<NaiveDate> {
+fn last_of_month(year: i32, month: u32) -> Option<Date> {
     let (year, month) = add_months(year, month, 1);
-    NaiveDate::from_ymd_opt(year, month, 1)?.checked_sub_days(Days::new(1))
+    add_days(ymd(year, month, 1)?, -1)
 }
 
 fn add_months(year: i32, month: u32, add: i32) -> (i32, u32) {
@@ -1521,9 +1537,7 @@ fn build_event(raw: &RawEvent, start: Stamp, end: Stamp, window: &Window) -> Opt
         Stamp::Date(start_date) => {
             let end_date = match end {
                 Stamp::Date(date) if date > start_date => date,
-                _ => start_date
-                    .checked_add_days(Days::new(1))
-                    .unwrap_or(start_date),
+                _ => add_days(start_date, 1).unwrap_or(start_date),
             };
             if start_date > window.end_date || end_date <= window.start_date {
                 return None;
@@ -1533,17 +1547,11 @@ fn build_event(raw: &RawEvent, start: Stamp, end: Stamp, window: &Window) -> Opt
                 feed_id: String::new(),
                 color: String::new(),
                 title,
-                start_ms: start_date
-                    .and_time(NaiveTime::MIN)
-                    .and_utc()
-                    .timestamp_millis(),
-                end_ms: end_date
-                    .and_time(NaiveTime::MIN)
-                    .and_utc()
-                    .timestamp_millis(),
+                start_ms: utc(start_date.to_datetime(Time::MIN)).as_millisecond(),
+                end_ms: utc(end_date.to_datetime(Time::MIN)).as_millisecond(),
                 all_day: true,
-                start_date: ymd(start_date),
-                end_date: ymd(end_date),
+                start_date: iso_date(start_date),
+                end_date: iso_date(end_date),
                 location,
                 url: meeting
                     .as_ref()
@@ -1567,8 +1575,8 @@ fn build_event(raw: &RawEvent, start: Stamp, end: Stamp, window: &Window) -> Opt
                 feed_id: String::new(),
                 color: String::new(),
                 title,
-                start_ms: start_at.timestamp_millis(),
-                end_ms: end_at.timestamp_millis(),
+                start_ms: start_at.as_millisecond(),
+                end_ms: end_at.as_millisecond(),
                 all_day: false,
                 start_date: String::new(),
                 end_date: String::new(),
@@ -1587,8 +1595,8 @@ fn build_event(raw: &RawEvent, start: Stamp, end: Stamp, window: &Window) -> Opt
 
 fn event_id(uid: &str, start: Stamp) -> String {
     let key = match start {
-        Stamp::Instant(instant) => instant.timestamp().to_string(),
-        Stamp::Date(date) => date.format("%Y%m%d").to_string(),
+        Stamp::Instant(instant) => instant.as_second().to_string(),
+        Stamp::Date(date) => date.strftime("%Y%m%d").to_string(),
     };
     if uid.is_empty() {
         format!("event-{key}")
@@ -1597,24 +1605,31 @@ fn event_id(uid: &str, start: Stamp) -> String {
     }
 }
 
-fn ymd(date: NaiveDate) -> String {
-    date.format("%Y-%m-%d").to_string()
+fn iso_date(date: Date) -> String {
+    date.strftime("%Y-%m-%d").to_string()
 }
 
 #[cfg(test)]
 mod tests {
+    use jiff::civil::{date, datetime};
+
     use super::*;
 
-    fn utc(year: i32, month: u32, day: u32, hour: u32, minute: u32, second: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(year, month, day, hour, minute, second)
+    fn utc(year: i16, month: i8, day: i8, hour: i8, minute: i8, second: i8) -> Timestamp {
+        Offset::UTC
+            .to_timestamp(datetime(year, month, day, hour, minute, second, 0))
             .unwrap()
     }
 
-    fn parse_at(ics: &str, owner: Option<&str>, zone: Tz) -> Vec<Event> {
+    fn tz(name: &str) -> TimeZone {
+        crate::zones::named(name).unwrap()
+    }
+
+    fn parse_at(ics: &str, owner: Option<&str>, zone: &TimeZone) -> Vec<Event> {
         parse_in(ics, owner, utc(2026, 11, 3, 18, 0, 0), zone)
     }
 
-    fn parse_in(ics: &str, owner: Option<&str>, now: DateTime<Utc>, zone: Tz) -> Vec<Event> {
+    fn parse_in(ics: &str, owner: Option<&str>, now: Timestamp, zone: &TimeZone) -> Vec<Event> {
         parse_events(ics, owner, now, zone).unwrap()
     }
 
@@ -1634,7 +1649,7 @@ SUMMARY:Design\n  \
 review\\, part\\n2\n\
 END:VEVENT\n\
 END:VCALENDAR\n";
-        let events = parse_at(ics, None, chrono_tz::UTC);
+        let events = parse_at(ics, None, &TimeZone::UTC);
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].title, "Design review, part\n2");
     }
@@ -1651,17 +1666,17 @@ SUMMARY:Design review\n\
 LOCATION:Room 4\n\
 END:VEVENT\n\
 END:VCALENDAR\n";
-        let events = parse_at(ics, None, chrono_tz::UTC);
+        let events = parse_at(ics, None, &TimeZone::UTC);
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].title, "Design review");
         assert_eq!(events[0].location, "Room 4");
         assert_eq!(
             events[0].start_ms,
-            utc(2026, 11, 3, 15, 0, 0).timestamp_millis()
+            utc(2026, 11, 3, 15, 0, 0).as_millisecond()
         );
         assert_eq!(
             events[0].end_ms,
-            utc(2026, 11, 3, 15, 45, 0).timestamp_millis()
+            utc(2026, 11, 3, 15, 45, 0).as_millisecond()
         );
         assert!(!events[0].all_day);
     }
@@ -1677,14 +1692,14 @@ DTEND;TZID=America/New_York:20261103T100000\n\
 SUMMARY:East\n\
 END:VEVENT\n\
 END:VCALENDAR\n";
-        let events = parse_at(new_york, None, chrono_tz::UTC);
+        let events = parse_at(new_york, None, &TimeZone::UTC);
         assert_eq!(
             events[0].start_ms,
-            utc(2026, 11, 3, 14, 0, 0).timestamp_millis()
+            utc(2026, 11, 3, 14, 0, 0).as_millisecond()
         );
         assert_eq!(
             events[0].end_ms,
-            utc(2026, 11, 3, 15, 0, 0).timestamp_millis()
+            utc(2026, 11, 3, 15, 0, 0).as_millisecond()
         );
 
         let pacific = "\
@@ -1696,10 +1711,10 @@ DTEND;TZID=Pacific Standard Time:20261103T100000\n\
 SUMMARY:West\n\
 END:VEVENT\n\
 END:VCALENDAR\n";
-        let events = parse_at(pacific, None, chrono_tz::UTC);
+        let events = parse_at(pacific, None, &TimeZone::UTC);
         assert_eq!(
             events[0].start_ms,
-            utc(2026, 11, 3, 17, 0, 0).timestamp_millis()
+            utc(2026, 11, 3, 17, 0, 0).as_millisecond()
         );
 
         let floating = "\
@@ -1711,14 +1726,14 @@ DTEND:20261103T100000\n\
 SUMMARY:Float\n\
 END:VEVENT\n\
 END:VCALENDAR\n";
-        let events = parse_at(floating, None, chrono_tz::America::New_York);
+        let events = parse_at(floating, None, &tz("America/New_York"));
         assert_eq!(
             events[0].start_ms,
-            utc(2026, 11, 3, 14, 0, 0).timestamp_millis()
+            utc(2026, 11, 3, 14, 0, 0).as_millisecond()
         );
         assert_eq!(
             events[0].end_ms,
-            utc(2026, 11, 3, 15, 0, 0).timestamp_millis()
+            utc(2026, 11, 3, 15, 0, 0).as_millisecond()
         );
     }
 
@@ -1733,7 +1748,7 @@ DTEND;VALUE=DATE:20261105\n\
 SUMMARY:Offsite\n\
 END:VEVENT\n\
 END:VCALENDAR\n";
-        let events = parse_at(ics, None, chrono_tz::UTC);
+        let events = parse_at(ics, None, &TimeZone::UTC);
         assert_eq!(events.len(), 1);
         assert!(events[0].all_day);
         assert_eq!(events[0].start_date, "2026-11-03");
@@ -1743,10 +1758,7 @@ END:VCALENDAR\n";
 
     #[test]
     fn recurrence_exdate_override_and_count() {
-        assert_eq!(
-            NaiveDate::from_ymd_opt(2026, 11, 3).unwrap().weekday(),
-            Weekday::Tue
-        );
+        assert_eq!(date(2026, 11, 3).weekday(), Weekday::Tuesday);
         let ics = "\
 BEGIN:VCALENDAR\n\
 BEGIN:VEVENT\n\
@@ -1772,33 +1784,30 @@ RRULE:FREQ=DAILY;COUNT=1\n\
 SUMMARY:Once\n\
 END:VEVENT\n\
 END:VCALENDAR\n";
-        let events = parse_at(ics, None, chrono_tz::UTC);
+        let events = parse_at(ics, None, &TimeZone::UTC);
         assert_eq!(titles(&events), ["Standup moved", "Once", "Standup"]);
         let moved = events
             .iter()
             .find(|event| event.title == "Standup moved")
             .unwrap();
-        assert_eq!(
-            moved.start_ms,
-            utc(2026, 11, 2, 17, 0, 0).timestamp_millis()
-        );
+        assert_eq!(moved.start_ms, utc(2026, 11, 2, 17, 0, 0).as_millisecond());
         let standup = events
             .iter()
             .find(|event| event.title == "Standup")
             .unwrap();
         assert_eq!(
             standup.start_ms,
-            utc(2026, 11, 4, 15, 0, 0).timestamp_millis()
+            utc(2026, 11, 4, 15, 0, 0).as_millisecond()
         );
         assert!(
             events
                 .iter()
-                .all(|event| event.start_ms != utc(2026, 11, 2, 15, 0, 0).timestamp_millis())
+                .all(|event| event.start_ms != utc(2026, 11, 2, 15, 0, 0).as_millisecond())
         );
         assert!(
             events
                 .iter()
-                .all(|event| event.start_ms != utc(2026, 11, 5, 15, 0, 0).timestamp_millis())
+                .all(|event| event.start_ms != utc(2026, 11, 5, 15, 0, 0).as_millisecond())
         );
     }
 
@@ -1827,16 +1836,16 @@ DTSTART:20261103T120000Z\n\
 STATUS:CANCELLED\n\
 END:VEVENT\n\
 END:VCALENDAR\n";
-        let events = parse_at(ics, None, chrono_tz::UTC);
+        let events = parse_at(ics, None, &TimeZone::UTC);
         assert!(events.iter().any(|event| event.title == "First Tuesday"));
         let daily: Vec<i64> = events
             .iter()
             .filter(|event| event.title == "Daily")
             .map(|event| event.start_ms)
             .collect();
-        assert!(daily.contains(&utc(2026, 11, 2, 12, 0, 0).timestamp_millis()));
-        assert!(daily.contains(&utc(2026, 11, 4, 12, 0, 0).timestamp_millis()));
-        assert!(!daily.contains(&utc(2026, 11, 3, 12, 0, 0).timestamp_millis()));
+        assert!(daily.contains(&utc(2026, 11, 2, 12, 0, 0).as_millisecond()));
+        assert!(daily.contains(&utc(2026, 11, 4, 12, 0, 0).as_millisecond()));
+        assert!(!daily.contains(&utc(2026, 11, 3, 12, 0, 0).as_millisecond()));
     }
 
     #[test]
@@ -1865,9 +1874,9 @@ SUMMARY:Keep other\n\
 ATTENDEE;PARTSTAT=DECLINED:mailto:other@example.com\n\
 END:VEVENT\n\
 END:VCALENDAR\n";
-        let with_owner = parse_at(ics, Some("me@example.com"), chrono_tz::UTC);
+        let with_owner = parse_at(ics, Some("me@example.com"), &TimeZone::UTC);
         assert_eq!(titles(&with_owner), ["Keep other"]);
-        let without = parse_at(ics, None, chrono_tz::UTC);
+        let without = parse_at(ics, None, &TimeZone::UTC);
         assert_eq!(titles(&without), ["Mine", "Keep other"]);
     }
 
@@ -1884,7 +1893,7 @@ X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij\n\
 DESCRIPTION:backup https://zoom.us/j/1\n\
 END:VEVENT\n\
 END:VCALENDAR\n";
-        let events = parse_at(ics, None, chrono_tz::UTC);
+        let events = parse_at(ics, None, &TimeZone::UTC);
         assert_eq!(events[0].provider, "Google Meet");
         assert_eq!(events[0].url, "https://meet.google.com/abc-defg-hij");
     }
@@ -1912,7 +1921,7 @@ DTEND:20261106T160000Z\n\
 SUMMARY:Far\n\
 END:VEVENT\n\
 END:VCALENDAR\n";
-        assert_eq!(titles(&parse_at(ics, None, chrono_tz::UTC)), ["Soon"]);
+        assert_eq!(titles(&parse_at(ics, None, &TimeZone::UTC)), ["Soon"]);
     }
 
     #[test]
@@ -1921,7 +1930,7 @@ END:VCALENDAR\n";
             "<html>login</html>",
             None,
             utc(2026, 11, 3, 18, 0, 0),
-            chrono_tz::UTC,
+            &TimeZone::UTC,
         );
         assert!(err.is_err());
     }
@@ -1929,28 +1938,25 @@ END:VCALENDAR\n";
     #[test]
     fn nth_weekday_counts_from_either_end() {
         assert_eq!(
-            nth_weekday(2026, 11, 1, Weekday::Tue),
-            NaiveDate::from_ymd_opt(2026, 11, 3)
+            nth_weekday(2026, 11, 1, Weekday::Tuesday),
+            Some(date(2026, 11, 3))
         );
         assert_eq!(
-            nth_weekday(2026, 11, -1, Weekday::Fri),
-            NaiveDate::from_ymd_opt(2026, 11, 27)
+            nth_weekday(2026, 11, -1, Weekday::Friday),
+            Some(date(2026, 11, 27))
         );
     }
 
     fn zoned(
-        zone: Tz,
-        year: i32,
-        month: u32,
-        day: u32,
-        hour: u32,
-        minute: u32,
-        second: u32,
-    ) -> DateTime<Utc> {
-        zone.with_ymd_and_hms(year, month, day, hour, minute, second)
-            .earliest()
-            .unwrap()
-            .with_timezone(&Utc)
+        zone: &TimeZone,
+        year: i16,
+        month: i8,
+        day: i8,
+        hour: i8,
+        minute: i8,
+        second: i8,
+    ) -> Timestamp {
+        earliest(zone, datetime(year, month, day, hour, minute, second, 0)).unwrap()
     }
 
     #[test]
@@ -1971,7 +1977,7 @@ LOCATION:参加：https://meet.google.com/abc-defg-hij\n\
 DESCRIPTION:🎉🎉 bring notes\n\
 END:VEVENT\n\
 END:VCALENDAR\n";
-        let events = parse_at(ics, None, chrono_tz::UTC);
+        let events = parse_at(ics, None, &TimeZone::UTC);
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].title, "参加 🎉");
         assert_eq!(events[0].provider, "Google Meet");
@@ -1994,30 +2000,32 @@ END:VCALENDAR\n";
             ics,
             None,
             utc(2026, 3, 8, 18, 0, 0),
-            chrono_tz::America::New_York,
+            &tz("America/New_York"),
         );
         let starts: Vec<i64> = events.iter().map(|event| event.start_ms).collect();
-        let zone = chrono_tz::America::New_York;
+        let zone = tz("America/New_York");
         assert_eq!(
             starts,
             vec![
-                zoned(zone, 2026, 3, 7, 2, 30, 0).timestamp_millis(),
-                zoned(zone, 2026, 3, 9, 2, 30, 0).timestamp_millis(),
-                zoned(zone, 2026, 3, 10, 2, 30, 0).timestamp_millis(),
+                zoned(&zone, 2026, 3, 7, 2, 30, 0).as_millisecond(),
+                zoned(&zone, 2026, 3, 9, 2, 30, 0).as_millisecond(),
+                zoned(&zone, 2026, 3, 10, 2, 30, 0).as_millisecond(),
             ]
         );
     }
 
     #[test]
     fn an_ambiguous_time_uses_the_earlier_offset() {
-        let zone = chrono_tz::America::New_York;
-        let naive = NaiveDate::from_ymd_opt(2026, 11, 1)
-            .unwrap()
-            .and_hms_opt(1, 30, 0)
-            .unwrap();
-        let chrono::LocalResult::Ambiguous(early, late) = zone.from_local_datetime(&naive) else {
+        let zone = tz("America/New_York");
+        let naive = datetime(2026, 11, 1, 1, 30, 0, 0);
+        let AmbiguousOffset::Fold { before, after } = zone.to_ambiguous_timestamp(naive).offset()
+        else {
             panic!("01:30 should happen twice");
         };
+        let (early, late) = (
+            before.to_timestamp(naive).unwrap(),
+            after.to_timestamp(naive).unwrap(),
+        );
         assert!(early < late);
         let ics = "\
 BEGIN:VCALENDAR\n\
@@ -2028,8 +2036,8 @@ DTEND;TZID=America/New_York:20261101T023000\n\
 SUMMARY:Fallback\n\
 END:VEVENT\n\
 END:VCALENDAR\n";
-        let events = parse_in(ics, None, utc(2026, 11, 1, 18, 0, 0), zone);
-        assert_eq!(events[0].start_ms, early.timestamp_millis());
+        let events = parse_in(ics, None, utc(2026, 11, 1, 18, 0, 0), &zone);
+        assert_eq!(events[0].start_ms, early.as_millisecond());
     }
 
     #[test]
@@ -2043,16 +2051,16 @@ DURATION:P1D\n\
 SUMMARY:Day\n\
 END:VEVENT\n\
 END:VCALENDAR\n";
-        let zone = chrono_tz::America::Denver;
-        let events = parse_in(ics, None, utc(2026, 3, 7, 18, 0, 0), zone);
+        let zone = tz("America/Denver");
+        let events = parse_in(ics, None, utc(2026, 3, 7, 18, 0, 0), &zone);
         assert_eq!(events.len(), 1);
         assert_eq!(
             events[0].start_ms,
-            zoned(zone, 2026, 3, 7, 9, 0, 0).timestamp_millis()
+            zoned(&zone, 2026, 3, 7, 9, 0, 0).as_millisecond()
         );
         assert_eq!(
             events[0].end_ms,
-            zoned(zone, 2026, 3, 8, 9, 0, 0).timestamp_millis()
+            zoned(&zone, 2026, 3, 8, 9, 0, 0).as_millisecond()
         );
     }
 
@@ -2067,15 +2075,15 @@ DTEND:20260308T090000\n\
 SUMMARY:Float\n\
 END:VEVENT\n\
 END:VCALENDAR\n";
-        let zone = chrono_tz::America::Denver;
-        let events = parse_in(ics, None, utc(2026, 3, 7, 18, 0, 0), zone);
+        let zone = tz("America/Denver");
+        let events = parse_in(ics, None, utc(2026, 3, 7, 18, 0, 0), &zone);
         assert_eq!(
             events[0].start_ms,
-            zoned(zone, 2026, 3, 7, 9, 0, 0).timestamp_millis()
+            zoned(&zone, 2026, 3, 7, 9, 0, 0).as_millisecond()
         );
         assert_eq!(
             events[0].end_ms,
-            zoned(zone, 2026, 3, 8, 9, 0, 0).timestamp_millis()
+            zoned(&zone, 2026, 3, 8, 9, 0, 0).as_millisecond()
         );
     }
 
@@ -2091,13 +2099,13 @@ RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1\n\
 SUMMARY:Last weekday\n\
 END:VEVENT\n\
 END:VCALENDAR\n";
-        let events = parse_in(last, None, utc(2026, 11, 30, 18, 0, 0), chrono_tz::UTC);
+        let events = parse_in(last, None, utc(2026, 11, 30, 18, 0, 0), &TimeZone::UTC);
         assert_eq!(
             events
                 .iter()
                 .map(|event| event.start_ms)
                 .collect::<Vec<_>>(),
-            vec![utc(2026, 11, 30, 15, 0, 0).timestamp_millis()]
+            vec![utc(2026, 11, 30, 15, 0, 0).as_millisecond()]
         );
 
         let firsts = "\
@@ -2110,13 +2118,13 @@ RRULE:FREQ=DAILY;BYMONTHDAY=1\n\
 SUMMARY:Month day\n\
 END:VEVENT\n\
 END:VCALENDAR\n";
-        let events = parse_in(firsts, None, utc(2026, 11, 1, 18, 0, 0), chrono_tz::UTC);
+        let events = parse_in(firsts, None, utc(2026, 11, 1, 18, 0, 0), &TimeZone::UTC);
         assert_eq!(
             events
                 .iter()
                 .map(|event| event.start_ms)
                 .collect::<Vec<_>>(),
-            vec![utc(2026, 11, 1, 15, 0, 0).timestamp_millis()]
+            vec![utc(2026, 11, 1, 15, 0, 0).as_millisecond()]
         );
 
         let both = "\
@@ -2129,13 +2137,13 @@ RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYMONTHDAY=3\n\
 SUMMARY:Third\n\
 END:VEVENT\n\
 END:VCALENDAR\n";
-        let events = parse_at(both, None, chrono_tz::UTC);
+        let events = parse_at(both, None, &TimeZone::UTC);
         assert_eq!(
             events
                 .iter()
                 .map(|event| event.start_ms)
                 .collect::<Vec<_>>(),
-            vec![utc(2026, 11, 3, 15, 0, 0).timestamp_millis()]
+            vec![utc(2026, 11, 3, 15, 0, 0).as_millisecond()]
         );
 
         let hours = "\
@@ -2148,9 +2156,9 @@ RRULE:FREQ=DAILY;BYHOUR=9\n\
 SUMMARY:Morning\n\
 END:VEVENT\n\
 END:VCALENDAR\n";
-        assert!(parse_at(hours, None, chrono_tz::UTC).is_empty());
+        assert!(parse_at(hours, None, &TimeZone::UTC).is_empty());
 
-        assert_eq!(NaiveDate::from_ymd_opt(2026, 11, 3).unwrap().ordinal(), 307);
+        assert_eq!(date(2026, 11, 3).day_of_year(), 307);
         let year_day = "\
 BEGIN:VCALENDAR\n\
 BEGIN:VEVENT\n\
@@ -2161,13 +2169,13 @@ RRULE:FREQ=DAILY;BYYEARDAY=307\n\
 SUMMARY:Ordinal\n\
 END:VEVENT\n\
 END:VCALENDAR\n";
-        let events = parse_at(year_day, None, chrono_tz::UTC);
+        let events = parse_at(year_day, None, &TimeZone::UTC);
         assert_eq!(
             events
                 .iter()
                 .map(|event| event.start_ms)
                 .collect::<Vec<_>>(),
-            vec![utc(2026, 11, 3, 15, 0, 0).timestamp_millis()]
+            vec![utc(2026, 11, 3, 15, 0, 0).as_millisecond()]
         );
     }
 
@@ -2184,15 +2192,15 @@ RDATE:20261104T150000Z\n\
 SUMMARY:Limited\n\
 END:VEVENT\n\
 END:VCALENDAR\n";
-        let events = parse_at(ics, None, chrono_tz::UTC);
+        let events = parse_at(ics, None, &TimeZone::UTC);
         assert_eq!(
             events
                 .iter()
                 .map(|event| event.start_ms)
                 .collect::<Vec<_>>(),
             vec![
-                utc(2026, 11, 2, 15, 0, 0).timestamp_millis(),
-                utc(2026, 11, 4, 15, 0, 0).timestamp_millis(),
+                utc(2026, 11, 2, 15, 0, 0).as_millisecond(),
+                utc(2026, 11, 4, 15, 0, 0).as_millisecond(),
             ]
         );
     }
@@ -2219,7 +2227,7 @@ END:VCALENDAR\n";
             "UID:day\nDTSTART;VALUE=DATE:20261104\nSUMMARY:B\n",
             "DTSTART:20261104T090000Z\nSUMMARY:C\n",
         ]);
-        let events = parse_at(&ics, None, chrono_tz::America::New_York);
+        let events = parse_at(&ics, None, &tz("America/New_York"));
         let ids: Vec<&str> = events.iter().map(|event| event.id.as_str()).collect();
         assert_eq!(
             ids,
@@ -2243,14 +2251,24 @@ END:VCALENDAR\n";
         let ics = feed(&[
             "UID:gap\nDTSTART;TZID=America/New_York:20260308T023000\nDURATION:PT30M\nSUMMARY:Gap\n",
         ]);
-        let events = parse_in(&ics, None, utc(2026, 3, 8, 12, 0, 0), chrono_tz::UTC);
+        let events = parse_in(&ics, None, utc(2026, 3, 8, 12, 0, 0), &TimeZone::UTC);
         assert_eq!(
             (events[0].start_ms, events[0].end_ms),
             (
-                utc(2026, 3, 8, 7, 30, 0).timestamp_millis(),
-                utc(2026, 3, 8, 8, 0, 0).timestamp_millis()
+                utc(2026, 3, 8, 7, 30, 0).as_millisecond(),
+                utc(2026, 3, 8, 8, 0, 0).as_millisecond()
             )
         );
+    }
+
+    #[test]
+    fn a_duration_past_the_end_of_time_keeps_the_event() {
+        let ics = feed(&[
+            "UID:far\nDTSTART:20261103T150000Z\nDURATION:PT99999999999999999H\nSUMMARY:Far\n",
+        ]);
+        let events = parse_at(&ics, None, &TimeZone::UTC);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].end_ms, events[0].start_ms);
     }
 
     #[test]
@@ -2259,10 +2277,10 @@ END:VCALENDAR\n";
             let ics = feed(&[&format!(
                 "UID:z\nDTSTART;TZID={tzid}:20261103T090000\nDURATION:PT1H\nSUMMARY:Z\n"
             )]);
-            parse_at(&ics, None, chrono_tz::UTC)[0].start_ms
+            parse_at(&ics, None, &TimeZone::UTC)[0].start_ms
         };
-        let new_york = utc(2026, 11, 3, 14, 0, 0).timestamp_millis();
-        let floating = utc(2026, 11, 3, 9, 0, 0).timestamp_millis();
+        let new_york = utc(2026, 11, 3, 14, 0, 0).as_millisecond();
+        let floating = utc(2026, 11, 3, 9, 0, 0).as_millisecond();
         assert_eq!(at("America/New_York"), new_york);
         assert_eq!(at("\"America/New_York\""), new_york);
         assert_eq!(at("/citadel.org/20070129_1/America/New_York"), new_york);
@@ -2270,11 +2288,11 @@ END:VCALENDAR\n";
         assert_eq!(at("Eastern Standard Time"), new_york);
         assert_eq!(
             at("Europe/Kiev"),
-            utc(2026, 11, 3, 7, 0, 0).timestamp_millis()
+            utc(2026, 11, 3, 7, 0, 0).as_millisecond()
         );
         assert_eq!(
             at("FLE Standard Time"),
-            utc(2026, 11, 3, 7, 0, 0).timestamp_millis()
+            utc(2026, 11, 3, 7, 0, 0).as_millisecond()
         );
         assert_eq!(at("gmt"), floating);
         assert_eq!(at("america/new_york"), floating);
@@ -2290,8 +2308,8 @@ END:VCALENDAR\n";
             "UID:w\nRECURRENCE-ID;TZID=America/New_York:20261102T090000\nDTSTART;TZID=America/New_York:20261102T110000\nDTEND;TZID=America/New_York:20261102T113000\nSUMMARY:Moved\n",
             "UID:r\nDTSTART;TZID=Europe/London:20261102T090000\nDURATION:PT1H\nRDATE;TZID=Europe/London:20261103T120000,20261104T120000\nSUMMARY:R\n",
         ]);
-        let zone = chrono_tz::America::New_York;
-        let events = parse_in(&ics, None, utc(2026, 11, 3, 18, 0, 0), zone);
+        let zone = tz("America/New_York");
+        let events = parse_in(&ics, None, utc(2026, 11, 3, 18, 0, 0), &zone);
         assert_eq!(
             events
                 .iter()
@@ -2300,36 +2318,36 @@ END:VCALENDAR\n";
             [
                 (
                     "R",
-                    utc(2026, 11, 2, 9, 0, 0).timestamp_millis(),
-                    utc(2026, 11, 2, 10, 0, 0).timestamp_millis()
+                    utc(2026, 11, 2, 9, 0, 0).as_millisecond(),
+                    utc(2026, 11, 2, 10, 0, 0).as_millisecond()
                 ),
                 (
                     "Moved",
-                    zoned(zone, 2026, 11, 2, 11, 0, 0).timestamp_millis(),
-                    zoned(zone, 2026, 11, 2, 11, 30, 0).timestamp_millis()
+                    zoned(&zone, 2026, 11, 2, 11, 0, 0).as_millisecond(),
+                    zoned(&zone, 2026, 11, 2, 11, 30, 0).as_millisecond()
                 ),
                 (
                     "R",
-                    utc(2026, 11, 3, 12, 0, 0).timestamp_millis(),
-                    utc(2026, 11, 3, 13, 0, 0).timestamp_millis()
+                    utc(2026, 11, 3, 12, 0, 0).as_millisecond(),
+                    utc(2026, 11, 3, 13, 0, 0).as_millisecond()
                 ),
                 (
                     "R",
-                    utc(2026, 11, 4, 12, 0, 0).timestamp_millis(),
-                    utc(2026, 11, 4, 13, 0, 0).timestamp_millis()
+                    utc(2026, 11, 4, 12, 0, 0).as_millisecond(),
+                    utc(2026, 11, 4, 13, 0, 0).as_millisecond()
                 ),
             ]
         );
-        let later = parse_in(&ics, None, utc(2026, 11, 10, 18, 0, 0), zone);
+        let later = parse_in(&ics, None, utc(2026, 11, 10, 18, 0, 0), &zone);
         assert_eq!(starts(&later), Vec::<i64>::new());
-        let week_after = parse_in(&ics, None, utc(2026, 11, 16, 18, 0, 0), zone);
+        let week_after = parse_in(&ics, None, utc(2026, 11, 16, 18, 0, 0), &zone);
         assert_eq!(
             starts(&week_after),
-            [zoned(zone, 2026, 11, 16, 9, 0, 0).timestamp_millis()]
+            [zoned(&zone, 2026, 11, 16, 9, 0, 0).as_millisecond()]
         );
         assert_eq!(
-            zoned(zone, 2026, 11, 16, 9, 0, 0) - zoned(zone, 2026, 10, 26, 9, 0, 0),
-            ChronoDuration::hours(21 * 24 + 1)
+            zoned(&zone, 2026, 11, 16, 9, 0, 0).duration_since(zoned(&zone, 2026, 10, 26, 9, 0, 0)),
+            SignedDuration::from_hours(21 * 24 + 1)
         );
     }
 
@@ -2344,7 +2362,7 @@ END:VCALENDAR\n";
             "UID:n\nDTSTART:20260105T150000Z\nDURATION:PT1H\nRRULE:FREQ=YEARLY;BYWEEKNO=45;BYDAY=WE\nSUMMARY:Weekno\n",
             "UID:m\nDTSTART:20260131T150000Z\nDURATION:PT1H\nRRULE:FREQ=MONTHLY;BYMONTHDAY=-28\nSUMMARY:Monthday\n",
         ]);
-        let events = parse_at(&ics, None, chrono_tz::UTC);
+        let events = parse_at(&ics, None, &TimeZone::UTC);
         let mut seen: Vec<(String, i64, String)> = events
             .iter()
             .map(|event| {
@@ -2356,14 +2374,14 @@ END:VCALENDAR\n";
             })
             .collect();
         seen.sort();
-        let tokyo = chrono_tz::Asia::Tokyo;
+        let tokyo = tz("Asia/Tokyo");
         let hourly: Vec<i64> = seen
             .iter()
             .filter(|(title, _, _)| title == "Hourly")
             .map(|(_, start, _)| *start)
             .collect();
         assert_eq!(hourly.len(), 13);
-        assert_eq!(hourly[0], utc(2026, 11, 2, 6, 0, 0).timestamp_millis());
+        assert_eq!(hourly[0], utc(2026, 11, 2, 6, 0, 0).as_millisecond());
         let rest: Vec<(&str, i64, &str)> = seen
             .iter()
             .filter(|(title, _, _)| title != "Hourly")
@@ -2374,22 +2392,18 @@ END:VCALENDAR\n";
             [
                 ("Day", 1_793_577_600_000, "2026-11-02"),
                 ("Day", 1_793_750_400_000, "2026-11-04"),
+                ("Monthday", utc(2026, 11, 3, 15, 0, 0).as_millisecond(), ""),
                 (
-                    "Monthday",
-                    utc(2026, 11, 3, 15, 0, 0).timestamp_millis(),
+                    "Until",
+                    zoned(&tokyo, 2026, 11, 2, 9, 0, 0).as_millisecond(),
                     ""
                 ),
                 (
                     "Until",
-                    zoned(tokyo, 2026, 11, 2, 9, 0, 0).timestamp_millis(),
+                    zoned(&tokyo, 2026, 11, 3, 9, 0, 0).as_millisecond(),
                     ""
                 ),
-                (
-                    "Until",
-                    zoned(tokyo, 2026, 11, 3, 9, 0, 0).timestamp_millis(),
-                    ""
-                ),
-                ("Yearly", utc(2026, 11, 3, 15, 0, 0).timestamp_millis(), ""),
+                ("Yearly", utc(2026, 11, 3, 15, 0, 0).as_millisecond(), ""),
             ]
         );
     }
@@ -2407,8 +2421,8 @@ END:VCALENDAR\n";
             "UID:h\nDTSTART;VALUE=DATE:20261107\nSUMMARY:Day after\n",
             "UID:i\nDTSTART:20261104T090000\nDTEND:20261104T100000\nSUMMARY:Floating\n",
         ]);
-        let tokyo = chrono_tz::Asia::Tokyo;
-        let events = parse_at(&ics, None, tokyo);
+        let tokyo = tz("Asia/Tokyo");
+        let events = parse_at(&ics, None, &tokyo);
         assert_eq!(
             titles(&events),
             ["First", "Day first", "Floating", "Day last", "Last"]
@@ -2419,18 +2433,18 @@ END:VCALENDAR\n";
             .unwrap();
         assert_eq!(
             floating.start_ms,
-            utc(2026, 11, 4, 0, 0, 0).timestamp_millis()
+            utc(2026, 11, 4, 0, 0, 0).as_millisecond()
         );
     }
 
     #[test]
     fn week_numbers_match_iso_when_weeks_start_on_monday() {
         for (year, month, day) in [(2023, 1, 1), (2025, 12, 29), (2026, 1, 1), (2026, 11, 3)] {
-            let date = NaiveDate::from_ymd_opt(year, month, day).unwrap();
-            let iso = date.iso_week();
+            let date = date(year, month, day);
+            let iso = date.iso_week_date();
             assert_eq!(
-                week_no(date, Weekday::Mon),
-                Some((iso.year(), iso.week() as i32))
+                week_no(date, Weekday::Monday),
+                Some((iso.year().into(), iso.week().into()))
             );
         }
     }
