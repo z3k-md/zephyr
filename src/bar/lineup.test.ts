@@ -204,6 +204,22 @@ describe('rows', () => {
     expect(lineup.selectedRow.value).toMatchObject({ kind: 'query', target: 'web' });
   });
 
+  it.each([
+    ['web', 'glyph:google', 'Search · AI Mode'],
+    ['url', 'glyph:link', 'Open'],
+  ])('gives the %s row its icon and hint', async (target, icon, hint) => {
+    const { lineup, type } = setup();
+    await type('hello', response({ text: 'hello', target, items: [row('remote', 'hello world')] }));
+    expect(lineup.rows.value[0]).toMatchObject({
+      kind: 'query',
+      label: 'hello',
+      target,
+      icon,
+      hint,
+    });
+    expect(lineup.rows.value[1].label).toBe('hello world');
+  });
+
   it('keeps the row Rust chose when it sends one', async () => {
     const { lineup, type, kinds } = setup();
     const page = row('setting', 'Wi-Fi settings', { settingId: 'wifi' });
@@ -228,6 +244,19 @@ describe('rows', () => {
     await type('typ', web('typ'));
     expect(labels()).toEqual(['typ', 'Typing test']);
     expect(lineup.selected.value).toBe(0);
+  });
+
+  it.each(['pick color', 'eyedropper'])('knows the color picker as %s', async (text) => {
+    const { type, labels } = setup();
+    await type(text, web(text));
+    expect(labels()).toContain('Pick a color from the screen');
+  });
+
+  it('leaves the clipboard out while it is off', async () => {
+    const off = snapshot({ clipboard: { enabled: false } as Snapshot['clipboard'] });
+    const { type, labels } = setup({ snapshot: off });
+    await type('clipboard', web('clipboard'));
+    expect(labels()).not.toContain('Clipboard history');
   });
 
   it('lets an app with that exact name keep Enter over a command', async () => {
