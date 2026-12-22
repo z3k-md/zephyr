@@ -81,7 +81,13 @@ fn catalog<'a>(installed: &'a [apps::App], snapshot: &'a Persisted) -> Catalog<'
 // system setting starts another program.
 #[tauri::command]
 pub async fn open_setting(app: AppHandle, setting_id: String) -> Result<DispatchOutcome, String> {
-    settings::open(&app, &setting_id)
+    open_setting_now(&app, &setting_id)
+}
+
+fn open_setting_now(app: &AppHandle, setting_id: &str) -> Result<DispatchOutcome, String> {
+    settings::open(app, setting_id).map(|id| DispatchOutcome::SettingOpened {
+        setting_id: id.to_string(),
+    })
 }
 
 /// Installed apps matching `text` as the bar ranks them, for Settings' app picker; with no
@@ -133,7 +139,7 @@ pub async fn dispatch(
         }
         Decision::Link { url } => (url.clone(), url, true),
         Decision::Launch { app_id } => return super::apps::launch(&app, &app_id),
-        Decision::OpenSetting { setting_id } => return settings::open(&app, &setting_id),
+        Decision::OpenSetting { setting_id } => return open_setting_now(&app, &setting_id),
         Decision::OpenFile { path } => return super::files::open_file_path(&app, &state, &path),
         Decision::OpenBookmark { url } => {
             open_url(app, url).await?;

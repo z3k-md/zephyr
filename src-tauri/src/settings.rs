@@ -2,7 +2,6 @@ use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::apps::{self, LaunchEntry, Strength};
-use crate::query::DispatchOutcome;
 
 /// Bang words that scope the bar to settings.
 pub const SCOPE_TRIGGERS: &[&str] = &["set", "settings"];
@@ -393,7 +392,8 @@ pub fn incidental<'a>(settings: &'a [Setting], query: &str, limit: usize) -> Vec
 }
 
 /// Opens a settings page, Zephyr's own or the system's, closes the bar and records the open.
-pub fn open(app: &AppHandle, setting_id: &str) -> Result<DispatchOutcome, String> {
+/// Gives the id of the setting it opened.
+pub fn open(app: &AppHandle, setting_id: &str) -> Result<&'static str, String> {
     let setting =
         find(setting_id).ok_or_else(|| "That setting isn't available here.".to_string())?;
     match setting.target {
@@ -410,9 +410,7 @@ pub fn open(app: &AppHandle, setting_id: &str) -> Result<DispatchOutcome, String
         persisted.record_setting_open(setting.id, crate::util::now_secs())
     });
     log::info!("opened setting {}", setting.id);
-    Ok(DispatchOutcome::SettingOpened {
-        setting_id: setting.id.to_string(),
-    })
+    Ok(setting.id)
 }
 
 #[cfg(windows)]
