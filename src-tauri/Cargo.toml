@@ -11,7 +11,7 @@ name = "zephyr_lib"
 crate-type = ["rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2.7", features = [] }
+tauri-build = { version = "2.7" }
 
 [dependencies]
 tauri = { version = "2.13", features = ["tray-icon", "macos-private-api"] }
