@@ -696,10 +696,12 @@ pub async fn warm() {
 
 async fn fetch_remote(query: &str) -> Vec<String> {
     let url = crate::web::suggest_url(query);
-    let Some(client) = http_client() else {
-        return Vec::new();
-    };
-    let response = match client.get(url).timeout(Duration::from_secs(4)).send().await {
+    let response = match crate::util::http()
+        .get(url)
+        .timeout(Duration::from_secs(4))
+        .send()
+        .await
+    {
         Ok(response) if response.status().is_success() => response,
         Ok(response) => {
             log::debug!("suggestions returned {}", response.status());
@@ -721,10 +723,6 @@ async fn fetch_remote(query: &str) -> Vec<String> {
         return Vec::new();
     };
     string_list(value.get(1), query)
-}
-
-fn http_client() -> Option<&'static reqwest::Client> {
-    Some(crate::util::http())
 }
 
 fn string_list(value: Option<&Value>, query: &str) -> Vec<String> {

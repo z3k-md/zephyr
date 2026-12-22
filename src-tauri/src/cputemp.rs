@@ -55,7 +55,7 @@ mod imp {
     use std::os::windows::process::CommandExt;
     use std::path::{Path, PathBuf};
     use std::sync::OnceLock;
-    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, Instant};
 
     use windows::Win32::Foundation::{
         CloseHandle, ERROR_SUCCESS, HANDLE, INVALID_HANDLE_VALUE, WAIT_ABANDONED, WAIT_OBJECT_0,
@@ -106,12 +106,6 @@ mod imp {
     const AMD_MODULE: &[u8] = include_bytes!("../resources/pawnio/AMDFamily17.bin");
     const INTEL_MODULE: &[u8] = include_bytes!("../resources/pawnio/IntelMSR.bin");
 
-    fn now_ms() -> u64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |time| time.as_millis() as u64)
-    }
-
     // ---- The app's side ----
 
     /// The event `read` sets for the helper, made at startup.
@@ -133,7 +127,7 @@ mod imp {
             let _ = UnmapViewOfFile(view);
             let _ = CloseHandle(mapping);
             let reading = reading?;
-            (now_ms().saturating_sub(reading.taken_ms) < 5000 && reading.celsius > 0.0)
+            (crate::util::now_ms().saturating_sub(reading.taken_ms) < 5000 && reading.celsius > 0.0)
                 .then_some(reading.celsius)
         }
     }
@@ -501,7 +495,7 @@ mod imp {
                 if let Some(celsius) = sample(&pawn, vendor, pci) {
                     let reading = Reading {
                         celsius,
-                        taken_ms: now_ms(),
+                        taken_ms: crate::util::now_ms(),
                     };
                     // SAFETY: the view is the size of one reading and this is its only writer.
                     unsafe { std::ptr::write_volatile(view.Value.cast::<Reading>(), reading) };

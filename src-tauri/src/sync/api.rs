@@ -12,10 +12,6 @@ pub const URL: &str = "https://vlyelwpkjgrfjahoipko.supabase.co";
 /// Publishable by design: row-level security, not this key, guards the data.
 pub const PUBLISHABLE_KEY: &str = "sb_publishable_xj27Hok09y4grU6NVALTKw_bglh7YvO";
 
-fn http() -> Result<&'static reqwest::Client, String> {
-    Ok(crate::util::http())
-}
-
 async fn send(request: reqwest::RequestBuilder) -> Result<Value, String> {
     let response = request
         .header("apikey", PUBLISHABLE_KEY)
@@ -88,7 +84,7 @@ pub fn google_url(redirect: &str, challenge: &str) -> String {
 /// Trades the code from the browser for tokens (PKCE).
 pub async fn exchange_code(code: &str, verifier: &str) -> Result<Tokens, String> {
     let body = send(json_body(
-        http()?.post(format!("{URL}/auth/v1/token?grant_type=pkce")),
+        crate::util::http().post(format!("{URL}/auth/v1/token?grant_type=pkce")),
         &json!({ "auth_code": code, "code_verifier": verifier }),
     ))
     .await?;
@@ -97,7 +93,7 @@ pub async fn exchange_code(code: &str, verifier: &str) -> Result<Tokens, String>
 
 pub async fn refresh(refresh_token: &str) -> Result<Tokens, String> {
     let body = send(json_body(
-        http()?.post(format!("{URL}/auth/v1/token?grant_type=refresh_token")),
+        crate::util::http().post(format!("{URL}/auth/v1/token?grant_type=refresh_token")),
         &json!({ "refresh_token": refresh_token }),
     ))
     .await?;
@@ -106,7 +102,7 @@ pub async fn refresh(refresh_token: &str) -> Result<Tokens, String> {
 
 pub async fn logout(access: &str) -> Result<(), String> {
     send(
-        http()?
+        crate::util::http()
             .post(format!("{URL}/auth/v1/logout"))
             .bearer_auth(access),
     )
@@ -121,7 +117,7 @@ fn rest(
     access: &str,
     path: &str,
 ) -> Result<reqwest::RequestBuilder, String> {
-    let request = http()?
+    let request = crate::util::http()
         .request(method.clone(), format!("{URL}/rest/v1/{path}"))
         .bearer_auth(access);
     Ok(if method == reqwest::Method::GET {
