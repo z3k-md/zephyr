@@ -56,8 +56,8 @@ impl<'a> Catalog<'a> {
     }
 
     /// `now` as a moment, for answers about the time.
-    pub fn clock(&self) -> chrono::DateTime<chrono::Utc> {
-        chrono::DateTime::from_timestamp(self.now, 0).unwrap_or_default()
+    pub fn clock(&self) -> jiff::Timestamp {
+        jiff::Timestamp::from_second(self.now).unwrap_or_default()
     }
 
     /// Whether this text was sent to the web on purpose before.

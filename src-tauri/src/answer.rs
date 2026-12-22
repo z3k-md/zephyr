@@ -3,10 +3,11 @@
 
 use std::time::{Duration, Instant};
 
-use chrono::{
-    DateTime, Datelike, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, Offset, TimeZone, Utc,
-};
-use chrono_tz::Tz;
+use jiff::civil::Time;
+use jiff::tz::{Offset, TimeZone};
+use jiff::{Timestamp, ZonedDateTime};
+
+use crate::zones;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answer {
@@ -16,14 +17,12 @@ pub struct Answer {
 
 /// Answers `input` if it is clearly a calculation or a time question. Plain searches,
 /// including ones that happen to contain numbers, get nothing.
-pub fn inline(input: &str, now: DateTime<Utc>) -> Option<Answer> {
+pub fn inline(input: &str, now: Timestamp) -> Option<Answer> {
     let input = input.trim();
     if input.is_empty() || input.len() > 200 {
         return None;
     }
-    let local = chrono::Local
-        .offset_from_utc_datetime(&now.naive_utc())
-        .fix();
+    let local = TimeZone::system().to_offset(now);
     clock_answer(input, now, local)
         .or_else(|| time_answer(input, now))
         .or_else(|| calculate(input))
@@ -33,10 +32,10 @@ pub fn inline(input: &str, now: DateTime<Utc>) -> Option<Answer> {
 
 /// `unix`, `1760000000 unix`, `epoch 1760000000123`, `2026-10-13 to unix`, `week`,
 /// `day of year`, `now iso`, `timestamp filename`. `local` is this computer's UTC offset.
-fn clock_answer(input: &str, now: DateTime<Utc>, local: FixedOffset) -> Option<Answer> {
+fn clock_answer(input: &str, now: Timestamp, local: Offset) -> Option<Answer> {
     let lower = input.to_lowercase();
     let lower = lower.trim();
-    let here = now.with_timezone(&local);
+    let here = now.to_zoned_datetime(TimeZone::fixed(local));
     let answer = |value: String| {
         Some(Answer {
             value,
@@ -45,25 +44,21 @@ fn clock_answer(input: &str, now: DateTime<Utc>, local: FixedOffset) -> Option<A
     };
     match lower {
         "unix" | "epoch" | "timestamp" | "unix time" | "epoch time" | "unix timestamp" => {
-            return answer(now.timestamp().to_string());
+            return answer(now.as_second().to_string());
         }
         "week" | "week number" | "what week" | "what week is it" => {
-            let week = here.iso_week();
+            let week = here.iso_week_date();
             return answer(format!("Week {}, {}", week.week(), week.year()));
         }
         "day of year" | "day number" => {
-            let days = if here.date_naive().leap_year() {
-                366
-            } else {
-                365
-            };
-            return answer(format!("Day {} of {days}", here.ordinal()));
+            let days = if here.in_leap_year() { 366 } else { 365 };
+            return answer(format!("Day {} of {days}", here.day_of_year()));
         }
         "now iso" | "iso now" | "iso time" | "iso 8601" => {
-            return answer(here.format("%Y-%m-%dT%H:%M:%S%:z").to_string());
+            return answer(here.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string());
         }
         "timestamp filename" | "filename timestamp" => {
-            return answer(here.format("%Y-%m-%d_%H-%M-%S").to_string());
+            return answer(here.strftime("%Y-%m-%d_%H-%M-%S").to_string());
         }
         _ => {}
     }
@@ -85,12 +80,11 @@ fn clock_answer(input: &str, now: DateTime<Utc>, local: FixedOffset) -> Option<A
             13 => number.parse::<i64>().ok()? / 1000,
             _ => return None,
         };
-        let at = DateTime::<Utc>::from_timestamp(seconds, 0)?;
-        let local_at = at.with_timezone(&local);
+        let at = Timestamp::from_second(seconds).ok()?;
         return answer(format!(
             "{} ({})",
-            local_at.format("%a %b %-d %Y, %-I:%M:%S %p"),
-            at.format("%Y-%m-%dT%H:%M:%SZ")
+            local.to_datetime(at).strftime("%a %b %-d %Y, %-I:%M:%S %p"),
+            Offset::UTC.to_datetime(at).strftime("%Y-%m-%dT%H:%M:%SZ")
         ));
     }
 
@@ -100,17 +94,94 @@ fn clock_answer(input: &str, now: DateTime<Utc>, local: FixedOffset) -> Option<A
         .or_else(|| lower.strip_suffix(" to epoch"))
         .or_else(|| lower.strip_suffix(" in unix"))?
         .trim();
-    let parsed = NaiveDateTime::parse_from_str(date, "%Y-%m-%d %H:%M:%S")
-        .or_else(|_| NaiveDateTime::parse_from_str(date, "%Y-%m-%d %H:%M"))
-        .or_else(|_| NaiveDateTime::parse_from_str(date, "%Y-%m-%dt%H:%M:%S"))
-        .or_else(|_| NaiveDateTime::parse_from_str(date, "%Y-%m-%dt%H:%M"))
-        .or_else(|_| {
-            NaiveDate::parse_from_str(date, "%Y-%m-%d")
-                .map(|day| day.and_hms_opt(0, 0, 0).unwrap_or_default())
-        })
-        .ok()?;
-    let at = local.from_local_datetime(&parsed).single()?;
-    answer(at.timestamp().to_string())
+    answer(unix_seconds(date, local)?.to_string())
+}
+
+/// `2026-10-05`, `2026-10-05 20:00` or `2026-10-05t20:00:30`, at `offset`, as Unix seconds.
+/// A field may drop its leading zeros or follow spaces, a year may carry a sign and run past
+/// 9999, and a second of 60 is a leap second, counted as :59.
+fn unix_seconds(text: &str, offset: Offset) -> Option<i64> {
+    let mut rest = text;
+    let year = signed_year(&mut rest)?;
+    let month = field(&mut rest, "-")?;
+    let day = field(&mut rest, "-")?;
+    let (hour, minute, second) = if rest.is_empty() {
+        (0, 0, 0)
+    } else {
+        rest = rest.strip_prefix('t').unwrap_or_else(|| rest.trim_start());
+        let hour = field(&mut rest, "")?;
+        let minute = field(&mut rest, ":")?;
+        let second = if rest.is_empty() {
+            0
+        } else {
+            field(&mut rest, ":")?
+        };
+        (hour, minute, second)
+    };
+    let leap_year = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let month_days = match month {
+        2 if leap_year => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    let valid = rest.is_empty()
+        && (-262_143..=262_142).contains(&year)
+        && (1..=12).contains(&month)
+        && (1..=month_days).contains(&day)
+        && hour < 24
+        && minute < 60
+        && second <= 60;
+    if !valid {
+        return None;
+    }
+    let clock = hour * 3600 + minute * 60 + second.min(59);
+    let utc = days_from_civil(year, month, day) * 86_400 + clock - i64::from(offset.seconds());
+    let first = days_from_civil(-262_143, 1, 1) * 86_400;
+    let last = days_from_civil(262_142, 12, 31) * 86_400 + 86_399;
+    (first..=last).contains(&utc).then_some(utc)
+}
+
+/// Up to four digits, or any number of them after a sign.
+fn signed_year(rest: &mut &str) -> Option<i64> {
+    *rest = rest.trim_start();
+    let (sign, max) = match rest.as_bytes().first() {
+        Some(b'-') => (-1, usize::MAX),
+        Some(b'+') => (1, usize::MAX),
+        _ => return digits(rest, 4),
+    };
+    *rest = &rest[1..];
+    Some(sign * digits(rest, max)?)
+}
+
+/// `separator`, then a number of one or two digits.
+fn field(rest: &mut &str, separator: &str) -> Option<i64> {
+    *rest = rest.strip_prefix(separator)?.trim_start();
+    digits(rest, 2)
+}
+
+fn digits(rest: &mut &str, max: usize) -> Option<i64> {
+    let len = rest
+        .bytes()
+        .take(max)
+        .take_while(u8::is_ascii_digit)
+        .count();
+    if len == 0 {
+        return None;
+    }
+    let (number, tail) = rest.split_at(len);
+    *rest = tail;
+    number.parse().ok()
+}
+
+/// Days from 1970-01-01 to this date on the proleptic Gregorian calendar.
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year.rem_euclid(400);
+    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
 }
 
 // Calculator
@@ -228,7 +299,7 @@ fn is_conversion(lower: &str) -> bool {
 // Time zones
 
 /// `time in tokyo`, `tokyo time`, `3pm pst to cet`, `15:30 london in new york`.
-fn time_answer(input: &str, now: DateTime<Utc>) -> Option<Answer> {
+fn time_answer(input: &str, now: Timestamp) -> Option<Answer> {
     let lower = input.to_lowercase();
     let place = lower
         .strip_prefix("time in ")
@@ -236,12 +307,12 @@ fn time_answer(input: &str, now: DateTime<Utc>) -> Option<Answer> {
         .or_else(|| lower.strip_suffix(" time"));
     if let Some(place) = place {
         let zone = zone(place.trim())?;
-        let local = now.with_timezone(&zone);
+        let local = now.to_zoned_datetime(zone);
         return Some(Answer {
             value: format!(
                 "{} {}",
-                local.format("%-I:%M %p, %a %b %-d"),
-                local.format("%Z")
+                local.strftime("%-I:%M %p, %a %b %-d"),
+                abbreviation(&local)
             ),
             hint: "Time",
         });
@@ -253,28 +324,34 @@ fn time_answer(input: &str, now: DateTime<Utc>) -> Option<Answer> {
     let (clock, from_zone) = split_clock(from.trim())?;
     let from_zone = zone(from_zone)?;
     let to_zone = zone(to.trim())?;
-    let today = now.with_timezone(&from_zone).date_naive();
-    let start = from_zone
-        .from_local_datetime(&today.and_time(clock))
-        .earliest()?;
-    let converted = start.with_timezone(&to_zone);
-    let day = if converted.date_naive() == start.date_naive() {
+    let today = now.to_zoned_datetime(from_zone.clone()).date();
+    let start = zones::earliest(&from_zone, today.to_datetime(clock))?;
+    let converted = start.to_zoned_datetime(to_zone);
+    let day = if converted.date() == today {
         String::new()
     } else {
-        format!(", {}", converted.format("%a"))
+        format!(", {}", converted.strftime("%a"))
     };
     Some(Answer {
         value: format!(
             "{}{day} {}",
-            converted.format("%-I:%M %p"),
-            converted.format("%Z")
+            converted.strftime("%-I:%M %p"),
+            abbreviation(&converted)
         ),
         hint: "Time",
     })
 }
 
+/// The zone's own abbreviation, as written: Guam is `ChST`.
+fn abbreviation(at: &ZonedDateTime) -> String {
+    at.time_zone()
+        .to_offset_info(at.timestamp())
+        .abbreviation()
+        .to_string()
+}
+
 /// Splits `3pm pst` or `15:30 london` into the time and the place.
-fn split_clock(text: &str) -> Option<(NaiveTime, &str)> {
+fn split_clock(text: &str) -> Option<(Time, &str)> {
     let (first, rest) = text.split_once(' ')?;
     let (clock, rest) = match rest.split_once(' ') {
         Some((meridiem @ ("am" | "pm"), place)) => (format!("{first}{meridiem}"), place),
@@ -283,7 +360,7 @@ fn split_clock(text: &str) -> Option<(NaiveTime, &str)> {
     Some((parse_clock(&clock)?, rest.trim()))
 }
 
-fn parse_clock(clock: &str) -> Option<NaiveTime> {
+fn parse_clock(clock: &str) -> Option<Time> {
     let (digits, offset) = if let Some(digits) = clock.strip_suffix("pm") {
         (digits, 12)
     } else if let Some(digits) = clock.strip_suffix("am") {
@@ -301,76 +378,86 @@ fn parse_clock(clock: &str) -> Option<NaiveTime> {
         0 if (1..=12).contains(&hour) => hour % 12,
         _ => return None,
     };
-    NaiveTime::from_hms_opt(hour, minute, 0)
+    Time::new(hour.try_into().ok()?, minute.try_into().ok()?, 0, 0).ok()
 }
 
-const ABBREVIATIONS: &[(&str, Tz)] = &[
-    ("utc", Tz::UTC),
-    ("gmt", Tz::Etc__GMT),
-    ("pst", Tz::America__Los_Angeles),
-    ("pdt", Tz::America__Los_Angeles),
-    ("pt", Tz::America__Los_Angeles),
-    ("mst", Tz::America__Denver),
-    ("mdt", Tz::America__Denver),
-    ("mt", Tz::America__Denver),
-    ("cst", Tz::America__Chicago),
-    ("cdt", Tz::America__Chicago),
-    ("ct", Tz::America__Chicago),
-    ("est", Tz::America__New_York),
-    ("edt", Tz::America__New_York),
-    ("et", Tz::America__New_York),
-    ("bst", Tz::Europe__London),
-    ("cet", Tz::Europe__Paris),
-    ("cest", Tz::Europe__Paris),
-    ("eet", Tz::Europe__Athens),
-    ("ist", Tz::Asia__Kolkata),
-    ("jst", Tz::Asia__Tokyo),
-    ("kst", Tz::Asia__Seoul),
-    ("aest", Tz::Australia__Sydney),
-    ("sf", Tz::America__Los_Angeles),
-    ("nyc", Tz::America__New_York),
-    ("san francisco", Tz::America__Los_Angeles),
-    ("seattle", Tz::America__Los_Angeles),
-    ("boston", Tz::America__New_York),
-    ("washington", Tz::America__New_York),
-    ("dc", Tz::America__New_York),
-    ("miami", Tz::America__New_York),
-    ("atlanta", Tz::America__New_York),
-    ("dallas", Tz::America__Chicago),
-    ("houston", Tz::America__Chicago),
-    ("austin", Tz::America__Chicago),
-    ("salt lake city", Tz::America__Denver),
-    ("beijing", Tz::Asia__Shanghai),
-    ("mumbai", Tz::Asia__Kolkata),
-    ("delhi", Tz::Asia__Kolkata),
-    ("bangalore", Tz::Asia__Kolkata),
+const ABBREVIATIONS: &[(&str, &str)] = &[
+    ("utc", "UTC"),
+    ("gmt", "Etc/GMT"),
+    ("pst", "America/Los_Angeles"),
+    ("pdt", "America/Los_Angeles"),
+    ("pt", "America/Los_Angeles"),
+    ("mst", "America/Denver"),
+    ("mdt", "America/Denver"),
+    ("mt", "America/Denver"),
+    ("cst", "America/Chicago"),
+    ("cdt", "America/Chicago"),
+    ("ct", "America/Chicago"),
+    ("est", "America/New_York"),
+    ("edt", "America/New_York"),
+    ("et", "America/New_York"),
+    ("bst", "Europe/London"),
+    ("cet", "Europe/Paris"),
+    ("cest", "Europe/Paris"),
+    ("eet", "Europe/Athens"),
+    ("ist", "Asia/Kolkata"),
+    ("jst", "Asia/Tokyo"),
+    ("kst", "Asia/Seoul"),
+    ("aest", "Australia/Sydney"),
+    ("sf", "America/Los_Angeles"),
+    ("nyc", "America/New_York"),
+    ("san francisco", "America/Los_Angeles"),
+    ("seattle", "America/Los_Angeles"),
+    ("boston", "America/New_York"),
+    ("washington", "America/New_York"),
+    ("dc", "America/New_York"),
+    ("miami", "America/New_York"),
+    ("atlanta", "America/New_York"),
+    ("dallas", "America/Chicago"),
+    ("houston", "America/Chicago"),
+    ("austin", "America/Chicago"),
+    ("salt lake city", "America/Denver"),
+    ("beijing", "Asia/Shanghai"),
+    ("mumbai", "Asia/Kolkata"),
+    ("delhi", "Asia/Kolkata"),
+    ("bangalore", "Asia/Kolkata"),
 ];
 
 /// An abbreviation, a well-known city, or the city part of any IANA zone name.
-fn zone(place: &str) -> Option<Tz> {
+fn zone(place: &str) -> Option<TimeZone> {
     let place = place.trim().trim_end_matches('?');
     if place.is_empty() {
         return None;
     }
-    if let Some((_, zone)) = ABBREVIATIONS.iter().find(|(name, _)| *name == place) {
-        return Some(*zone);
+    if let Some((_, name)) = ABBREVIATIONS.iter().find(|(name, _)| *name == place) {
+        return zones::named(name);
     }
-    chrono_tz::TZ_VARIANTS.iter().copied().find(|zone| {
-        let name = zone.name();
+    let name = zones::names().iter().find(|name| {
         name.eq_ignore_ascii_case(place)
             || name
                 .rsplit('/')
                 .next()
                 .is_some_and(|city| city.replace('_', " ").eq_ignore_ascii_case(place))
-    })
+    })?;
+    zones::named(name)
 }
 
 #[cfg(test)]
 mod tests {
+    use jiff::civil::date;
+
     use super::*;
 
-    fn now() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 10, 6, 3, 0, 0).unwrap()
+    fn utc(year: i16, month: i8, day: i8, hour: i8) -> Timestamp {
+        date(year, month, day)
+            .at(hour, 0, 0, 0)
+            .to_zoned_datetime(TimeZone::UTC)
+            .unwrap()
+            .timestamp()
+    }
+
+    fn now() -> Timestamp {
+        utc(2026, 10, 6, 3)
     }
 
     fn value(input: &str) -> Option<String> {
@@ -459,6 +546,7 @@ mod tests {
             ("time in utc", "3:00 AM, Tue Oct 6 UTC"),
             ("gmt time", "3:00 AM, Tue Oct 6 GMT"),
             ("now in tokyo?", "12:00 PM, Tue Oct 6 JST"),
+            ("time in guam", "1:00 PM, Tue Oct 6 ChST"),
         ] {
             assert_eq!(value(input).as_deref(), Some(answer), "{input}");
         }
@@ -486,9 +574,9 @@ mod tests {
 
     #[test]
     fn a_clock_time_dst_skips_has_no_answer_and_a_repeated_one_takes_the_first() {
-        let spring = Utc.with_ymd_and_hms(2026, 3, 8, 12, 0, 0).unwrap();
+        let spring = utc(2026, 3, 8, 12);
         assert_eq!(time_answer("2:30am et to utc", spring), None);
-        let fall = Utc.with_ymd_and_hms(2026, 11, 1, 12, 0, 0).unwrap();
+        let fall = utc(2026, 11, 1, 12);
         assert_eq!(
             time_answer("1:30am et to utc", fall).map(|answer| answer.value),
             Some("5:30 AM UTC".into())
@@ -539,9 +627,9 @@ mod tests {
 
     #[test]
     fn week_and_day_numbers_at_the_edges_of_a_year() {
-        let utc = FixedOffset::east_opt(0).unwrap();
-        let at = |y, m, d| Utc.with_ymd_and_hms(y, m, d, 12, 0, 0).unwrap();
-        let answer = |input: &str, now| clock_answer(input, now, utc).map(|answer| answer.value);
+        let at = |y, m, d| utc(y, m, d, 12);
+        let answer =
+            |input: &str, now| clock_answer(input, now, Offset::UTC).map(|answer| answer.value);
         assert_eq!(
             answer("week", at(2027, 1, 1)).as_deref(),
             Some("Week 53, 2026")
@@ -554,7 +642,7 @@ mod tests {
             answer("day of year", at(2028, 12, 31)).as_deref(),
             Some("Day 366 of 366")
         );
-        let india = FixedOffset::east_opt(19_800).unwrap();
+        let india = Offset::from_seconds(19_800).unwrap();
         assert_eq!(
             clock_answer("iso now", now(), india).map(|answer| answer.value),
             Some("2026-10-06T08:30:00+05:30".into())
@@ -563,7 +651,7 @@ mod tests {
 
     /// Clock answers as seen from a computer seven hours behind UTC (Denver in summer).
     fn clock(input: &str) -> Option<String> {
-        let denver = FixedOffset::west_opt(7 * 3600).unwrap();
+        let denver = Offset::from_hours(-7).unwrap();
         clock_answer(input, now(), denver).map(|answer| answer.value)
     }
 
