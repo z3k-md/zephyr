@@ -1069,6 +1069,110 @@ fn load_cache(path: &Path, config: &Config) -> Option<Vec<Entry>> {
     Some(entries)
 }
 
+/// What the bar's preview pane shows for a file result.
+#[derive(serde::Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum FilePreview {
+    Image {
+        url: String,
+        size: u64,
+        modified: i64,
+    },
+    Text {
+        text: String,
+        /// More lines follow than are shown.
+        truncated: bool,
+        size: u64,
+        modified: i64,
+    },
+    Info {
+        size: u64,
+        modified: i64,
+        folder: bool,
+    },
+}
+
+/// A look at a file without opening it: a picture, the first lines of a text file, or its
+/// size and date.
+pub fn preview(path: &Path) -> Result<FilePreview, String> {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+    use std::io::Read;
+    use std::time::UNIX_EPOCH;
+
+    const IMAGE_LIMIT: u64 = 15 * 1024 * 1024;
+    const TEXT_PEEK: u64 = 256 * 1024;
+    const LINES: usize = 200;
+
+    let meta = std::fs::metadata(path).map_err(|err| err.to_string())?;
+    let size = meta.len();
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or(0);
+    if meta.is_dir() {
+        return Ok(FilePreview::Info {
+            size: 0,
+            modified,
+            folder: true,
+        });
+    }
+    let extension = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let image_type = match extension.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "bmp" => Some("image/bmp"),
+        "ico" => Some("image/x-icon"),
+        "svg" => Some("image/svg+xml"),
+        _ => None,
+    };
+    if let Some(mime) = image_type
+        && size <= IMAGE_LIMIT
+    {
+        let bytes = std::fs::read(path).map_err(|err| err.to_string())?;
+        return Ok(FilePreview::Image {
+            url: format!("data:{mime};base64,{}", STANDARD.encode(bytes)),
+            size,
+            modified,
+        });
+    }
+
+    // Anything that reads as text: no NUL bytes in its first part.
+    let mut peek = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(TEXT_PEEK).read_to_end(&mut peek))
+        .map_err(|err| err.to_string())?;
+    if !peek.is_empty() && !peek.contains(&0) {
+        let text = String::from_utf8_lossy(&peek);
+        let mut lines: Vec<&str> = text.lines().take(LINES + 1).collect();
+        let truncated = lines.len() > LINES || size > TEXT_PEEK;
+        lines.truncate(LINES);
+        return Ok(FilePreview::Text {
+            text: lines.join("\n"),
+            truncated,
+            size,
+            modified,
+        });
+    }
+    Ok(FilePreview::Info {
+        size,
+        modified,
+        folder: false,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1209,6 +1313,50 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_preview_shows_a_picture_the_first_lines_or_the_facts() {
+        let dir = scratch("preview");
+        let shape = |path: &Path| {
+            let mut value = serde_json::to_value(preview(path).unwrap()).unwrap();
+            let object = value.as_object_mut().unwrap();
+            assert!(object.remove("modified").unwrap().as_i64().unwrap() > 0);
+            value
+        };
+
+        fs::write(dir.join("dot.png"), [1, 2, 3]).unwrap();
+        assert_eq!(
+            shape(&dir.join("dot.png")),
+            serde_json::json!({ "kind": "image", "url": "data:image/png;base64,AQID", "size": 3 })
+        );
+
+        let long: String = (1..=201).map(|line| format!("{line}\n")).collect();
+        fs::write(dir.join("notes.txt"), &long).unwrap();
+        let text = shape(&dir.join("notes.txt"));
+        assert_eq!(text["kind"], "text");
+        assert_eq!(text["truncated"], true);
+        assert_eq!(text["size"], long.len());
+        assert_eq!(text["text"].as_str().unwrap().lines().count(), 200);
+        assert!(text["text"].as_str().unwrap().ends_with("\n200"));
+
+        fs::write(dir.join("short.txt"), "one\ntwo").unwrap();
+        let text = shape(&dir.join("short.txt"));
+        assert_eq!(text["text"], "one\ntwo");
+        assert_eq!(text["truncated"], false);
+
+        fs::write(dir.join("data.bin"), [0, 1, 2]).unwrap();
+        assert_eq!(
+            shape(&dir.join("data.bin")),
+            serde_json::json!({ "kind": "info", "size": 3, "folder": false })
+        );
+
+        assert_eq!(
+            shape(&dir),
+            serde_json::json!({ "kind": "info", "size": 0, "folder": true })
+        );
+        assert!(preview(&dir.join("missing.txt")).is_err());
+        let _ = fs::remove_dir_all(dir);
     }
 
     fn rels(entries: &[Entry]) -> Vec<String> {

@@ -1,5 +1,3 @@
-use std::time::UNIX_EPOCH;
-
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
@@ -174,113 +172,15 @@ pub fn drag_finished(app: AppHandle, dropped: bool) {
     bar::end_drag_out(&app, dropped);
 }
 
-/// What the bar's preview pane shows for a file result.
-#[derive(serde::Serialize)]
-#[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum FilePreview {
-    Image {
-        url: String,
-        size: u64,
-        modified: i64,
-    },
-    Text {
-        text: String,
-        /// More lines follow than are shown.
-        truncated: bool,
-        size: u64,
-        modified: i64,
-    },
-    Info {
-        size: u64,
-        modified: i64,
-        folder: bool,
-    },
-}
-
 /// A look at a file result without opening it: a picture, the first lines of a text file,
 /// or its size and date. Only for files in the file index.
 #[tauri::command]
-pub async fn file_preview(state: State<'_, AppState>, path: String) -> Result<FilePreview, String> {
+pub async fn file_preview(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<files::FilePreview, String> {
     known_file(&state, &path)?;
-    blocking(move || preview_of(std::path::Path::new(&path))).await
-}
-
-fn preview_of(path: &std::path::Path) -> Result<FilePreview, String> {
-    use base64::Engine;
-    use base64::engine::general_purpose::STANDARD;
-    use std::io::Read;
-
-    const IMAGE_LIMIT: u64 = 15 * 1024 * 1024;
-    const TEXT_PEEK: u64 = 256 * 1024;
-    const LINES: usize = 200;
-
-    let meta = std::fs::metadata(path).map_err(|err| err.to_string())?;
-    let size = meta.len();
-    let modified = meta
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map(|elapsed| elapsed.as_secs() as i64)
-        .unwrap_or(0);
-    if meta.is_dir() {
-        return Ok(FilePreview::Info {
-            size: 0,
-            modified,
-            folder: true,
-        });
-    }
-    let extension = path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let image_type = match extension.as_str() {
-        "png" => Some("image/png"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "gif" => Some("image/gif"),
-        "webp" => Some("image/webp"),
-        "bmp" => Some("image/bmp"),
-        "ico" => Some("image/x-icon"),
-        "svg" => Some("image/svg+xml"),
-        _ => None,
-    };
-    if let Some(mime) = image_type
-        && size <= IMAGE_LIMIT
-    {
-        let bytes = std::fs::read(path).map_err(|err| err.to_string())?;
-        return Ok(FilePreview::Image {
-            url: format!("data:{mime};base64,{}", STANDARD.encode(bytes)),
-            size,
-            modified,
-        });
-    }
-
-    // Anything that reads as text: no NUL bytes in its first part.
-    let mut peek = Vec::new();
-    std::fs::File::open(path)
-        .and_then(|file| file.take(TEXT_PEEK).read_to_end(&mut peek))
-        .map_err(|err| err.to_string())?;
-    if !peek.is_empty() && !peek.contains(&0) {
-        let text = String::from_utf8_lossy(&peek);
-        let mut lines: Vec<&str> = text.lines().take(LINES + 1).collect();
-        let truncated = lines.len() > LINES || size > TEXT_PEEK;
-        lines.truncate(LINES);
-        return Ok(FilePreview::Text {
-            text: lines.join("\n"),
-            truncated,
-            size,
-            modified,
-        });
-    }
-    Ok(FilePreview::Info {
-        size,
-        modified,
-        folder: false,
-    })
+    blocking(move || files::preview(std::path::Path::new(&path))).await
 }
 
 /// macOS: opens Quick Look on a file result (Space-style preview), from the file index only.
