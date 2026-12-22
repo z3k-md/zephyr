@@ -560,6 +560,103 @@ fn outcome(ping: Option<Option<f32>>) -> Ping {
 mod tests {
     use super::*;
 
+    fn sample(at: f64, internet: Ping) -> Sample {
+        Sample {
+            at,
+            router: Ping::Ms(2.0),
+            internet,
+            dns: Ping::Skipped,
+            down: 0,
+            up: 0,
+            flags: 0,
+        }
+    }
+
+    fn watching() -> Monitor {
+        Monitor {
+            clock: Instant::now(),
+            samples: VecDeque::new(),
+            route: platform::Route::default(),
+            dns: None,
+            alert: None,
+            last_bad: None,
+        }
+    }
+
+    /// Records `sample` the way the monitor's loop does, and says what the chip shows.
+    fn tick(state: &mut Monitor, sample: Sample) -> Option<Alert> {
+        state.samples.push_back(sample);
+        update_alert(state, sample.at);
+        state.alert
+    }
+
+    #[test]
+    fn being_offline_outranks_a_drop() {
+        let mut state = watching();
+        for at in 0..3 {
+            tick(&mut state, sample(f64::from(at), Ping::Lost));
+        }
+        assert_eq!(state.alert, Some(Alert::Drop));
+        let mut offline = sample(3.0, Ping::Lost);
+        offline.flags |= metrics::OFFLINE;
+        assert_eq!(tick(&mut state, offline), Some(Alert::Offline));
+    }
+
+    #[test]
+    fn three_lost_in_a_row_is_a_drop_and_a_forgiven_one_breaks_the_run() {
+        let mut state = watching();
+        tick(&mut state, sample(0.0, Ping::Lost));
+        tick(&mut state, sample(1.0, Ping::Skipped));
+        assert_eq!(tick(&mut state, sample(2.0, Ping::Lost)), None);
+        assert_eq!(tick(&mut state, sample(3.0, Ping::Lost)), None);
+        assert_eq!(tick(&mut state, sample(4.0, Ping::Lost)), Some(Alert::Drop));
+    }
+
+    #[test]
+    fn slow_is_five_seconds_at_twice_the_usual_and_over_80_ms() {
+        let mut state = watching();
+        let mut at = 0.0;
+        let mut run = |state: &mut Monitor, ms: f32, count: usize, every: f64| {
+            let mut shown = None;
+            for _ in 0..count {
+                shown = tick(state, sample(at, Ping::Ms(ms)));
+                at += every;
+            }
+            shown
+        };
+        assert_eq!(run(&mut state, 30.0, 60, 1.0), None);
+        // More than twice a 30 ms baseline, but not slow enough to notice.
+        assert_eq!(run(&mut state, 70.0, 5, 1.0), None);
+        assert_eq!(run(&mut state, 30.0, 10, 1.0), None);
+        // Fewer than five samples in five seconds can't say.
+        assert_eq!(run(&mut state, 200.0, 10, 1.5), None);
+        assert_eq!(run(&mut state, 30.0, 10, 1.0), None);
+        // The median of the last five: two slow ones aren't it, three are.
+        assert_eq!(run(&mut state, 200.0, 2, 1.0), None);
+        assert_eq!(
+            run(&mut state, 200.0, 1, 1.0),
+            Some(Alert::Slow { ms: 200.0 })
+        );
+    }
+
+    #[test]
+    fn the_chip_clears_ten_seconds_after_the_last_bad_sample() {
+        let mut state = watching();
+        for at in 0..3 {
+            tick(&mut state, sample(f64::from(at), Ping::Lost));
+        }
+        assert_eq!(state.alert, Some(Alert::Drop));
+        assert_eq!(
+            tick(&mut state, sample(3.0, Ping::Ms(20.0))),
+            Some(Alert::Drop)
+        );
+        assert_eq!(
+            tick(&mut state, sample(11.9, Ping::Ms(20.0))),
+            Some(Alert::Drop)
+        );
+        assert_eq!(tick(&mut state, sample(12.0, Ping::Ms(20.0))), None);
+    }
+
     /// Run by hand: `cargo test probes_this_network -- --ignored --nocapture`.
     #[test]
     #[ignore]
