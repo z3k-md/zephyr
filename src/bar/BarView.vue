@@ -81,7 +81,8 @@
   import { groups } from './rows';
   import { createLineup, scopedText, type Clears, type RowAction } from './lineup';
   import { createInterpreter } from './interpreter';
-  import { WORKSPACES, whereToOpen } from './summon';
+  import { whereToOpen } from './summon';
+  import { isBarView, isWorkspace, workspaceName, type BarViewId } from './views';
   import { footerFit } from './footerFit';
   import { colonEmojiQuery } from './emoji/query';
   import { useDevices } from './useDevices';
@@ -190,11 +191,7 @@
   // Views that take over the bar. Workspaces (typing and Shell) stick: every open lands back
   // in them until Esc leaves. Esc to the main bar only parks a workspace; a second Esc there
   // clears it. Clipboard is a picker: it sticks until something is picked.
-  type View = 'root' | 'clip' | 'typing' | 'shell' | 'resources' | 'network' | 'sound';
-  const MODE_NAMES: Record<string, string> = {
-    typing: 'typing test',
-    shell: 'Shell',
-  };
+  type View = 'root' | BarViewId;
   const view = ref<View>('root');
   // `:fire` or the Emoji scope. A colon and digits (`:3000`) stays a port lookup.
   const emojiOpen = computed(() => view.value === 'root' && entry.emoji.value);
@@ -312,7 +309,7 @@
       now: () => Math.max(timerNow.value, calendar.now.value, clock.value, Date.now()),
       query: () => query.value,
       scope: () => scope.value,
-      parkedName: () => MODE_NAMES[parked.value] ?? '',
+      parkedName: () => workspaceName(parked.value),
       power: () => powerRow.value,
       agenda: () => calendar.agenda.value,
       pastAnswers: () => pastAnswers.value,
@@ -583,7 +580,7 @@
       return;
     }
     if (place.open === 'workspace') {
-      enter(place.id as View);
+      enter(place.id);
       return;
     }
     if (!place.keep) resetForSummon();
@@ -636,9 +633,9 @@
     try {
       const settings = await loadSnapshot();
       const remembered = settings.activeMode;
-      if (settings.returnToMode && MODE_NAMES[remembered]) {
+      if (settings.returnToMode && isWorkspace(remembered)) {
         parked.value = remembered;
-        if (WORKSPACES.includes(remembered)) enter(remembered as View);
+        enter(remembered);
       }
     } catch (error) {
       loadError.value = errorMessage(error);
@@ -691,11 +688,9 @@
     actionsOpen.value = false;
   });
 
-  /** Views the empty bar can offer, counted each time one opens so the busiest come first. */
-  const COUNTED_VIEWS = ['clip', 'network', 'resources', 'shell', 'sound', 'typing'];
-
   watch(view, async () => {
-    if (COUNTED_VIEWS.includes(view.value)) {
+    // Counted each time one opens, so the empty bar offers the busiest first.
+    if (isBarView(view.value)) {
       void recordViewOpen(view.value).catch(() => undefined);
     }
     await nextTick();
@@ -720,7 +715,7 @@
     actionsOpen.value = false;
     visited[next] = true;
     view.value = next;
-    if (WORKSPACES.includes(next) && parked.value !== next) {
+    if (isWorkspace(next) && parked.value !== next) {
       parked.value = next;
       void setActiveMode(next).catch(() => undefined);
     }

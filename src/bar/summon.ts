@@ -1,8 +1,7 @@
 // Where the bar opens when it's summoned: back where it was, in the parked workspace, or
 // fresh on the main bar. Pure, so the bar only applies the answer.
 
-/** Views that stick: every open lands back in one until Esc leaves it. */
-export const WORKSPACES = ['typing', 'shell'];
+import { isWorkspace, type BarViewId } from './views';
 
 // After this long hidden, the bar opens fresh on the main bar instead of where it was.
 const FRESH_AFTER_MS = 5 * 60 * 1000;
@@ -30,7 +29,7 @@ export type Opening =
   /** Still inside a view (a workspace, or a picker mid-search): reopen right there. */
   | { open: 'view' }
   /** From the main bar, back into the parked workspace. */
-  | { open: 'workspace'; id: string }
+  | { open: 'workspace'; id: BarViewId }
   /** The main bar. `keep` leaves its text and scope; `refresh` asks for its rows again. */
   | { open: 'root'; keep: boolean; refresh: boolean };
 
@@ -42,7 +41,7 @@ export function whereToOpen(at: SummonState): Opening {
     return { open: 'fresh', forget: stale && at.parked !== '' };
   }
   if (at.view !== 'root') return { open: 'view' };
-  if (WORKSPACES.includes(at.parked)) return { open: 'workspace', id: at.parked };
+  if (isWorkspace(at.parked)) return { open: 'workspace', id: at.parked };
   // The main bar keeps its text only briefly.
   const limit = (at.settings?.resumeSeconds ?? DEFAULT_RESUME_SECONDS) * 1000;
   const recent = at.hiddenMs !== null && limit > 0 && hidden < limit;

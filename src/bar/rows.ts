@@ -5,6 +5,7 @@ import { isMac, shortcutKeys } from '../keys';
 import type { Binding, LaunchGroup, Snapshot, SuggestionRow, SuggestResponse } from '../types';
 import type { PastAnswer } from './answerHistory';
 import { scopeCommand } from './scopes';
+import { isView, VIEW_IDS } from './views';
 
 export interface RowCtx {
   snapshot: Snapshot | null;
@@ -60,7 +61,7 @@ export function rowKey(row: SuggestionRow): string {
 // What the bar's parts are called: answers are cards inline in the list, views take over
 // the bar, commands are one-shot actions, and the status bar is the footer and the chips
 // in the search row. Utilities is the umbrella name for the features Zephyr ships.
-const VIEWS = ['back', 'clip', 'notes', 'resources', 'network', 'sound', 'shell', 'typing'];
+const isViewRow = (id: string) => id === 'back' || isView(id);
 
 /** What a binding's target is, as Settings › Shortcuts names it. */
 export function targetKind(target: string): string {
@@ -68,7 +69,7 @@ export function targetKind(target: string): string {
   if (target.startsWith('bookmark:')) return 'Bookmark';
   if (target.startsWith('setting:')) return 'Settings page';
   if (target.startsWith('scope:')) return 'Search';
-  if (target.startsWith('view:') && VIEWS.includes(target.slice(5))) return 'View';
+  if (target.startsWith('view:') && isViewRow(target.slice(5))) return 'View';
   return 'Command';
 }
 
@@ -84,7 +85,7 @@ function view(
     query: '',
     target: id,
     kind: 'view',
-    section: VIEWS.includes(id) ? 'views' : 'commands',
+    section: isViewRow(id) ? 'views' : 'commands',
     icon,
     ...extra,
   };
@@ -92,8 +93,6 @@ function view(
 
 /** How many views the empty bar offers, filled by what's opened most. */
 const VIEW_SLOTS = 3;
-/** The views it can offer, in the order a fresh install shows them. */
-const OFFERED_VIEWS = ['clip', 'notes', 'network', 'resources', 'sound', 'shell', 'typing'];
 
 /** The views to offer: most opened lately first (uses, fading over days, as apps rank),
  *  then the fresh-install order. */
@@ -107,7 +106,7 @@ function offeredViews(ctx: RowCtx): string[] {
     const ageDays = Math.max(0, now - entry.lastUsed) / 86400;
     return entry.uses / (1 + ageDays);
   };
-  return OFFERED_VIEWS.filter((id) => id !== 'clip' || settings?.clipboard.enabled)
+  return VIEW_IDS.filter((id) => id !== 'clip' || settings?.clipboard.enabled)
     .filter((id) => !commandFor(id)?.windowsOnly || !isMac)
     .map((id, order) => ({ id, order, score: score(id) }))
     .sort((a, b) => b.score - a.score || a.order - b.order)
