@@ -198,38 +198,20 @@
     }
   }
 
-  async function copy() {
+  /** Does `act` to the selected item, if there is one; what goes wrong shows as the notice. */
+  async function withItem(act: (item: ClipSummary) => Promise<unknown>) {
     const item = current.value;
     if (!item) return;
     try {
-      await clipCopy(item.id);
-      emit('picked');
+      await act(item);
     } catch (error) {
       notice.value = errorMessage(error);
     }
   }
 
-  async function togglePin() {
-    const item = current.value;
-    if (!item) return;
-    try {
-      await clipPin(item.id, !item.pinned);
-      await refresh();
-    } catch (error) {
-      notice.value = errorMessage(error);
-    }
-  }
-
-  async function remove() {
-    const item = current.value;
-    if (!item) return;
-    try {
-      await clipDelete(item.id);
-      await refresh();
-    } catch (error) {
-      notice.value = errorMessage(error);
-    }
-  }
+  const copy = () => withItem((item) => clipCopy(item.id).then(() => emit('picked')));
+  const togglePin = () => withItem((item) => clipPin(item.id, !item.pinned).then(() => refresh()));
+  const remove = () => withItem((item) => clipDelete(item.id).then(() => refresh()));
 
   async function clearAll() {
     if (!confirmClear.value) {
