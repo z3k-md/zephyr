@@ -11,7 +11,7 @@ Rebase onto `origin/develop` before pushing directly to `develop` so the history
 
 The **Checks** workflow runs on every push to `develop` and on pull requests targeting `develop` or `main`.
 
-- Windows and macOS build and test the parts of the app that changed. Windows uses a Dev Drive for Rust builds.
+- Windows and macOS build and test the parts of the app that changed.
 - Formatting, Vue type checks and frontend tests run on macOS to avoid repeating platform-independent work.
 - Other jobs test the release scripts, lint workflow files and [check the documentation](/contributing/docs#docs-check). The Docs job is advisory.
 

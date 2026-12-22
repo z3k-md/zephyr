@@ -65,16 +65,6 @@ jobs:
           fi
           cat "$GITHUB_OUTPUT"
 
-      # ReFS on a virtual disk is much faster than the runner's disk for cargo's many small files.
-      # Mounted over the still-empty target dir, so its path (and so the cache key) doesn't change
-      # and the cache restores straight onto it.
-      - name: Dev Drive
-        if: runner.os == 'Windows' && steps.changes.outputs.rust == 'true'
-        uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
-        with:
-          drive-size: 12GB
-          mount-path: ${{ github.workspace }}/src-tauri/target
-
       # Only develop writes the cargo cache; PR runs read it. Windows runs only the Rust steps.
       - uses: ./.github/actions/setup
         with:
