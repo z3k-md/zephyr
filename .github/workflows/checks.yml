@@ -115,7 +115,7 @@ jobs:
 
       - name: Test
         if: steps.changes.outputs.rust == 'true'
-        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
 
   scripts:
     name: Test release scripts

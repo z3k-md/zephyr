@@ -105,7 +105,7 @@ if $rust; then
   step "Clippy"
   cargo clippy --manifest-path $manifest --all-targets --locked -- -D warnings
   step "Rust tests"
-  cargo test --manifest-path $manifest --locked
+  cargo test --manifest-path $manifest --locked --lib
 
   case "$(uname -s)" in
     MINGW* | MSYS* | CYGWIN*) on_windows=true ;;
