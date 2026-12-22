@@ -1160,22 +1160,11 @@
     background-color 0.12s;
 }
 
-.launch-group-name {
-  width: 220px;
-  font-weight: 600;
-}
-
 .launch-group-name:focus,
 .launch-link input:focus,
 .app-picker-field:focus-within {
   border-color: var(--focus);
   outline: none;
-}
-
-.launch-group-head .recorder {
-  width: auto;
-  min-width: 120px;
-  color: var(--muted);
 }
 
 .launch-items {
@@ -1296,12 +1285,6 @@
 
 .launch-link input {
   flex: 1;
-}
-
-.launch-more {
-  display: flex;
-  gap: 4px;
-  margin-left: -10px;
 }
 
 .focus-minutes {
@@ -1455,6 +1438,7 @@
   width: 0;
   min-width: 100px;
   max-width: 260px;
+  font-weight: 600;
 }
 
 .launch-group-head .recorder {
@@ -1519,6 +1503,7 @@
 }
 
 .launch-more {
+  display: flex;
   gap: 6px;
   margin-left: 0;
 }
