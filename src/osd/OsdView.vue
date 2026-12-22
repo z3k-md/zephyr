@@ -1,12 +1,12 @@
 <script setup lang="ts">
   import './osd.css';
-  import { computed, onMounted, ref } from 'vue';
+  import { computed, onMounted, ref, watch } from 'vue';
   import { useEvent } from '../events';
   import RowIcon from '../bar/RowIcon.vue';
-  import { capturePointer } from '../bar/pointer';
+  import { STEP, useMixer } from '../bar/mixer';
   import SpeakerIcon from '../bar/SpeakerIcon.vue';
   import masterSpeaker from './master-speaker.png';
-  import { osdHold, osdOpenSound, osdWheel, soundSetMuted, soundSetVolume } from '../api';
+  import { osdHold, osdOpenSound, osdWheel } from '../api';
   import type { VolumeShown } from '../types';
 
   // The volume overlay, at the screen's corner while the bar is closed: the keys' target as
@@ -33,52 +33,19 @@
     });
   });
 
-  const target = computed(
-    () => shown.value?.levels.find((level) => level.key === shown.value?.key) ?? null
-  );
+  // A level set here shows until the next press brings the system's.
+  const { held, withHeld, toggleMute, slide } = useMixer(() => {}, Infinity);
+  watch(shown, () => (held.value = {}));
+
+  const target = computed(() => {
+    const now = shown.value;
+    return now ? (withHeld(now.levels).find((level) => level.key === now.key) ?? null) : null;
+  });
   const percent = computed(() => Math.round((target.value?.volume ?? 0) * 100));
 
   function wheel(event: WheelEvent) {
     event.preventDefault();
-    void osdWheel(event.deltaY < 0 ? 0.02 : -0.02);
-  }
-
-  /** Changes the target here at once; the caller tells the system. */
-  function update(change: { volume?: number; muted?: boolean }) {
-    const now = shown.value;
-    const level = target.value;
-    if (!now || !level) return;
-    shown.value = {
-      ...now,
-      levels: now.levels.map((item) => (item.key === level.key ? { ...item, ...change } : item)),
-    };
-  }
-
-  function setLevel(volume: number) {
-    const level = target.value;
-    if (!level) return;
-    volume = Math.min(1, Math.max(0, Math.round(volume * 100) / 100));
-    const wasMuted = level.muted;
-    update({ volume, muted: false });
-    void soundSetVolume(level.key, volume).catch(() => {});
-    if (wasMuted) void soundSetMuted(level.key, false).catch(() => {});
-  }
-
-  function toggleMute() {
-    const level = target.value;
-    if (!level) return;
-    update({ muted: !level.muted });
-    void soundSetMuted(level.key, !level.muted).catch(() => {});
-  }
-
-  function slide(event: PointerEvent) {
-    const track = event.currentTarget as HTMLElement;
-    const place = (move: PointerEvent) => {
-      const box = track.getBoundingClientRect();
-      setLevel((move.clientX - box.left) / Math.max(1, box.width));
-    };
-    capturePointer(event, place);
-    place(event);
+    void osdWheel(event.deltaY < 0 ? STEP : -STEP);
   }
 </script>
 
@@ -100,7 +67,7 @@
       type="button"
       class="osd-source"
       :aria-label="target.muted ? `Unmute ${target.name}` : `Mute ${target.name}`"
-      @click.stop="toggleMute"
+      @click.stop="toggleMute(target)"
     >
       <img
         v-if="target.key === 'master'"
@@ -118,7 +85,7 @@
       :aria-valuenow="percent"
       aria-valuemin="0"
       aria-valuemax="100"
-      @pointerdown.prevent="slide"
+      @pointerdown.prevent="slide(target, $event)"
       @click.stop
     >
       <span class="osd-track" />
