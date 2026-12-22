@@ -269,3 +269,31 @@ jobs:
           else
             echo "Nothing to delete (draft: $draft)."
           fi
+
+  # Known advisories against develop's lockfiles, once a day. Nothing waits on this job, so a
+  # new advisory never holds up a nightly; a red run is a prompt to read its log.
+  advisories:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 6 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      # Built outside the repo with the runner's Rust, so rust-toolchain.toml isn't installed
+      # for a tool that only reads Cargo.lock.
+      - name: Install cargo-audit
+        working-directory: ${{ runner.temp }}
+        run: cargo install --locked cargo-audit@0.23.0
+
+      # From src-tauri, so it reads .cargo/audit.toml and its ignores.
+      - name: Rust advisories
+        working-directory: src-tauri
+        run: cargo-audit audit
+
+      - name: npm advisories
+        if: ${{ !cancelled() }}
+        run: bun audit
