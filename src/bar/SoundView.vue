@@ -256,14 +256,8 @@
     void change(() => soundShiftChannel(channel.key, by));
   }
 
-  async function useDevice(id: string) {
-    if (id === sound.value?.device?.id) return;
-    try {
-      await soundSetDevice(id);
-      poll.restart();
-    } catch (error) {
-      notice.value = errorMessage(error);
-    }
+  function useDevice(id: string) {
+    if (id !== sound.value?.device?.id) void change(() => soundSetDevice(id));
   }
 
   /** Tab: the next output device (Shift+Tab, the one before). */
@@ -272,7 +266,7 @@
     if (!now || now.devices.length < 2) return;
     const at = now.devices.findIndex((device) => device.id === now.device?.id);
     const next = (at + (back ? -1 : 1) + now.devices.length) % now.devices.length;
-    void useDevice(now.devices[next].id);
+    useDevice(now.devices[next].id);
   }
 
   function fader(channel: SoundChannel, index: number, event: PointerEvent) {
