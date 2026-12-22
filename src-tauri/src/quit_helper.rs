@@ -589,11 +589,14 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn only_the_process_that_started_then_is_ended() {
-        let mut child = std::process::Command::new(crate::elevated::system_tool("PING.EXE"))
-            .args(["-n", "30", "127.0.0.1"])
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
+        let ping = || {
+            std::process::Command::new(crate::elevated::system_tool("PING.EXE"))
+                .args(["-n", "30", "127.0.0.1"])
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        };
+        let mut child = ping();
         let pid = child.id();
         let mut system = sysinfo::System::new().unwrap();
         system.refresh_processes(
@@ -612,8 +615,36 @@ mod tests {
         // Started a minute later: some other process that has its ID now.
         let later = terminate(&[target(started + 60)]);
         assert_eq!(later.gone, [pid]);
+        let named = |name: &str| Target {
+            pid,
+            name: name.into(),
+            started,
+        };
+        // One the system needs, by its name or by its ID, is refused.
+        let refused = terminate(&[
+            named("csrss"),
+            Target {
+                pid: 4,
+                name: "PING".into(),
+                started: 0,
+            },
+        ]);
+        assert_eq!(refused.critical, [pid, 4]);
+        // Running another program by now.
+        assert_eq!(terminate(&[named("notepad")]).gone, [pid]);
+        assert!(child.try_wait().unwrap().is_none());
         let ended = terminate(&[target(started)]);
         assert_eq!(ended.ended, [pid]);
         assert!(child.wait().is_ok());
+
+        // When it started isn't known, any start will do.
+        let mut undated = ping();
+        let ended = terminate(&[Target {
+            pid: undated.id(),
+            name: "PING".into(),
+            started: 0,
+        }]);
+        assert_eq!(ended.ended, [undated.id()]);
+        assert!(undated.wait().is_ok());
     }
 }
