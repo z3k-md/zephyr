@@ -76,7 +76,7 @@ fi
 if $web; then
   step "Typecheck"
   if $node_ok; then
-    node node_modules/vue-tsc/bin/vue-tsc.js --noEmit --incremental --tsBuildInfoFile node_modules/.cache/vue-tsc.tsbuildinfo
+    bun run typecheck
   else
     echo "No Node on PATH: .vue files aren't type-checked here (Checks does it). Install Node 22+."
     bunx vue-tsc --noEmit
