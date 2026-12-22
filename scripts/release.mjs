@@ -16,22 +16,14 @@ context.logger = getLogger(context);
 const { options, plugins } = await resolveConfig(context, {}, { buildPlugins: true });
 
 // The CI policy the semantic-release CLI adds on top of core: a local run only reports what it
-// would release, and a pull request never releases.
-const { isCi, isPr } = context.envCi;
-let result = false;
-if (!isCi && !options.dryRun && !options.noCi) {
+// would release. (Its pull-request rule has nothing to do here: release.yml never runs on one.)
+if (!context.envCi.isCi && !options.dryRun && !options.noCi) {
   context.logger.warn(
     'This run was not triggered in a known CI environment, running in dry-run mode.'
   );
   options.dryRun = true;
 }
-if (isCi && isPr && !options.noCi) {
-  context.logger.log(
-    "This run was triggered by a pull request and therefore a new version won't be published."
-  );
-} else {
-  result = await semanticRelease({ context: { ...context, options }, plugins });
-}
+const result = await semanticRelease({ context: { ...context, options }, plugins });
 const next = result ? result.nextRelease : undefined;
 
 const outputs = { published: next ? 'true' : 'false' };
