@@ -1,7 +1,8 @@
 <script setup lang="ts">
-  import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+  import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
   import { vTip } from '../tip';
   import { usePoll } from '../poll';
+  import { useViewShown } from './viewShown';
   import KeyHints from '../components/KeyHints.vue';
   import BackButton from './BackButton.vue';
   import RowIcon from './RowIcon.vue';
@@ -82,7 +83,7 @@
   const drag = ref<{ app: string; over: string | null } | null>(null);
   /** A channel asked for by key (from the drawer or Alt+Mute), picked once they load. */
   const wanted = ref<string | null>(null);
-  const live = ref(false);
+  const live = useViewShown();
   const { withHeld, nudge, toggleMute, slide, wheel } = useMixer(
     (message) => (notice.value = message)
   );
@@ -90,18 +91,6 @@
   const { open: actionsOpen } = menu;
 
   const poll = usePoll(tick, POLL_MS, live);
-  onMounted(start);
-  onUnmounted(stop);
-
-  /** Refreshes while the bar shows; the bar stops it when it hides. */
-  function start() {
-    if (!live.value) live.value = true;
-    else poll.restart();
-  }
-
-  function stop() {
-    live.value = false;
-  }
 
   async function tick() {
     try {
@@ -532,7 +521,7 @@
     }
   }
 
-  defineExpose({ onKey, start, stop, select });
+  defineExpose({ onKey, select });
 </script>
 
 <template>

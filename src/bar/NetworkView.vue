@@ -1,9 +1,10 @@
 <script setup lang="ts">
-  import { computed, onMounted, onUnmounted, ref } from 'vue';
+  import { computed, ref } from 'vue';
   import { GLYPHS } from './glyphs';
   import { vTip } from '../tip';
   import { bytes, elapsed } from '../format';
   import { usePoll } from '../poll';
+  import { useViewShown } from './viewShown';
   import KeyHints from '../components/KeyHints.vue';
   import BackButton from './BackButton.vue';
   import ActionMenu from '../components/ActionMenu.vue';
@@ -41,33 +42,16 @@
   const notice = ref<string | null>(null);
   const menu = useActionMenu(() => actions.value);
   const { open: actionsOpen } = menu;
-  const live = ref(false);
+  // The addresses again each time the view shows.
+  const live = useViewShown(() => void loadAddresses());
 
   /** The speed test: running with its latest reading, or finished with its result. */
   const speed = useSpeedTest();
   const { running: testRunning, testing, result } = speed;
 
   // The history every second and the public address every 30, while live.
-  const history = usePoll(tick, 1000, live);
-  const publicAddress = usePoll(loadPublic, 30000, live);
-
-  onMounted(start);
-  onUnmounted(stop);
-
-  /** Refreshes while the bar shows; the bar stops it when it hides. */
-  function start() {
-    void loadAddresses();
-    if (!live.value) {
-      live.value = true;
-      return;
-    }
-    history.restart();
-    publicAddress.restart();
-  }
-
-  function stop() {
-    live.value = false;
-  }
+  usePoll(tick, 1000, live);
+  usePoll(loadPublic, 30000, live);
 
   async function tick() {
     try {
@@ -418,7 +402,7 @@
     if (event.key === 'Tab' || event.key === 'Enter') event.preventDefault();
   }
 
-  defineExpose({ onKey, start, stop, runSpeedTest });
+  defineExpose({ onKey, runSpeedTest });
 </script>
 
 <template>

@@ -565,10 +565,6 @@
       return;
     }
     if (place.open === 'view') {
-      // Readings and lists that stopped while the bar was hidden.
-      if (view.value === 'resources') resourcesView.value?.start();
-      if (view.value === 'network') networkView.value?.start();
-      if (view.value === 'sound') soundView.value?.start();
       // Copies made while the bar was hidden.
       if (view.value === 'clip') void clipView.value?.refresh();
       return;
@@ -587,9 +583,6 @@
     hiddenAt = performance.now();
     pauseTimers();
     hiddenAtWall = Date.now();
-    resourcesView.value?.stop();
-    networkView.value?.stop();
-    soundView.value?.stop();
     typingView.value?.pause();
   }
 

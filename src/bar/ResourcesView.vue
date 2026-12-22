@@ -7,6 +7,7 @@
   import { gpuTitle } from './footerStats';
   import { isMac } from '../keys';
   import { useLater, usePoll } from '../poll';
+  import { useViewShown } from './viewShown';
   import KeyHints from '../components/KeyHints.vue';
   import BackButton from './BackButton.vue';
   import ActionMenu from '../components/ActionMenu.vue';
@@ -98,7 +99,7 @@
   const drill = ref<Drill | null>(null);
   const heat = ref<CoreHeat | null>(null);
   const memoryParts = ref<MemoryBreakdown | null>(null);
-  const live = ref(false);
+  const live = useViewShown(undefined, closeTable);
 
   /** How long the last tick took, start to finish, for the footer's tooltip. */
   const tickMs = ref(0);
@@ -111,7 +112,7 @@
   const smoothed = new Map<string, number>();
   const pointerIn = ref(false);
   const later = useLater();
-  const poll = usePoll(tick, 1000, live);
+  usePoll(tick, 1000, live);
   const connection = useNetworkSummary(live);
   const trends = new AppTrends();
   const sampledAt = ref(0);
@@ -230,12 +231,11 @@
   }
 
   onMounted(async () => {
-    start();
     await nextTick();
     inputEl.value?.focus();
   });
 
-  onUnmounted(stop);
+  onUnmounted(closeTable);
 
   // The inspector stays beside the list, following both arrow keys and clicks.
   let detailRequest = 0;
@@ -261,15 +261,8 @@
     void tick();
   });
 
-  /** Ticks while the bar shows; the bar stops it when it hides. */
-  function start() {
-    if (live.value) poll.restart();
-    else live.value = true;
-  }
-
   /** The backend lets the process table go once nothing has asked for it in a while. */
-  function stop() {
-    live.value = false;
+  function closeTable() {
     void resourcesClosed().catch(() => undefined);
   }
 
@@ -722,7 +715,7 @@
     return `${Math.min(100, Math.max(0, row.cpu ?? 0))}%`;
   }
 
-  defineExpose({ onKey, start, stop });
+  defineExpose({ onKey });
 </script>
 
 <template>
