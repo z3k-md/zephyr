@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { NetworkSummary } from '../types';
-import { gradePill, gradeTone, msText, tone } from './network';
+import type { HopStats, NetworkSummary } from '../types';
+import { gradePill, gradeTone, hopLine, msText, tone } from './network';
 
 const summary = (over: Partial<NetworkSummary>) =>
   ({ watching: true, offline: false, median: 18, grade: 'fair', ...over }) as NetworkSummary;
@@ -29,5 +29,31 @@ describe('a reading', () => {
   ] as const)('%s ms reads "%s", toned "%s"', (value, text, toned) => {
     expect(msText(value)).toBe(text);
     expect(tone(value, 100, 300)).toBe(toned);
+  });
+});
+
+describe('a hop in the copied summary', () => {
+  const stats = (over: Partial<HopStats>) =>
+    ({
+      median: 4,
+      p95: 9.4,
+      jitter: 1.2,
+      loss: 0,
+      sent: 10,
+      last: 4,
+      lastLost: false,
+      ...over,
+    }) as HopStats;
+
+  it('reads its numbers in ms', () => {
+    expect(hopLine('Router', stats({}))).toBe(
+      'Router: median 4 ms, p95 9.4 ms, jitter 1.2 ms, 0% loss'
+    );
+  });
+
+  it('shows a bare dash where there is no reading', () => {
+    expect(hopLine('DNS', stats({ median: null, p95: null, jitter: null, sent: 0 }))).toBe(
+      'DNS: median —, p95 —, jitter —, 0% loss'
+    );
   });
 });

@@ -5,7 +5,7 @@ import { ref, type Ref } from 'vue';
 import { networkSummary } from '../api';
 import { usePoll } from '../poll';
 import { ago } from '../format';
-import type { NetworkBucket, NetworkGrade, NetworkSummary, SpeedResult } from '../types';
+import type { HopStats, NetworkBucket, NetworkGrade, NetworkSummary, SpeedResult } from '../types';
 
 export const GRADE_NAMES: Record<NetworkGrade, string> = {
   good: 'Good',
@@ -37,6 +37,11 @@ export function ms(value: number | null | undefined): string {
 /** "18 ms", or "—" with no reading. */
 export function msText(value: number | null): string {
   return value !== null ? `${ms(value)} ms` : '—';
+}
+
+/** "Router: median 4 ms, p95 9 ms, jitter 1 ms, 0% loss", a hop in the copied summary. */
+export function hopLine(name: string, stats: HopStats): string {
+  return `${name}: median ${msText(stats.median)}, p95 ${msText(stats.p95)}, jitter ${msText(stats.jitter)}, ${lossText(stats.loss)}% loss`;
 }
 
 /** A reading's color: 'warn' from `warn` up, 'bad' from `bad` up. No reading is fine. */

@@ -15,6 +15,7 @@
   import {
     gradePill,
     gradeTone,
+    hopLine,
     lastTestLine,
     latencyCeiling,
     lossText,
@@ -319,14 +320,12 @@
   function summaryText(): string {
     const now = data.value;
     if (!now) return '';
-    const hop = (name: string, stats: HopStats) =>
-      `${name}: median ${ms(stats.median)} ms, p95 ${ms(stats.p95)} ms, jitter ${ms(stats.jitter)} ms, ${lossText(stats.loss)}% loss`;
     const lines = [
       `Connection, last ${elapsed(seconds.value)} (${new Date().toLocaleString()})`,
       now.summary.verdict,
-      hop(`Internet (1.1.1.1)`, now.internet),
-      hop(`Router (${now.summary.gateway ?? 'none'})`, now.router),
-      hop(`DNS (${now.summary.dns ?? 'none'})`, now.dnsHop),
+      hopLine(`Internet (1.1.1.1)`, now.internet),
+      hopLine(`Router (${now.summary.gateway ?? 'none'})`, now.router),
+      hopLine(`DNS (${now.summary.dns ?? 'none'})`, now.dnsHop),
     ];
     const last = result.value ?? props.lastSpeed;
     if (last) lines.push(`Speed test: ${speedLine(last)}`);
