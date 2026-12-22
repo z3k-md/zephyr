@@ -121,8 +121,12 @@ async function focusTab(page, except) {
     .filter((tab) => tab.id !== except && tab.url && sameTab(tab.url, page))
     .sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))[0];
   if (!open) return false;
-  await chrome.tabs.update(open.id, { active: true });
-  await chrome.windows.update(open.windowId, { focused: true });
+  return bringToFront(open);
+}
+
+async function bringToFront(tab) {
+  await chrome.tabs.update(tab.id, { active: true });
+  await chrome.windows.update(tab.windowId, { focused: true });
   return true;
 }
 
@@ -146,6 +150,12 @@ function connect() {
   };
 }
 
+/** The requests that bring a tab to the front, each answered with whether one was found. */
+const FINDERS = {
+  focus: (message) => focusTab(message.url),
+  focusPlaying: (message) => focusPlaying(message.title),
+};
+
 async function answer(data) {
   let message;
   try {
@@ -157,11 +167,8 @@ async function answer(data) {
     socket?.send(JSON.stringify({ type: 'pong' }));
   } else if (message.type === 'focusBlock') {
     await applyFocusBlock(blockFrom(message));
-  } else if (message.type === 'focus') {
-    const found = await focusTab(message.url).catch(() => false);
-    socket?.send(JSON.stringify({ type: 'focused', id: message.id, found }));
-  } else if (message.type === 'focusPlaying') {
-    const found = await focusPlaying(message.title).catch(() => false);
+  } else if (Object.hasOwn(FINDERS, message.type)) {
+    const found = await FINDERS[message.type](message).catch(() => false);
     socket?.send(JSON.stringify({ type: 'focused', id: message.id, found }));
   }
 }
@@ -178,9 +185,7 @@ async function focusPlaying(title) {
   const tab =
     audible.find(has) ?? audible[0] ?? (await chrome.tabs.query({})).sort(latest).find(has);
   if (!tab) return false;
-  await chrome.tabs.update(tab.id, { active: true });
-  await chrome.windows.update(tab.windowId, { focused: true });
-  return true;
+  return bringToFront(tab);
 }
 
 chrome.runtime.onStartup.addListener(connect);
