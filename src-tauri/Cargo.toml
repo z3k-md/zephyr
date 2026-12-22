@@ -51,7 +51,7 @@ cpal = "0.18"
 # first time voice is used, so the library stays out of the Zephyr binary. `api-31` is the
 # API ort 2.0.0-rc.15 was built for (ONNX Runtime 1.31). DirectML is not a feature: the
 # newest Microsoft.ML.OnnxRuntime.DirectML package is 1.24.4, which is too old for API 31.
-parakeet-rs = { version = "0.4.4", default-features = false, features = ["load-dynamic", "api-31"] }
+parakeet-rs = { version = "0.5.0", default-features = false, features = ["load-dynamic", "api-31"] }
 getrandom = "0.4"
 tiny_http = "0.12"
 uuid = { version = "1", features = ["v4"] }
