@@ -19,7 +19,9 @@ code:
   - src/bar/useTypeAhead.ts
   - src/bar/queryField.ts
   - src/bar/queryField.test.ts
-  - src/bar/useSuggest.ts
+  - src/bar/useSuggest*.ts
+  - src/bar/views.ts
+  - src/bar/viewShown*.ts
   - src/bar/google.ts
   - src/bar/footerStats.ts
   - src/bar/footerFit.ts

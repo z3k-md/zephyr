@@ -14,7 +14,8 @@ code:
   - src/bar/Sound*.vue
   - src/bar/MixerRow.vue
   - src/components/SpeakerIcon.vue
-  - src/bar/mixer.ts
+  - src/bar/mixer*.ts
+  - src/bar/pointer.ts
   - src/bar/columns*.ts
   - src/osd/**
 ---

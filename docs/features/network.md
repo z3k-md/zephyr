@@ -12,7 +12,7 @@ code:
   - src-tauri/src/net/platform.rs
   - src-tauri/src/commands/net.rs
   - src/bar/Network*.vue
-  - src/bar/network.ts
+  - src/bar/network*.ts
 ---
 
 Type `ping` or `network` and press **Enter**. You can also select a connection warning in the footer. Charts refresh every second while the view is open. Hover over the chart or use **←** and **→** to see exact readings. The chart grows to show up to 15 minutes of activity.

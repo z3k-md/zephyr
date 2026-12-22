@@ -6,7 +6,7 @@ group: utilities
 platforms: [windows, macos]
 since: 2.8.0
 code:
-  - src-tauri/src/resources.rs
+  - src-tauri/src/resources/**
   - src-tauri/src/gpu.rs
   - src-tauri/src/cputemp.rs
   - src-tauri/src/elevated.rs
