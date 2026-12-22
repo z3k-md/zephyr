@@ -1,7 +1,7 @@
 use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 
-use super::{blocking, publish};
+use super::blocking;
 use crate::bar;
 use crate::notes;
 use crate::shortcut;
@@ -96,7 +96,7 @@ pub async fn save_notes_shortcut(app: AppHandle, shortcut: String) -> Result<Per
         shortcut::apply(&app, |persisted| {
             persisted.set_notes_shortcut(shortcut.clone())
         })?;
-        publish(&app)
+        crate::saved::announce(&app)
     })
     .await
 }

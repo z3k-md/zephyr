@@ -1,7 +1,7 @@
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 
-use super::{blocking, publish, save};
+use super::{blocking, save};
 use crate::bar;
 use crate::shell::{self, ShellEvent, ShellInfo};
 use crate::state::{AppState, Persisted};
@@ -24,7 +24,7 @@ pub async fn shell_run(
             persisted.shell.record(&command);
             Ok(())
         })?;
-        publish(&app).map(|_| ())
+        crate::saved::announce(&app).map(|_| ())
     })
     .await
 }
@@ -49,7 +49,7 @@ pub async fn shell_open_terminal(
                 persisted.shell.record(&command);
                 Ok(())
             })?;
-            publish(&app)?;
+            crate::saved::announce(&app)?;
         }
         bar::hide(&app);
         Ok(())

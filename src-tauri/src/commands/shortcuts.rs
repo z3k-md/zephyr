@@ -1,6 +1,6 @@
 use tauri::{AppHandle, Emitter};
 
-use super::{blocking, publish};
+use super::blocking;
 use crate::bar::{self, View};
 use crate::shortcut;
 use crate::state::Persisted;
@@ -30,7 +30,7 @@ fn save_binding_now(app: &AppHandle, binding: crate::state::Binding) -> Result<P
         persisted.bindings = updated;
         Ok(())
     })?;
-    publish(app)
+    crate::saved::announce(app)
 }
 
 /// The targets whose hotkey couldn't be registered because another app holds it.

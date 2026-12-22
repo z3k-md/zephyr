@@ -1,7 +1,7 @@
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
-use super::{blocking, publish, save, save_now};
+use super::{blocking, save, save_now};
 use crate::shortcut;
 use crate::state::{AppState, Persisted};
 use crate::window;
@@ -115,7 +115,7 @@ pub async fn save_settings(
         shortcut::apply(&app, |persisted| {
             persisted.set_general(summon_shortcut.clone(), launch_at_startup)
         })?;
-        start_at_sign_in(&app, publish(&app)?)
+        start_at_sign_in(&app, crate::saved::announce(&app)?)
     })
     .await
 }

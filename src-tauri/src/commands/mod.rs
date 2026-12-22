@@ -64,13 +64,6 @@ fn on_main(app: &AppHandle, work: fn(&AppHandle)) {
     }
 }
 
-/// Sends every window the saved settings, after a write, and answers with them for the
-/// command to answer its page with. Windows hear of writes in the order they were made
-/// (see `crate::saved`).
-fn publish(app: &AppHandle) -> Result<Persisted, String> {
-    crate::saved::announce(app)
-}
-
 #[tauri::command]
 pub fn get_snapshot(state: State<'_, AppState>) -> Result<Persisted, String> {
     state.snapshot().map(|snapshot| Persisted::clone(&snapshot))
@@ -91,5 +84,5 @@ fn save_now(
     change: impl FnOnce(&mut Persisted) -> Result<(), String>,
 ) -> Result<Persisted, String> {
     app.state::<AppState>().update(change)?;
-    publish(app)
+    crate::saved::announce(app)
 }

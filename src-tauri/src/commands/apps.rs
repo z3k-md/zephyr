@@ -1,6 +1,6 @@
 use tauri::AppHandle;
 
-use super::{blocking, publish};
+use super::blocking;
 use crate::apps;
 use crate::bar;
 use crate::query::DispatchOutcome;
@@ -83,7 +83,7 @@ pub async fn save_launch_groups(
             persisted.launch_groups = groups.clone();
             Ok(())
         })?;
-        publish(&app)
+        crate::saved::announce(&app)
     })
     .await
 }

@@ -1,6 +1,6 @@
 use tauri::{AppHandle, Manager};
 
-use super::{blocking, publish};
+use super::blocking;
 use crate::state::AppState;
 use crate::{bar, window};
 
@@ -61,7 +61,7 @@ pub async fn save_typing_result(
             Ok(())
         })?;
         if best {
-            let _ = publish(&app);
+            let _ = crate::saved::announce(&app);
         }
         Ok(best)
     })

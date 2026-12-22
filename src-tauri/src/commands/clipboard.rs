@@ -3,7 +3,7 @@
 
 use tauri::AppHandle;
 
-use super::{blocking, on_main, publish};
+use super::{blocking, on_main};
 use crate::bar;
 use crate::clipboard;
 use crate::shortcut;
@@ -92,7 +92,7 @@ pub async fn save_clipboard_settings(
             shortcut::apply(&app, |persisted| persisted.set_clipboard(settings.clone()))?;
         clipboard::apply_settings(snapshot.clipboard.clone());
         crate::clip_cycle::apply(&app, &snapshot);
-        publish(&app)
+        crate::saved::announce(&app)
     })
     .await
 }

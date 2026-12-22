@@ -3,7 +3,7 @@
 
 use tauri::AppHandle;
 
-use super::{blocking, publish};
+use super::blocking;
 use crate::state::Persisted;
 use crate::voice::download::Status;
 use crate::voice::{self, download, session};
@@ -55,7 +55,7 @@ pub async fn save_voice_settings(
             persisted.set_voice(enabled, shortcut.clone(), dictate_shortcut.clone())
         })?;
         download::emit(&app);
-        publish(&app)
+        crate::saved::announce(&app)
     })
     .await
 }
