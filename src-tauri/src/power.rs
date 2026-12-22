@@ -703,7 +703,7 @@ mod tests {
     fn on(day: i8, hour: i8, minute: i8) -> ZonedDateTime {
         date(2026, 10, day)
             .at(hour, minute, 0, 0)
-            .to_zoned_datetime(TimeZone::system())
+            .to_zoned_datetime(crate::zones::local())
             .unwrap()
     }
 

@@ -91,15 +91,8 @@ impl Host for Live {
 }
 
 fn local_clock() -> (Timestamp, TimeZone) {
-    (Timestamp::now(), local_zone())
-}
-
-/// The machine's zone. Floating times use the offset in effect on their own date.
-fn local_zone() -> TimeZone {
-    TimeZone::try_system()
-        .ok()
-        .and_then(|zone| zone.iana_name().and_then(crate::zones::named))
-        .unwrap_or(TimeZone::UTC)
+    // Floating times use the offset in effect on their own date.
+    (Timestamp::now(), crate::zones::local())
 }
 
 async fn fetch_ics(url: &str) -> Result<String, String> {

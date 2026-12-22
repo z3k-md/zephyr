@@ -24,6 +24,12 @@ pub fn named(name: &str) -> Option<TimeZone> {
     (zone.iana_name() == Some(name)).then_some(zone)
 }
 
+/// This computer's zone: the one TZ names, else the system's own; UTC when neither can be
+/// found.
+pub fn local() -> TimeZone {
+    TimeZone::try_system().unwrap_or(TimeZone::UTC)
+}
+
 /// Every zone name, in byte order.
 pub fn names() -> &'static [String] {
     static NAMES: OnceLock<Vec<String>> = OnceLock::new();

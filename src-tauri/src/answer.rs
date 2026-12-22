@@ -22,7 +22,7 @@ pub fn inline(input: &str, now: Timestamp) -> Option<Answer> {
     if input.is_empty() || input.len() > 200 {
         return None;
     }
-    let local = TimeZone::system().to_offset(now);
+    let local = zones::local().to_offset(now);
     clock_answer(input, now, local)
         .or_else(|| time_answer(input, now))
         .or_else(|| calculate(input))
