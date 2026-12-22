@@ -34,6 +34,17 @@ export function ms(value: number | null | undefined): string {
   return String(Math.round(value));
 }
 
+/** "18 ms", or "—" with no reading. */
+export function msText(value: number | null): string {
+  return value !== null ? `${ms(value)} ms` : '—';
+}
+
+/** A reading's color: 'warn' from `warn` up, 'bad' from `bad` up. No reading is fine. */
+export function tone(value: number | null, warn: number, bad: number): '' | 'warn' | 'bad' {
+  const v = value ?? 0;
+  return v >= bad ? 'bad' : v >= warn ? 'warn' : '';
+}
+
 /** Loss as a percentage: "0", "0.3", "12". */
 export function lossText(loss: number): string {
   const percent = loss * 100;

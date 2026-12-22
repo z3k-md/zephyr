@@ -19,9 +19,11 @@
     latencyCeiling,
     lossText,
     ms,
+    msText,
     networkWindow,
     note,
     speedLine,
+    tone,
   } from './network';
   import { useSpeedTest } from '../speedTest';
 
@@ -258,17 +260,9 @@
   });
 
   /** Slow answers: amber past 100 ms, red past 300. */
-  function slowness(value: number | null): string {
-    return (value ?? 0) >= 300 ? 'bad' : (value ?? 0) >= 100 ? 'warn' : '';
-  }
-
-  function jitterTone(value: number | null) {
-    return (value ?? 0) >= 30 ? 'bad' : (value ?? 0) >= 10 ? 'warn' : '';
-  }
-
-  function lossTone(value: number) {
-    return value >= 0.02 ? 'bad' : value >= 0.005 ? 'warn' : '';
-  }
+  const slowness = (value: number | null) => tone(value, 100, 300);
+  const jitterTone = (value: number | null) => tone(value, 10, 30);
+  const lossTone = (value: number) => tone(value, 0.005, 0.02);
 
   const hops = computed(() => {
     const now = data.value;
@@ -277,11 +271,11 @@
       name,
       where,
       link,
-      now: stats.lastLost ? 'lost' : stats.last !== null ? `${ms(stats.last)} ms` : '—',
+      now: stats.lastLost ? 'lost' : msText(stats.last),
       nowTone: stats.lastLost ? 'bad' : slowness(stats.last),
-      median: stats.median !== null ? `${ms(stats.median)} ms` : '—',
-      p95: stats.p95 !== null ? `${ms(stats.p95)} ms` : '—',
-      jitter: stats.jitter !== null ? `${ms(stats.jitter)} ms` : '—',
+      median: msText(stats.median),
+      p95: msText(stats.p95),
+      jitter: msText(stats.jitter),
       jitterTone: jitterTone(stats.jitter),
       loss: stats.sent ? `${lossText(stats.loss)}%` : '—',
       lossTone: lossTone(stats.loss),
@@ -440,12 +434,10 @@
       </div>
       <template v-if="summary?.watching && summary.measured && !summary.offline">
         <div class="net-stat">
-          Median<b>{{ summary.median === null ? '—' : ms(summary.median) + ' ms' }}</b>
+          Median<b>{{ msText(summary.median) }}</b>
         </div>
         <div class="net-stat">
-          Jitter<b :class="jitterTone(summary.jitter)">{{
-            summary.jitter === null ? '—' : ms(summary.jitter) + ' ms'
-          }}</b>
+          Jitter<b :class="jitterTone(summary.jitter)">{{ msText(summary.jitter) }}</b>
         </div>
         <div class="net-stat">
           Loss<b :class="lossTone(summary.loss)">{{ lossText(summary.loss) }}%</b>
