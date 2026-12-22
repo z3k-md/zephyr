@@ -182,10 +182,6 @@ impl SpeechGate {
         model_input(buffer, &self.segments())
     }
 
-    pub fn model_input_len(&self, buffer_len: usize) -> usize {
-        model_input_len(buffer_len, &self.segments())
-    }
-
     fn push_frame(&mut self, db: f32, frame_end: usize) {
         let speech = is_speech(db, self.floor_db());
         if speech {
@@ -568,7 +564,7 @@ mod tests {
         let input = gate.model_input(&buffer);
         let expected = buffer[burst_at - pad_before..burst_end + pad_after].to_vec();
         assert_eq!(input, expected);
-        assert_eq!(gate.model_input_len(buffer.len()), input.len());
+        assert_eq!(model_input_len(buffer.len(), &gate.segments()), input.len());
         // Room tone before the pad, and the tail past the pad, are gone.
         assert!(input.len() < buffer.len());
     }
@@ -668,7 +664,7 @@ mod tests {
         let span =
             (second_end + samples_for_ms(PAD_AFTER_MS)) - (first - samples_for_ms(PAD_BEFORE_MS));
         assert!(input.len() < span);
-        assert_eq!(input.len(), gate.model_input_len(split.len()));
+        assert_eq!(input.len(), model_input_len(split.len(), &gate.segments()));
         // Speech samples themselves are all present.
         assert!(
             input
