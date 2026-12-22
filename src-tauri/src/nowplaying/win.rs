@@ -269,56 +269,16 @@ pub fn focus_app(source_app: &str) -> bool {
     .is_ok()
 }
 
+/// The program's frontmost window from the list the bar took as it opened, which is where
+/// this is asked from.
 fn focus_program(exe: &str) -> bool {
-    use windows::Win32::Foundation::{HWND, LPARAM};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GW_OWNER, GetWindow, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic,
-        IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
-    };
-    use windows::core::BOOL;
-
-    struct Search {
-        exe: String,
-        found: Option<HWND>,
-    }
-
-    unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> BOOL {
-        let search = unsafe { &mut *(data.0 as *mut Search) };
-        unsafe {
-            // A program's main window: shown, titled and not owned by another window.
-            if !IsWindowVisible(hwnd).as_bool()
-                || GetWindowTextLengthW(hwnd) == 0
-                || GetWindow(hwnd, GW_OWNER).is_ok_and(|owner| !owner.is_invalid())
-            {
-                return true.into();
-            }
-            let mut pid = 0;
-            GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            if let Some(path) = crate::util::process_path(pid) {
-                let name = path.rsplit('\\').next().unwrap_or_default();
-                if name.eq_ignore_ascii_case(&search.exe) {
-                    search.found = Some(hwnd);
-                    return false.into();
-                }
-            }
-        }
-        true.into()
-    }
-
-    let mut search = Search {
-        exe: exe.to_string(),
-        found: None,
-    };
-    unsafe {
-        let _ = EnumWindows(Some(visit), LPARAM(&mut search as *mut Search as isize));
-        let Some(hwnd) = search.found else {
-            return false;
-        };
-        if IsIconic(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
-        }
-        SetForegroundWindow(hwnd).as_bool()
-    }
+    crate::running::all()
+        .iter()
+        .find(|window| {
+            let name = window.exe.rsplit('\\').next().unwrap_or_default();
+            name.eq_ignore_ascii_case(exe)
+        })
+        .is_some_and(|window| crate::running::focus(window.handle))
 }
 
 /// Moves the volume of every audio session `exe` has (a browser plays from more than one
