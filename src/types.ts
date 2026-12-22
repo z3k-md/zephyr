@@ -95,7 +95,6 @@ export interface VoiceModelCard {
   downloading: boolean;
   received: number;
   total: number;
-  sizeBytes: number;
 }
 
 /** The speech model and what the engine has loaded. */
@@ -357,7 +356,6 @@ export interface ClipCycleShown {
 /** `clipcycle-done`: the list is gone and the pill is up. Rust hides the window after it. */
 export interface ClipCycleDone {
   title: string;
-  kind: ClipKind;
   pasted: boolean;
 }
 
@@ -491,7 +489,6 @@ interface SyncDevice {
   displayName: string;
   lastSeenAt: string | null;
   revokedAt: string | null;
-  createdAt: string | null;
 }
 
 export type PermissionId = 'accessibility' | 'automation' | 'files' | 'screen';
@@ -870,7 +867,6 @@ export interface Quote {
   symbol: string;
   name: string;
   currency: string;
-  exchange: string;
   crypto: boolean;
   price: number;
   /** What the change is measured from: the close before the chart starts, or for crypto's

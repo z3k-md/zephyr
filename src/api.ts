@@ -783,7 +783,6 @@ export function saveCpuTemp(enabled: boolean): Promise<Snapshot> {
 }
 
 export function cpuTempStatus(): Promise<{
-  pawnio: boolean;
   celsius: number | null;
   needsSetup: boolean;
 }> {

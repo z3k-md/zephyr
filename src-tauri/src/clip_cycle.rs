@@ -471,7 +471,7 @@ mod win {
     };
 
     use super::gesture::{self, Command, Machine};
-    use crate::clipboard::{self, ClipSummary, Kind};
+    use crate::clipboard::{self, ClipSummary};
     use crate::overlay::{Overlay, Screen, Spot};
 
     /// How long the confirmation pill stays after a copy or paste.
@@ -506,7 +506,6 @@ mod win {
     #[serde(rename_all = "camelCase")]
     struct Done {
         title: String,
-        kind: Kind,
         pasted: bool,
     }
 
@@ -678,7 +677,6 @@ mod win {
             "clipcycle-done",
             Done {
                 title: item.title.clone(),
-                kind: item.kind,
                 pasted,
             },
         );

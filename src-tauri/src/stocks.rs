@@ -20,8 +20,6 @@ pub struct Quote {
     pub symbol: String,
     pub name: String,
     pub currency: String,
-    /// Where it trades, as Yahoo names it ("NasdaqGS", "NYSE").
-    pub exchange: String,
     pub crypto: bool,
     pub price: f64,
     /// What the change is measured from: the close before the chart starts, or for crypto's
@@ -139,7 +137,6 @@ struct RawResult {
 struct RawMeta {
     symbol: String,
     currency: String,
-    full_exchange_name: String,
     instrument_type: String,
     regular_market_price: Option<f64>,
     regular_market_time: i64,
@@ -199,7 +196,6 @@ impl Raw {
             name: name.strip_suffix(" USD").unwrap_or(&name).to_string(),
             symbol: meta.symbol,
             currency: meta.currency,
-            exchange: meta.full_exchange_name,
             crypto,
             price,
             reference,

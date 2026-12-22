@@ -977,7 +977,6 @@ mod tests {
                 public_key: *public_key,
                 last_seen_at: None,
                 revoked_at: None,
-                created_at: None,
             };
             self.state.lock().unwrap().devices.push(device.clone());
             Ok(device)

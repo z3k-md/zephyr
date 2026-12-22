@@ -25,7 +25,6 @@ pub struct ModelCard {
     pub downloading: bool,
     pub received: u64,
     pub total: u64,
-    pub size_bytes: u64,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -82,7 +81,6 @@ fn card(state: &State) -> ModelCard {
         } else {
             model::MODEL_BYTES
         },
-        size_bytes: model::MODEL_BYTES,
     }
 }
 

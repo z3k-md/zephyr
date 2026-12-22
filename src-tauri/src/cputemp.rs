@@ -171,7 +171,7 @@ mod imp {
     }
 
     /// Whether PawnIO's library is installed.
-    pub fn pawnio_installed() -> bool {
+    fn pawnio_installed() -> bool {
         pawnio_library().is_some_and(|path| path.exists())
     }
 
@@ -536,7 +536,7 @@ mod imp {
 #[cfg(windows)]
 use imp::{disable, enable};
 #[cfg(windows)]
-pub use imp::{helper, needs_setup, pawnio_installed, read, start};
+pub use imp::{helper, needs_setup, read, start};
 
 /// Turns the reading on or off, from Settings. Either way Windows asks for permission once:
 /// on sets the helper up and starts it, off stops it and removes its task and its copy. It
@@ -551,9 +551,6 @@ mod imp_other {
         None
     }
     pub fn start(_settings: &crate::state::Persisted) {}
-    pub fn pawnio_installed() -> bool {
-        false
-    }
     pub fn enable() -> Result<(), String> {
         Err("CPU temperature through PawnIO is for Windows".into())
     }
@@ -569,7 +566,7 @@ mod imp_other {
 #[cfg(not(windows))]
 use imp_other::{disable, enable};
 #[cfg(not(windows))]
-pub use imp_other::{helper, needs_setup, pawnio_installed, read, start};
+pub use imp_other::{helper, needs_setup, read, start};
 
 #[cfg(test)]
 mod tests {

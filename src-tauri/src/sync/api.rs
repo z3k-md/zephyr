@@ -159,7 +159,6 @@ pub struct Device {
     pub public_key: Key32,
     pub last_seen_at: Option<String>,
     pub revoked_at: Option<String>,
-    pub created_at: Option<String>,
 }
 
 fn device(row: &Value) -> Option<Device> {
@@ -170,7 +169,6 @@ fn device(row: &Value) -> Option<Device> {
         public_key: key32(&row["public_key"])?,
         last_seen_at: row["last_seen_at"].as_str().map(str::to_string),
         revoked_at: row["revoked_at"].as_str().map(str::to_string),
-        created_at: row["created_at"].as_str().map(str::to_string),
     })
 }
 
@@ -178,7 +176,7 @@ pub async fn devices(access: &str) -> Result<Vec<Device>, String> {
     let body = send(rest(
         reqwest::Method::GET,
         access,
-        "devices?select=id,platform,display_name,public_key,last_seen_at,revoked_at,created_at&order=created_at",
+        "devices?select=id,platform,display_name,public_key,last_seen_at,revoked_at&order=created_at",
     )?)
     .await?;
     Ok(body
