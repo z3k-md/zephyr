@@ -289,21 +289,30 @@ impl Command {
 pub fn run(saved: &[Channel], key: &str, command: Command) -> Option<Mixer> {
     let channels = normalize(saved);
     let mut mixer = assemble(audio::snapshot()?, &channels);
-    let target = if key == MASTER_KEY {
-        Target::Master
-    } else {
-        let keys: Vec<String> = mixer
-            .apps
-            .iter()
-            .filter(|app| app.channel == key)
-            .map(|app| app.key.clone())
-            .collect();
-        if keys.is_empty() {
-            return None;
-        }
-        Target::Apps(keys)
-    };
-    let (volume, muted) = audio::change(&target, |level, muted| command.apply(level, muted))?;
+    let target = target(&mixer, key)?;
+    let after = audio::change(&target, |level, muted| command.apply(level, muted))?;
+    settle(&mut mixer, key, after);
+    Some(mixer)
+}
+
+/// What the channel `key` moves: the device for master, else every app in it. None when it
+/// has nothing open.
+fn target(mixer: &Mixer, key: &str) -> Option<Target> {
+    if key == MASTER_KEY {
+        return Some(Target::Master);
+    }
+    let keys: Vec<String> = mixer
+        .apps
+        .iter()
+        .filter(|app| app.channel == key)
+        .map(|app| app.key.clone())
+        .collect();
+    (!keys.is_empty()).then_some(Target::Apps(keys))
+}
+
+/// Writes the level the system settled on back to the channel `key` and its apps, so the mix
+/// returned matches without another snapshot.
+fn settle(mixer: &mut Mixer, key: &str, (volume, muted): (f32, bool)) {
     for app in mixer.apps.iter_mut().filter(|app| app.channel == key) {
         app.volume = volume;
         app.muted = muted;
@@ -312,7 +321,6 @@ pub fn run(saved: &[Channel], key: &str, command: Command) -> Option<Mixer> {
         channel.volume = volume;
         channel.muted = muted;
     }
-    Some(mixer)
 }
 
 /// Puts the app `key` in channel `to`; rest takes it out of every channel.
@@ -547,6 +555,60 @@ mod tests {
         assert_eq!(Command::Step(-0.02).apply(0.01, true), (0.0, true));
         assert_eq!(Command::ToggleMute.apply(0.3, false), (0.3, true));
         assert_eq!(Command::Mute(false).apply(0.3, true), (0.3, false));
+    }
+
+    fn two_chromes() -> Mixer {
+        assemble(
+            sound(vec![
+                app(r"C:\Chrome\chrome.exe", "Chrome", 0.8, false),
+                app(r"C:\Beta\Chrome.exe", "Chrome Beta", 0.4, true),
+                app(r"C:\Apps\Spotify.exe", "Spotify", 0.3, false),
+            ]),
+            &defaults(),
+        )
+    }
+
+    #[test]
+    fn a_channel_targets_the_device_or_its_apps() {
+        let mixer = two_chromes();
+        assert_eq!(target(&mixer, MASTER_KEY), Some(Target::Master));
+        assert_eq!(
+            target(&mixer, "chrome"),
+            Some(Target::Apps(vec![
+                r"c:\chrome\chrome.exe".to_string(),
+                r"c:\beta\chrome.exe".to_string(),
+            ]))
+        );
+        assert_eq!(target(&mixer, "discord"), None, "nothing open");
+        assert_eq!(target(&mixer, "gone"), None, "unknown channel");
+    }
+
+    #[test]
+    fn settling_a_channel_moves_every_member_and_its_row() {
+        let mut mixer = two_chromes();
+        settle(&mut mixer, "chrome", (0.6, false));
+        let chrome: Vec<(f32, bool)> = mixer
+            .apps
+            .iter()
+            .filter(|app| app.channel == "chrome")
+            .map(|app| (app.volume, app.muted))
+            .collect();
+        assert_eq!(chrome, [(0.6, false), (0.6, false)]);
+        let row = &mixer.channels[1];
+        assert_eq!(
+            (row.key.as_str(), row.volume, row.muted),
+            ("chrome", 0.6, false)
+        );
+        let spotify = mixer
+            .apps
+            .iter()
+            .find(|app| app.channel == REST_KEY)
+            .unwrap();
+        assert_eq!(
+            (spotify.volume, spotify.muted),
+            (0.3, false),
+            "other channels stay"
+        );
     }
 
     #[test]
