@@ -1059,6 +1059,22 @@
     return view.value === 'root' ? null : viewRefs[view.value].value;
   }
 
+  /** What Enter (or Ctrl+Enter, with `modifier`) does on the card showing, if anything. */
+  function cardEnter(modifier: boolean): (() => void) | null {
+    if (!modifier) {
+      // The color card copies the chosen format, the accent card the letter picked.
+      if (colorCard.value) return () => void copyColor();
+      if (accentCard.value) return () => void copyAccent();
+      return null;
+    }
+    // The weather card opens a full forecast, the ticker card the full quote, and the IP
+    // card the Network view. Plain Enter stays on the search (on the IP card, copying it).
+    if (cardForecast.value) return () => openForecast();
+    if (cardQuote.value) return () => openQuote();
+    if (netCardShown.value) return () => openView('network');
+    return null;
+  }
+
   /** Backspace, arrows through the text, and the usual edit shortcuts. Not the keys
    *  that run a row (Enter, Alt+number, Ctrl+K, up and down). */
   function editsQuery(event: KeyboardEvent): boolean {
@@ -1132,6 +1148,7 @@
     }
 
     const modifier = event.ctrlKey || event.metaKey;
+    const plain = !modifier && !event.altKey && !event.shiftKey;
     // Ctrl+S (⌘S on a Mac) opens Settings.
     if (moveKeyOnly(event) && event.code === 'KeyS') {
       event.preventDefault();
@@ -1209,7 +1226,7 @@
     }
 
     // A bare digit on the accent card copies that letter; the text never wants one there.
-    if (accentCard.value && !modifier && !event.altKey && !event.shiftKey) {
+    if (accentCard.value && plain) {
       const place = placeAccent(event.key);
       if (place !== null) {
         event.preventDefault();
@@ -1231,11 +1248,11 @@
 
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      if (colorCard.value && !modifier && !event.altKey && !event.shiftKey) {
+      if (colorCard.value && plain) {
         stepFormat(event.key === 'ArrowDown' ? 1 : -1);
         return;
       }
-      if (accentCard.value && !modifier && !event.altKey && !event.shiftKey) {
+      if (accentCard.value && plain) {
         stepCase(event.key === 'ArrowDown' ? 1 : -1);
         return;
       }
@@ -1243,56 +1260,11 @@
       return;
     }
 
-    // Enter on the color card copies the chosen format.
-    if (colorCard.value && !modifier && !event.altKey && !event.shiftKey && event.key === 'Enter') {
+    // Enter or Ctrl+Enter on a card showing, ahead of the row.
+    const onCard = event.key === 'Enter' && !event.altKey && !event.shiftKey && cardEnter(modifier);
+    if (onCard) {
       event.preventDefault();
-      if (!event.repeat) void copyColor();
-      return;
-    }
-
-    // Enter on the accent card copies the letter picked.
-    if (
-      accentCard.value &&
-      !modifier &&
-      !event.altKey &&
-      !event.shiftKey &&
-      event.key === 'Enter'
-    ) {
-      event.preventDefault();
-      if (!event.repeat) void copyAccent();
-      return;
-    }
-
-    // Ctrl+Enter on the weather card opens a full forecast; Enter stays on the search.
-    if (
-      cardForecast.value &&
-      modifier &&
-      !event.altKey &&
-      !event.shiftKey &&
-      event.key === 'Enter'
-    ) {
-      event.preventDefault();
-      if (!event.repeat) openForecast();
-      return;
-    }
-
-    // Likewise on the ticker card: the full quote.
-    if (cardQuote.value && modifier && !event.altKey && !event.shiftKey && event.key === 'Enter') {
-      event.preventDefault();
-      if (!event.repeat) openQuote();
-      return;
-    }
-
-    // Ctrl+Enter with the IP card up opens the Network view; Enter copies the address.
-    if (
-      netCardShown.value &&
-      modifier &&
-      !event.altKey &&
-      !event.shiftKey &&
-      event.key === 'Enter'
-    ) {
-      event.preventDefault();
-      if (!event.repeat) openView('network');
+      if (!event.repeat) onCard();
       return;
     }
 
