@@ -397,7 +397,7 @@ pub fn open(app: &AppHandle, setting_id: &str) -> Result<DispatchOutcome, String
     let setting =
         find(setting_id).ok_or_else(|| "That setting isn't available here.".to_string())?;
     match setting.target {
-        Target::Zephyr(section) => crate::window::open_settings(app, Some(section))?,
+        Target::Zephyr(section) => crate::app_window::open_settings(app, Some(section))?,
         target => open_system(target, |uri| {
             app.opener()
                 .open_url(uri, None::<&str>)

@@ -4,7 +4,6 @@ use super::blocking;
 use crate::bar;
 use crate::shortcut;
 use crate::state::Persisted;
-use crate::window;
 
 /// While a shortcut is being recorded, Zephyr's own shortcuts are off, so pressing one of
 /// them records it instead of opening the bar.
@@ -62,7 +61,7 @@ pub fn edit_binding(app: AppHandle, target: String, label: String) -> Result<(),
         *pending = Some(PendingBinding { target, label });
     }
     bar::hide(&app);
-    window::open_settings(&app, Some("shortcuts"))?;
+    crate::app_window::open_settings(&app, Some("shortcuts"))?;
     let _ = app.emit_to("settings", "binding-pending", ());
     Ok(())
 }

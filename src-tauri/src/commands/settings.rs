@@ -9,7 +9,7 @@ use crate::window;
 /// Opens first-run setup again (Settings › General › Run setup again).
 #[tauri::command]
 pub async fn open_onboarding(app: AppHandle) -> Result<(), String> {
-    window::open_onboarding(&app)
+    crate::app_window::open_onboarding(&app)
 }
 
 /// Finishing or skipping setup: it won't show again (except with the dev switch).
@@ -20,7 +20,7 @@ pub async fn finish_onboarding(app: AppHandle) -> Result<Persisted, String> {
         Ok(())
     })
     .await?;
-    window::close_onboarding(&app);
+    crate::app_window::close_onboarding(&app);
     Ok(snapshot)
 }
 

@@ -3,7 +3,7 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri_plugin_opener::OpenerExt;
 
-use crate::{bar, logger, updater, window};
+use crate::{bar, logger, updater};
 
 pub fn init(app: &App) -> Result<(), String> {
     let version = MenuItem::with_id(
@@ -47,7 +47,7 @@ pub fn init(app: &App) -> Result<(), String> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => bar::summon(app),
             "settings" => {
-                if let Err(err) = window::open_settings(app, None) {
+                if let Err(err) = crate::app_window::open_settings(app, None) {
                     log::error!("couldn't open settings: {err}");
                 }
             }

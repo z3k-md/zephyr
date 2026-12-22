@@ -15,6 +15,7 @@
 
 mod lifecycle;
 mod native;
+mod settings;
 
 use std::borrow::Cow;
 
@@ -22,6 +23,9 @@ use tauri::{AppHandle, WebviewWindowBuilder};
 
 use lifecycle::{Desktop, Lifecycle};
 use native::Tauri;
+pub use settings::{
+    close_onboarding, hide_settings, open_onboarding, open_settings, prewarm_settings,
+};
 
 static WINDOWS: Lifecycle = Lifecycle::new();
 

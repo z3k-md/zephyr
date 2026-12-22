@@ -456,11 +456,11 @@ fn open_stores(
 }
 
 fn open_first_windows(app: &tauri::AppHandle, snapshot: &Persisted) {
-    window::prewarm_settings(app);
+    app_window::prewarm_settings(app);
     // First run (or every launch in dev, when switched on): setup before first use.
     let show_setup =
         !snapshot.onboarding_done || (cfg!(debug_assertions) && snapshot.onboarding_every_launch);
-    if show_setup && let Err(err) = window::open_onboarding(app) {
+    if show_setup && let Err(err) = app_window::open_onboarding(app) {
         log::error!("couldn't open setup: {err}");
     }
 }

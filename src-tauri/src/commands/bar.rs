@@ -2,7 +2,7 @@ use tauri::{AppHandle, Manager};
 
 use super::blocking;
 use crate::state::AppState;
-use crate::{bar, window};
+use crate::{app_window, bar};
 
 #[tauri::command]
 pub fn set_bar_height(app: AppHandle, height: f64, width: Option<f64>) -> Result<(), String> {
@@ -18,12 +18,12 @@ pub fn hide_bar(app: AppHandle) {
 // main thread with no thread hop.
 #[tauri::command]
 pub fn open_settings(app: AppHandle) -> Result<(), String> {
-    window::open_settings(&app, None)
+    app_window::open_settings(&app, None)
 }
 
 #[tauri::command]
 pub fn hide_settings(app: AppHandle) {
-    window::hide_settings(&app);
+    app_window::hide_settings(&app);
 }
 
 /// The page's own title strip, for a window without the system's: `drag` moves the window
@@ -45,7 +45,11 @@ pub fn window_chrome(window: tauri::WebviewWindow, action: String) -> Result<(),
 /// the bar, drawn unseen at startup, is put away until it's summoned.
 #[tauri::command]
 pub fn page_ready(app: AppHandle, window: tauri::WebviewWindow) {
-    window::page_ready(&app, window.label());
+    if window.label() == bar::LABEL {
+        bar::page_painted(&app);
+    } else {
+        app_window::page_ready(&app, window.label());
+    }
 }
 
 /// Records a finished typing test; true when it is a new personal best for its mode.
