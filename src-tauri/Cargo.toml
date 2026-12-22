@@ -35,6 +35,8 @@ ignore = "0.4"
 notify = "9"
 keyring = { version = "3", features = ["apple-native", "windows-native"] }
 chrono = "0.4"
+# The bundled zone database: every platform knows the same zones by the same names.
+jiff = { version = "1", features = ["tzdb-bundle-always"] }
 fend-core = "1.5"
 chrono-tz = "0.10"
 # The calendar resolves floating times in the machine's zone. Chrono already uses this crate.

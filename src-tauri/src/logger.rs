@@ -155,11 +155,16 @@ mod tests {
     // scripts/logscan.mjs reads lines by this exact prefix: local time, milliseconds.
     #[test]
     fn lines_start_with_the_local_time_logscan_reads() {
-        use chrono::{DurationRound, Local, NaiveDateTime, TimeDelta};
+        use jiff::civil::{DateTime, DateTimeRound};
+        use jiff::{RoundMode, Unit, ZonedDateTime};
 
-        let before = Local::now()
-            .naive_local()
-            .duration_trunc(TimeDelta::milliseconds(1))
+        let before = ZonedDateTime::now()
+            .datetime()
+            .round(
+                DateTimeRound::new()
+                    .smallest(Unit::Millisecond)
+                    .mode(RoundMode::Trunc),
+            )
             .unwrap();
         let mut out = Vec::new();
         timestamped(
@@ -172,7 +177,7 @@ mod tests {
                 .build(),
         )
         .unwrap();
-        let after = Local::now().naive_local();
+        let after = ZonedDateTime::now().datetime();
 
         let line = String::from_utf8(out).unwrap();
         let (stamp, rest) = line.split_at(23);
@@ -182,7 +187,7 @@ mod tests {
             .collect();
         assert_eq!(shape, "0000-00-00 00:00:00.000");
         assert_eq!(rest, " INFO [zephyr_lib] Zephyr is running");
-        let at = NaiveDateTime::parse_from_str(stamp, "%Y-%m-%d %H:%M:%S%.3f").unwrap();
+        let at = DateTime::strptime("%Y-%m-%d %H:%M:%S%.3f", stamp).unwrap();
         assert!(
             before <= at && at <= after,
             "{stamp} not between {before} and {after}"

@@ -280,7 +280,20 @@ fn computer_name() -> String {
 
 /// A moment as the server's timestamp columns take it: RFC 3339 in UTC, written `+00:00`.
 fn stamp(at: SystemTime) -> String {
-    chrono::DateTime::<chrono::Utc>::from(at).to_rfc3339()
+    let at = jiff::Timestamp::try_from(at).unwrap_or_default();
+    let civil = jiff::tz::Offset::UTC.to_datetime(at);
+    // Fractions come in whole milli-, micro- or nanoseconds, and not at all on a whole second.
+    let nanos = civil.subsec_nanosecond();
+    let fraction = if nanos == 0 {
+        String::new()
+    } else if nanos % 1_000_000 == 0 {
+        format!(".{:03}", nanos / 1_000_000)
+    } else if nanos % 1_000 == 0 {
+        format!(".{:06}", nanos / 1_000)
+    } else {
+        format!(".{nanos:09}")
+    };
+    format!("{}{fraction}+00:00", civil.strftime("%Y-%m-%dT%H:%M:%S"))
 }
 
 fn decode_key(text: &str) -> Option<Key32> {

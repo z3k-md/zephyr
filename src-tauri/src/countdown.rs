@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use chrono::Local;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
@@ -115,7 +115,7 @@ pub fn start(
         let id = timers.iter().map(|timer| timer.id).max().unwrap_or(0) + 1;
         let countdown = Countdown {
             id,
-            at: Local::now().timestamp() + seconds,
+            at: Timestamp::now().as_second() + seconds,
             seconds,
             label,
             focus,
@@ -192,7 +192,7 @@ fn arm(app: &AppHandle, timer: Countdown) {
                 if !still_set(&pending(&app), &timer) {
                     return;
                 }
-                let left = timer.at - Local::now().timestamp();
+                let left = timer.at - Timestamp::now().as_second();
                 if left <= 0 {
                     break;
                 }
@@ -238,7 +238,7 @@ fn arm(app: &AppHandle, timer: Countdown) {
 /// On launch: picks saved timers back up. One that ran out while Zephyr was closed is
 /// announced if it was recent, dropped otherwise.
 pub fn resume(app: &AppHandle) {
-    let now = Local::now().timestamp();
+    let now = Timestamp::now().as_second();
     let timers = pending(app);
     let (stale, live): (Vec<_>, Vec<_>) = timers
         .into_iter()

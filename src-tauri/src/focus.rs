@@ -167,7 +167,7 @@ fn block_of(
 /// held from the snapshot through the broadcast, so an older read can't clear a newer session.
 pub fn publish(app: &AppHandle) {
     let _publishing = lock(publish_lock());
-    let now = chrono::Local::now().timestamp();
+    let now = jiff::Timestamp::now().as_second();
     let (sites, until) = app
         .state::<crate::state::AppState>()
         .snapshot()

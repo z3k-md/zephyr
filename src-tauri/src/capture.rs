@@ -74,7 +74,9 @@ pub fn record(kind: &str, data: Value) {
 /// Opens a capture folder and its log; `suffix` marks snapshots apart from recordings.
 fn begin(suffix: &str) -> Result<(PathBuf, Arc<AtomicBool>), String> {
     let root = DIR.get().ok_or("Captures aren't set up")?;
-    let name = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let name = jiff::ZonedDateTime::now()
+        .strftime("%Y%m%d-%H%M%S")
+        .to_string();
     let dir = root.join(format!("{name}{suffix}"));
     std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
     let stop_flag = Arc::new(AtomicBool::new(false));
