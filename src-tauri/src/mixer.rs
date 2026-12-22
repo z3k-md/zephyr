@@ -291,7 +291,10 @@ pub fn run(saved: &[Channel], key: &str, command: Command) -> Option<Mixer> {
     let channels = normalize(saved);
     let mut mixer = assemble(audio::snapshot()?, &channels);
     let target = target(&mixer, key)?;
-    let after = audio::change(&target, |level, muted| command.apply(level, muted))?;
+    let after = audio::change(&target, |level, muted| {
+        let (level, mute) = command.apply(level, muted);
+        (level, Some(mute))
+    })?;
     settle(&mut mixer, key, after);
     Some(mixer)
 }

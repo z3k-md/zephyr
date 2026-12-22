@@ -71,7 +71,7 @@ pub struct Level {
 pub const SYSTEM_KEY: &str = "system";
 
 #[cfg(windows)]
-pub use win::{change, set_default_device, snapshot};
+pub use win::{change, keys_of, set_default_device, snapshot};
 
 #[cfg(not(windows))]
 mod other {
@@ -82,7 +82,7 @@ mod other {
     }
     pub fn change(
         _target: &Target,
-        _change: impl Fn(f32, bool) -> (f32, bool),
+        _change: impl Fn(f32, bool) -> (f32, Option<bool>),
     ) -> Option<(f32, bool)> {
         None
     }
@@ -368,11 +368,12 @@ mod win {
     }
 
     /// Changes `target`'s level and mute with `change`, which gets the current pair and
-    /// returns the new one; returns the new pair. A set of apps reads as its loudest, and is
-    /// muted only if all of it is; every session of every app lands on the same level.
+    /// returns the new level and mute, or no mute to leave each session's as it is; returns
+    /// the new pair. A set of apps reads as its loudest, and is muted only if all of it is;
+    /// every session of every app lands on the same level.
     pub fn change(
         target: &Target,
-        change: impl Fn(f32, bool) -> (f32, bool),
+        change: impl Fn(f32, bool) -> (f32, Option<bool>),
     ) -> Option<(f32, bool)> {
         let devices = enumerator()?;
         let device = default_device(&devices)?;
@@ -384,6 +385,7 @@ mod win {
                     let level = endpoint.GetMasterVolumeLevelScalar().ok()?;
                     let muted = endpoint.GetMute().ok()?.as_bool();
                     let (next, mute) = change(level, muted);
+                    let mute = mute.unwrap_or(muted);
                     let next = next.clamp(0.0, 1.0);
                     if next != level {
                         endpoint
@@ -417,12 +419,28 @@ mod win {
                     let next = next.clamp(0.0, 1.0);
                     for session in &found {
                         let _ = session.volume.SetMasterVolume(next, std::ptr::null());
-                        let _ = session.volume.SetMute(mute, std::ptr::null());
+                        if let Some(mute) = mute {
+                            let _ = session.volume.SetMute(mute, std::ptr::null());
+                        }
                     }
-                    Some((next, mute))
+                    Some((next, mute.unwrap_or(muted)))
                 }
             }
         }
+    }
+
+    /// The keys of the sessions on the default device whose program is `program`
+    /// ("chrome.exe", any case), for a [`Target::Apps`].
+    pub fn keys_of(program: &str) -> Vec<String> {
+        let Some(device) = enumerator().and_then(|devices| default_device(&devices)) else {
+            return Vec::new();
+        };
+        let program = program.to_lowercase();
+        sessions(&device)
+            .into_iter()
+            .filter(|session| crate::mixer::app_id(&session.key) == program)
+            .map(|session| session.key)
+            .collect()
     }
 
     // Windows has no public way to change the default device; this is the interface its own
