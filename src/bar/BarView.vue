@@ -1939,9 +1939,7 @@
           <NowPlayingStrip
             :track="playingNow"
             :position-ms="media.positionMs.value"
-            @toggle="media.press('toggle')"
-            @next="media.press('next')"
-            @previous="media.press('previous')"
+            @press="media.press"
             @focus="media.focus()"
           />
           <span

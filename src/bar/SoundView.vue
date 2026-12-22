@@ -552,9 +552,7 @@
       <NowPlayingStrip
         :track="track"
         :position-ms="positionMs"
-        @toggle="emit('media', 'toggle')"
-        @next="emit('media', 'next')"
-        @previous="emit('media', 'previous')"
+        @press="emit('media', $event)"
         @focus="emit('focusMedia')"
       />
     </div>

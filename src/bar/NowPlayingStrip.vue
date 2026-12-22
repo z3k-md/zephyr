@@ -1,7 +1,7 @@
 <script setup lang="ts">
   import { computed, onUnmounted, ref, watch } from 'vue';
   import { nowPlayingVolume } from '../api';
-  import type { NowPlaying } from '../types';
+  import type { MediaControl, NowPlaying } from '../types';
   import { iconFor } from './appIcons';
   import { GLYPHS } from './glyphs';
   import { vTip } from '../tip';
@@ -16,7 +16,7 @@
   // macOS), and the level shows in place of the artist.
 
   const props = defineProps<{ track: NowPlaying; positionMs: number | null }>();
-  const emit = defineEmits<{ toggle: []; next: []; previous: []; focus: [] }>();
+  const emit = defineEmits<{ press: [MediaControl]; focus: [] }>();
 
   // A browser's own icon says nothing about the song, so a tab with no cover gets the note.
   const cover = computed(
@@ -102,7 +102,7 @@
       class="now-playing-title"
       v-tip="`${track.playing ? 'Pause' : 'Play'} · right-click to switch to it`"
       @mousedown.prevent
-      @click="emit('toggle')"
+      @click="emit('press', 'toggle')"
     >
       <img v-if="cover" class="now-playing-cover" :src="cover" alt="" />
       <svg v-else class="now-playing-cover glyph" viewBox="0 0 24 24" aria-hidden="true">
@@ -132,7 +132,7 @@
       aria-label="Previous"
       v-tip="'Previous (Ctrl+Shift+←)'"
       @mousedown.prevent
-      @click="emit('previous')"
+      @click="emit('press', 'previous')"
     >
       <svg viewBox="0 0 24 24" aria-hidden="true" v-html="PREVIOUS" />
     </button>
@@ -142,7 +142,7 @@
       :aria-label="track.playing ? 'Pause' : 'Play'"
       v-tip="`${track.playing ? 'Pause' : 'Play'} (Ctrl+Space)`"
       @mousedown.prevent
-      @click="emit('toggle')"
+      @click="emit('press', 'toggle')"
     >
       <svg viewBox="0 0 24 24" aria-hidden="true" v-html="track.playing ? PAUSE : PLAY" />
     </button>
@@ -152,7 +152,7 @@
       aria-label="Next"
       v-tip="'Next (Ctrl+Shift+→)'"
       @mousedown.prevent
-      @click="emit('next')"
+      @click="emit('press', 'next')"
     >
       <svg viewBox="0 0 24 24" aria-hidden="true" v-html="NEXT" />
     </button>
