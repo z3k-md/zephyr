@@ -168,6 +168,7 @@
     }
   }
 
+  /** "Apps" above the first app row and "Background" above the first other one, when both. */
   const entries = computed<Entry[]>(() => {
     const counts = { apps: 0, background: 0 };
     for (const row of rows.value) counts[groupOf(row)]++;
@@ -384,7 +385,6 @@
     selectedKey.value = row.key;
   }
 
-  /** "Apps" above the first app row and "Background" above the first other one, when both. */
   function move(delta: number) {
     const count = visible.value.length;
     if (count === 0) return;
