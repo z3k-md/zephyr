@@ -75,17 +75,21 @@
   color: var(--wx-wet);
 }
 
-/* ---- Weather card ("weather", "forecast") ---- */
-.weather-card {
-  display: grid;
+/* The cards inline in the list share one panel. */
+:is(.weather-card, .ticker-card, .color-card, .accent-card) {
   flex: none;
-  grid-template-columns: minmax(0, 1fr) 210px;
-  gap: 16px;
   margin: 8px 8px 2px;
-  padding: 12px 14px;
   background: var(--panel);
   border: 1px solid var(--stroke-faint);
   border-radius: 12px;
+}
+
+/* ---- Weather card ("weather", "forecast") ---- */
+.weather-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 210px;
+  gap: 16px;
+  padding: 12px 14px;
 }
 
 .weather-now {
@@ -95,7 +99,8 @@
   min-width: 0;
 }
 
-.weather-head {
+.weather-head,
+.ticker-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -129,14 +134,17 @@
   color: var(--fg);
 }
 
-.weather-temp {
+.weather-temp,
+.ticker-price {
   font-size: 30px;
   font-weight: 600;
   line-height: 1;
   letter-spacing: -0.02em;
 }
 
-.weather-detail {
+.weather-detail,
+.ticker-detail,
+.ticker-range {
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -184,6 +192,7 @@
   align-items: center;
   gap: 3px;
   font-size: 12px;
+  border-radius: 6px;
 }
 
 .weather-hour-temp {
@@ -256,14 +265,9 @@
 .ticker-card {
   --ticker: var(--muted);
   display: flex;
-  flex: none;
   flex-direction: column;
   gap: 8px;
-  margin: 8px 8px 2px;
   padding: 12px 14px;
-  background: var(--panel);
-  border: 1px solid var(--stroke-faint);
-  border-radius: 12px;
 }
 
 .ticker-card.up {
@@ -272,16 +276,6 @@
 
 .ticker-card.down {
   --ticker: var(--bad);
-}
-
-.ticker-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  color: var(--muted);
-  font-size: 11.5px;
-  font-weight: 600;
 }
 
 .ticker-head .key-hints {
@@ -305,23 +299,6 @@
   align-items: center;
   gap: 12px;
   font-variant-numeric: tabular-nums;
-}
-
-.ticker-price {
-  font-size: 30px;
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: -0.02em;
-}
-
-.ticker-detail,
-.ticker-range {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  color: var(--muted);
-  font-size: 12px;
-  white-space: nowrap;
 }
 
 .ticker-change {
@@ -3400,10 +3377,6 @@ button.res-tile:hover,
   margin-left: auto;
 }
 
-.weather-hour {
-  border-radius: 6px;
-}
-
 .weather-hour.on {
   background: var(--fill-strong);
 }
@@ -4029,14 +4002,9 @@ button.res-tile:hover,
 /* ---- Color card ("#c026d3", "color coral") ---- */
 .color-card {
   display: grid;
-  flex: none;
   grid-template-columns: 52px minmax(0, 1fr);
   gap: 6px 12px;
-  margin: 8px 8px 2px;
   padding: 10px 12px;
-  background: var(--panel);
-  border: 1px solid var(--stroke-faint);
-  border-radius: 12px;
 }
 
 .color-swatch {
@@ -4154,14 +4122,9 @@ button.res-tile:hover,
 /* ---- Accent card ("i accent", "accents e") ---- */
 .accent-card {
   display: flex;
-  flex: none;
   flex-direction: column;
   gap: 6px;
-  margin: 8px 8px 2px;
   padding: 10px 12px;
-  background: var(--panel);
-  border: 1px solid var(--stroke-faint);
-  border-radius: 12px;
 }
 
 .accent-row {
