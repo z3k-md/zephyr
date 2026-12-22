@@ -494,13 +494,7 @@
 
   async function quitPort(pid: number, name: string, force: boolean) {
     lineup.disarm();
-    try {
-      await resourcesQuit(name, [pid], force);
-      notice.value = `${force ? 'Force quit' : 'Quit'} ${name}.`;
-      later(scheduleSuggest, 400);
-    } catch (error) {
-      notice.value = errorMessage(error);
-    }
+    await asked(resourcesQuit(name, [pid], force), `${force ? 'Force quit' : 'Quit'} ${name}.`);
   }
 
   // What's playing, as a small chip at the end of the search bar.
@@ -771,14 +765,13 @@
     if (id === 'back') id = parked.value;
     if (id === 'shell') {
       enterShell(text);
-    } else if (id === 'typing') {
-      enter(id);
     } else if (id === 'clip') {
       openClip(text);
-    } else if (id === 'sound') {
-      enter('sound');
-    } else if (id === 'network') {
-      enter('network');
+    } else if (id === 'resources') {
+      resourcesFilter.value = '';
+      enter('resources');
+    } else if (isBarView(id)) {
+      enter(id);
     } else if (id === 'speedtest') {
       // Into the Network view, where the test shows; a view kept open already has it.
       enter('network');
@@ -786,9 +779,6 @@
     } else if (id === 'update') {
       checkUpdatesFromBar();
       void focusInput();
-    } else if (id === 'resources') {
-      resourcesFilter.value = '';
-      enter('resources');
     } else if (id === 'notes') {
       // Notes opens its own windows rather than a view, so it's counted here.
       void recordViewOpen('notes').catch(() => undefined);
@@ -1064,23 +1054,16 @@
   }
 
   /** The view taking over the bar, for its keys. */
+  const viewRefs = {
+    clip: clipView,
+    sound: soundView,
+    network: networkView,
+    resources: resourcesView,
+    typing: typingView,
+    shell: shellView,
+  } satisfies Record<BarViewId, unknown>;
   function viewShowing(): { onKey: (event: KeyboardEvent) => void } | null {
-    switch (view.value) {
-      case 'clip':
-        return clipView.value;
-      case 'sound':
-        return soundView.value;
-      case 'network':
-        return networkView.value;
-      case 'resources':
-        return resourcesView.value;
-      case 'typing':
-        return typingView.value;
-      case 'shell':
-        return shellView.value;
-      default:
-        return null;
-    }
+    return view.value === 'root' ? null : viewRefs[view.value].value;
   }
 
   /** Backspace, arrows through the text, and the usual edit shortcuts. Not the keys
@@ -1618,29 +1601,28 @@
     }
   }
 
+  /** A request the list catches up with a moment later: says it was made, or why not. */
+  async function asked(request: Promise<unknown>, message: string) {
+    try {
+      await request;
+      notice.value = message;
+      later(scheduleSuggest, 400);
+    } catch (error) {
+      notice.value = errorMessage(error);
+    }
+  }
+
   async function switchTo(handle: number) {
     await opening(windowFocus(handle));
   }
 
   /** Closing asks the window, so the app can still offer to save; the list catches up. */
   async function closeWindow(handle: number) {
-    try {
-      await windowClose(handle);
-      notice.value = 'Asked the window to close';
-      later(scheduleSuggest, 400);
-    } catch (error) {
-      notice.value = errorMessage(error);
-    }
+    await asked(windowClose(handle), 'Asked the window to close');
   }
 
   async function quitApp(appId: string, name: string) {
-    try {
-      await appQuit(appId);
-      notice.value = `Asked ${name} to quit`;
-      later(scheduleSuggest, 400);
-    } catch (error) {
-      notice.value = errorMessage(error);
-    }
+    await asked(appQuit(appId), `Asked ${name} to quit`);
   }
 
   /**
