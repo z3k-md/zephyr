@@ -561,7 +561,7 @@
         spellcheck="false"
         autocomplete="off"
       />
-      <span v-else class="net-title">{{ sound?.device?.name ?? '' }}</span>
+      <span v-else>{{ sound?.device?.name ?? '' }}</span>
       <span class="res-live" :class="{ on: live && !!sound }" aria-hidden="true" />
     </div>
 
