@@ -233,14 +233,16 @@ fn when(text: &str, now: &ZonedDateTime) -> Option<i64> {
     }
     let rest = text.strip_prefix("at ")?.trim();
     let time = clock(rest)?;
-    let at = crate::zones::earliest(now.time_zone(), now.date().to_datetime(time))?;
-    // A day of seconds, not a calendar day: across a DST change it lands an hour off.
-    let at = at.as_second();
-    Some(if at <= now.timestamp().as_second() {
-        at + 86_400
-    } else {
-        at
-    })
+    let zone = now.time_zone();
+    let today = now.date().to_datetime(time);
+    let at = match crate::zones::earliest(zone, today) {
+        Some(at) if at > now.timestamp() => at,
+        // Skipped by the clocks, and not yet gone by.
+        None if today > now.datetime() => return None,
+        // Tomorrow by the calendar, so a DST change between keeps the time on the clock.
+        _ => crate::zones::earliest(zone, now.date().tomorrow().ok()?.to_datetime(time))?,
+    };
+    Some(at.as_second())
 }
 
 /// "1h 15m", "1h15m", "90 minutes", "1.5 hours", "45s" → seconds.
@@ -695,7 +697,11 @@ mod tests {
     use super::*;
 
     fn at(hour: i8, minute: i8) -> ZonedDateTime {
-        date(2026, 10, 10)
+        on(10, hour, minute)
+    }
+
+    fn on(day: i8, hour: i8, minute: i8) -> ZonedDateTime {
+        date(2026, 10, day)
             .at(hour, minute, 0, 0)
             .to_zoned_datetime(TimeZone::system())
             .unwrap()
@@ -713,7 +719,7 @@ mod tests {
     fn new_york(day: (i8, i8), hour: i8, minute: i8) -> ZonedDateTime {
         date(2026, day.0, day.1)
             .at(hour, minute, 0, 0)
-            .to_zoned_datetime(TimeZone::get("America/New_York").unwrap())
+            .to_zoned_datetime(crate::zones::named("America/New_York").unwrap())
             .unwrap()
     }
 
@@ -837,7 +843,7 @@ mod tests {
         );
         assert_eq!(
             after("restart at 7:15 am"),
-            Some(at(7, 15).timestamp().as_second() + 86_400)
+            Some(on(11, 7, 15).timestamp().as_second())
         );
         assert!(preview("shutdown in soon", &now).is_none());
         assert!(preview("shutdown at 25", &now).is_none());
@@ -852,15 +858,24 @@ mod tests {
     }
 
     #[test]
-    fn a_clock_time_across_a_dst_change_is_a_day_of_seconds_later() {
-        // Tomorrow's 7am is today's plus 24 hours, so it lands at 8am once clocks go forward.
-        let evening = new_york((3, 7), 20, 0);
-        let preview = preview("shutdown at 7am", &evening).unwrap();
-        assert_eq!(preview.at, Some(utc(3, 8, 12, 0)));
-        assert_eq!(preview.label, "Shut down at 8:00 AM, in 11h");
-        // A time the clocks skip has no schedule.
+    fn a_clock_time_across_a_dst_change_keeps_its_wall_clock_time() {
+        // Tomorrow's 7am is 7am by the clock, a day of 23 hours or 25 later.
+        let spring = new_york((3, 7), 20, 0);
+        let preview = preview("shutdown at 7am", &spring).unwrap();
+        assert_eq!(preview.at, Some(utc(3, 8, 11, 0)));
+        assert_eq!(preview.label, "Shut down at 7:00 AM, in 10h");
+        let fall = new_york((10, 31), 20, 0);
+        let at = super::preview("shutdown at 7am", &fall).unwrap().at;
+        assert_eq!(at, Some(utc(11, 1, 12, 0)));
+        // A time the clocks skip has no schedule, today or tomorrow.
         let night = new_york((3, 8), 1, 0);
         assert!(super::preview("shutdown at 2:30am", &night).is_none());
+        let before = new_york((3, 7), 3, 0);
+        assert!(super::preview("shutdown at 2:30am", &before).is_none());
+        // Skipped today but gone by: tomorrow's.
+        let morning = new_york((3, 8), 10, 0);
+        let at = super::preview("shutdown at 2:30am", &morning).unwrap().at;
+        assert_eq!(at, Some(utc(3, 9, 6, 30)));
         // A time that happens twice is the first of them.
         let fall = new_york((11, 1), 0, 30);
         let at = super::preview("shutdown at 1:30am", &fall).unwrap().at;
