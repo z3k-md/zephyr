@@ -113,6 +113,30 @@ pub fn image_path(process: windows::Win32::Foundation::HANDLE) -> Option<String>
     Some(String::from_utf16_lossy(&path[..length as usize]))
 }
 
+/// Windows: a string COM allocated for the caller, read once and freed; none when null.
+#[cfg(windows)]
+pub fn take_string(text: windows::core::PWSTR) -> Option<String> {
+    if text.is_null() {
+        return None;
+    }
+    // SAFETY: a non-null string COM handed over, read once, then freed as the call requires.
+    unsafe {
+        let value = text.to_string().ok();
+        windows::Win32::System::Com::CoTaskMemFree(Some(text.0 as *const _));
+        value
+    }
+}
+
+/// Windows: where a known folder is, from the system's own record rather than an
+/// environment variable the user could set.
+#[cfg(windows)]
+pub fn known_folder(id: &windows::core::GUID) -> Option<std::path::PathBuf> {
+    use windows::Win32::UI::Shell::{KNOWN_FOLDER_FLAG, SHGetKnownFolderPath};
+    // SAFETY: the returned string goes straight to `take_string`, which frees it.
+    let path = unsafe { SHGetKnownFolderPath(id, KNOWN_FOLDER_FLAG(0), None) }.ok()?;
+    take_string(path).map(std::path::PathBuf::from)
+}
+
 /// Windows: the program's own name for itself ("Google Chrome"), from its version info.
 #[cfg(windows)]
 pub fn file_description(path: &str) -> Option<String> {
@@ -220,5 +244,14 @@ mod tests {
         assert!(super::spawn_detached(&mut quick).is_ok());
         let mut missing = std::process::Command::new("no-such-program-zz");
         assert!(super::spawn_detached(&mut missing).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_known_folder_is_found_and_a_null_string_is_none() {
+        use windows::Win32::UI::Shell::FOLDERID_ProgramFiles;
+        let folder = super::known_folder(&FOLDERID_ProgramFiles).expect("Program Files");
+        assert!(folder.is_absolute() && folder.is_dir());
+        assert_eq!(super::take_string(windows::core::PWSTR::null()), None);
     }
 }

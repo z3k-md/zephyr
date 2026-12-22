@@ -426,7 +426,6 @@ mod platform {
     use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
     use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
     use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
-    use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
     use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
     use windows::Win32::System::Threading::{
@@ -435,7 +434,6 @@ mod platform {
     use windows::Win32::UI::Shell::PropertiesSystem::{
         IPropertyStore, SHGetPropertyStoreForWindow,
     };
-    use windows::Win32::UI::Shell::{KNOWN_FOLDER_FLAG, SHGetKnownFolderPath};
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongW, GetWindowTextLengthW,
         GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
@@ -443,6 +441,8 @@ mod platform {
         WS_EX_TOOLWINDOW,
     };
     use windows::core::{BOOL, GUID, PWSTR};
+
+    use crate::util::take_string;
 
     pub fn list() -> Vec<OpenWindow> {
         unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> BOOL {
@@ -533,14 +533,12 @@ mod platform {
 
     /// The AppUserModelID the window itself declares (Chrome, Terminal, UWP frames do).
     fn window_app_id(hwnd: HWND) -> Option<String> {
-        unsafe {
+        let text = unsafe {
             let store: IPropertyStore = SHGetPropertyStoreForWindow(hwnd).ok()?;
             let value = store.GetValue(&PKEY_AppUserModel_ID).ok()?;
-            let text = PropVariantToStringAlloc(&value).ok()?;
-            let id = text.to_string().ok();
-            CoTaskMemFree(Some(text.0 as *const _));
-            id.filter(|id| !id.is_empty())
-        }
+            PropVariantToStringAlloc(&value).ok()?
+        };
+        take_string(text).filter(|id| !id.is_empty())
     }
 
     /// The shown windows a process owns.
@@ -573,12 +571,7 @@ mod platform {
 
     pub fn known_folder(guid: &str) -> Option<String> {
         let id = GUID::try_from(guid).ok()?;
-        unsafe {
-            let path = SHGetKnownFolderPath(&id, KNOWN_FOLDER_FLAG(0), None).ok()?;
-            let text = path.to_string().ok();
-            CoTaskMemFree(Some(path.0 as *const _));
-            text
-        }
+        crate::util::known_folder(&id).map(|path| path.to_string_lossy().into_owned())
     }
 
     pub fn focus(handle: i64) -> bool {

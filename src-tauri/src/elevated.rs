@@ -165,7 +165,6 @@ mod imp {
         ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, GetAce,
         OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
     };
-    use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::System::LibraryLoader::{
         LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
     };
@@ -174,13 +173,13 @@ mod imp {
         GetExitCodeProcess, INFINITE, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE, WaitForSingleObject,
     };
     use windows::Win32::UI::Shell::{
-        FOLDERID_ProgramFiles, KNOWN_FOLDER_FLAG, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
-        SHGetKnownFolderPath, ShellExecuteExW,
+        FOLDERID_ProgramFiles, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
     };
     use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
     use windows::core::{HSTRING, PCWSTR, PWSTR};
 
     use super::{ALIVE, Helper};
+    use crate::util::known_folder;
 
     /// With a helper's argument: registers the task for the copy this runs from.
     const INSTALL_ARG: &str = "--install";
@@ -195,14 +194,7 @@ mod imp {
     /// Program Files, from the system's own record rather than an environment variable the
     /// user could set.
     pub fn program_files() -> Option<PathBuf> {
-        // SAFETY: the returned string is copied, then freed as the call requires.
-        unsafe {
-            let path =
-                SHGetKnownFolderPath(&FOLDERID_ProgramFiles, KNOWN_FOLDER_FLAG(0), None).ok()?;
-            let text = path.to_string().ok();
-            CoTaskMemFree(Some(path.0 as *const _));
-            text.map(PathBuf::from)
-        }
+        known_folder(&FOLDERID_ProgramFiles)
     }
 
     /// A program in System32, by its full path, so a same-named one elsewhere on the path

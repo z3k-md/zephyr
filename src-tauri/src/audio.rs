@@ -97,7 +97,7 @@ pub use other::{change, set_default_device, snapshot};
 #[cfg(windows)]
 mod win {
     use super::*;
-    use crate::util::lock;
+    use crate::util::{lock, take_string};
     use std::collections::HashMap;
     use std::sync::Mutex;
     use windows::Win32::Foundation::PROPERTYKEY;
@@ -109,10 +109,9 @@ mod win {
     };
     use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
     use windows::Win32::System::Com::{
-        CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
-        STGM_READ,
+        CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, STGM_READ,
     };
-    use windows::core::{GUID, HRESULT, IUnknown, IUnknown_Vtbl, Interface, PCWSTR, PWSTR};
+    use windows::core::{GUID, HRESULT, IUnknown, IUnknown_Vtbl, Interface, PCWSTR};
 
     // Device names, from the property store (FunctionDiscovery's keys, without its feature).
     const DEVICE_DESC: PROPERTYKEY = PROPERTYKEY {
@@ -143,18 +142,6 @@ mod win {
     fn default_device(devices: &IMMDeviceEnumerator) -> Option<IMMDevice> {
         // SAFETY: a call on a live enumerator.
         unsafe { devices.GetDefaultAudioEndpoint(eRender, eConsole).ok() }
-    }
-
-    fn take_string(text: PWSTR) -> Option<String> {
-        if text.is_null() {
-            return None;
-        }
-        // SAFETY: a string COM allocated for us, read once and freed.
-        unsafe {
-            let value = text.to_string().ok();
-            CoTaskMemFree(Some(text.0 as *const _));
-            value
-        }
     }
 
     fn device_info(device: &IMMDevice) -> Option<Device> {
