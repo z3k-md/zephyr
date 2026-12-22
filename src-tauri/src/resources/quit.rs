@@ -313,28 +313,40 @@ fn choose(
 #[cfg(windows)]
 fn shared_folders() -> Vec<std::path::PathBuf> {
     use std::path::PathBuf;
+
+    use windows::Win32::UI::Shell::{
+        FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_ProgramData, FOLDERID_ProgramFiles,
+        FOLDERID_ProgramFilesX64, FOLDERID_ProgramFilesX86, FOLDERID_Public,
+        FOLDERID_RoamingAppData,
+    };
+
+    use crate::util::known_folder;
+
     let env = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    // From the system's own record where it keeps one, rather than variables anyone can set.
+    let home = known_folder(&FOLDERID_Profile);
+    let local = known_folder(&FOLDERID_LocalAppData);
     let mut folders: Vec<PathBuf> = [
-        "USERPROFILE",
-        "PUBLIC",
-        "TEMP",
-        "TMP",
-        "APPDATA",
-        "LOCALAPPDATA",
-        "ProgramData",
-        "ProgramFiles",
-        "ProgramFiles(x86)",
-        "ProgramW6432",
+        home.clone(),
+        known_folder(&FOLDERID_Public),
+        env("TEMP"),
+        env("TMP"),
+        known_folder(&FOLDERID_RoamingAppData),
+        local.clone(),
+        known_folder(&FOLDERID_ProgramData),
+        known_folder(&FOLDERID_ProgramFiles),
+        known_folder(&FOLDERID_ProgramFilesX86),
+        known_folder(&FOLDERID_ProgramFilesX64),
     ]
     .into_iter()
-    .filter_map(env)
+    .flatten()
     .collect();
-    if let Some(home) = env("USERPROFILE") {
+    if let Some(home) = home {
         for folder in ["Downloads", "Desktop", "Documents"] {
             folders.push(home.join(folder));
         }
     }
-    if let Some(local) = env("LOCALAPPDATA") {
+    if let Some(local) = local {
         folders.push(local.join("Programs"));
         folders.push(local.join("Temp"));
     }
@@ -506,6 +518,38 @@ pub fn switch_to(_pids: &[u32]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn shared_folders_are_the_profile_temp_app_data_and_program_folders() {
+        use std::path::PathBuf;
+        // On a machine nobody has redirected, the variables and the system's record agree.
+        let env = |name: &str| PathBuf::from(std::env::var_os(name).unwrap());
+        let home = env("USERPROFILE");
+        let local = env("LOCALAPPDATA");
+        let drive = env("SystemDrive");
+        assert_eq!(
+            shared_folders(),
+            [
+                home.clone(),
+                env("PUBLIC"),
+                env("TEMP"),
+                env("TMP"),
+                env("APPDATA"),
+                local.clone(),
+                env("ProgramData"),
+                env("ProgramFiles"),
+                env("ProgramFiles(x86)"),
+                env("ProgramW6432"),
+                home.join("Downloads"),
+                home.join("Desktop"),
+                home.join("Documents"),
+                local.join("Programs"),
+                local.join("Temp"),
+                PathBuf::from(format!(r"{}\Users", drive.display())),
+            ]
+        );
+    }
 
     #[test]
     fn a_force_quit_says_what_ended_and_what_to_do_about_the_rest() {
