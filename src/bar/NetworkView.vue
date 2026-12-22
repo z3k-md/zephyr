@@ -13,7 +13,8 @@
   import { errorMessage, networkAddresses, networkHistory, networkPublicIp, openUrl } from '../api';
   import type { HopStats, NetworkAddress, NetworkHistory, SpeedResult } from '../types';
   import {
-    GRADE_NAMES,
+    gradePill,
+    gradeTone,
     lastTestLine,
     latencyCeiling,
     lossText,
@@ -71,17 +72,6 @@
 
   const summary = computed(() => data.value?.summary ?? null);
 
-  const tone = computed(() => {
-    const now = summary.value;
-    if (!now?.watching) return '';
-    return now.offline ? 'poor' : now.median === null ? '' : now.grade;
-  });
-  const pill = computed(() => {
-    const now = summary.value;
-    if (!now || !now.watching) return 'Off';
-    if (now.offline) return 'Offline';
-    return now.median === null ? '…' : GRADE_NAMES[now.grade];
-  });
   const verdict = computed(() => {
     const now = summary.value;
     if (!now) return 'Starting…';
@@ -442,7 +432,9 @@
     <div class="net-head">
       <div class="net-status">
         <div>
-          <span class="net-pill" :class="tone">{{ pill }}</span><strong>{{ diagnosis }}</strong>
+          <span class="net-pill" :class="gradeTone(summary)">{{
+            gradePill(summary)
+          }}</span><strong>{{ diagnosis }}</strong>
         </div>
         <div class="net-verdict" v-tip="verdict">{{ verdict }}</div>
       </div>

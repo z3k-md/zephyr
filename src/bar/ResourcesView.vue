@@ -15,7 +15,7 @@
   import ResourceDetailPane from './ResourceDetail.vue';
   import { AppTrends, type Reading } from './resourceHistory';
   import ResourceSpark from './ResourceSpark.vue';
-  import { GRADE_NAMES, useNetworkSummary } from './network';
+  import { gradePill, gradeTone, useNetworkSummary } from './network';
   import ResourceDrill from './ResourceDrill.vue';
   import {
     errorMessage,
@@ -665,12 +665,7 @@
     const traffic = (point: ResourcePoint) => point.down + point.up;
     const totals = snapshot.totals;
     const net = connection.value;
-    const grade =
-      net?.watching && (net.offline || net.median !== null)
-        ? net.offline
-          ? 'poor'
-          : net.grade
-        : null;
+    const grade = gradeTone(net);
     return {
       cpu: {
         value: percent(totals.cpu),
@@ -704,7 +699,7 @@
         down: bytes(totals.netDown).split(' '),
         up: bytes(totals.netUp).split(' '),
         grade,
-        label: grade ? (net?.offline ? 'Offline' : GRADE_NAMES[grade]) : '',
+        label: grade ? gradePill(net) : '',
         points: series(traffic),
       },
     };

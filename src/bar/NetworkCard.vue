@@ -2,7 +2,16 @@
   import { computed } from 'vue';
   import type { NetworkSummary, SpeedResult, SuggestionRow } from '../types';
   import KeyHints from '../components/KeyHints.vue';
-  import { GRADE_NAMES, headline, lastTestLine, ms, note, sparkPath } from './network';
+  import {
+    GRADE_NAMES,
+    gradePill,
+    gradeTone,
+    headline,
+    lastTestLine,
+    ms,
+    note,
+    sparkPath,
+  } from './network';
 
   // The network card, the first row for "ping", "network" and the like (Enter opens the
   // Network view), and for "ip", where the local address leads (Enter copies it). Both draw
@@ -27,16 +36,9 @@
 
   const pill = computed(() => {
     if (ip.value) return (props.row.subtitle ?? '').split(' · ')[0] || 'Local';
-    const summary = props.summary;
-    if (!summary || !summary.watching) return 'Off';
-    if (summary.offline) return 'Offline';
-    return summary.median === null ? '…' : GRADE_NAMES[summary.grade];
+    return gradePill(props.summary);
   });
-  const tone = computed(() => {
-    const summary = props.summary;
-    if (ip.value || !summary || !summary.watching || summary.median === null) return '';
-    return summary.offline ? 'poor' : summary.grade;
-  });
+  const tone = computed(() => (ip.value ? '' : gradeTone(props.summary)));
 
   const big = computed(() => {
     if (ip.value) return props.row.label;

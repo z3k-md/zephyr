@@ -13,6 +13,20 @@ export const GRADE_NAMES: Record<NetworkGrade, string> = {
   poor: 'Poor',
 };
 
+/** The connection's grade on its pill: "Good", or "Off", "Offline", "…" before there is one. */
+export function gradePill(summary: NetworkSummary | null): string {
+  if (!summary?.watching) return 'Off';
+  if (summary.offline) return 'Offline';
+  return summary.median === null ? '…' : GRADE_NAMES[summary.grade];
+}
+
+/** The pill's color: its grade, poor while offline, none until there's a reading. */
+export function gradeTone(summary: NetworkSummary | null): NetworkGrade | '' {
+  if (!summary?.watching) return '';
+  if (summary.offline) return 'poor';
+  return summary.median === null ? '' : summary.grade;
+}
+
 /** "18", "4.2", "—". */
 export function ms(value: number | null | undefined): string {
   if (value === null || value === undefined) return '—';
