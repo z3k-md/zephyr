@@ -4,6 +4,9 @@
 //! instead: every rebuild is a new unsigned binary, and macOS asks for the keychain password
 //! again for each one, so "Always Allow" never sticks while developing.
 
+// Dev builds never reach the keychain, but the dependency stays so they build what installs do.
+#[cfg(debug_assertions)]
+use keyring as _;
 #[cfg(debug_assertions)]
 use std::path::Path;
 use std::path::PathBuf;
