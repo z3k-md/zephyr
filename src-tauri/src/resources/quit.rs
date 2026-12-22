@@ -57,6 +57,8 @@ pub fn quit(name: &str, pids: &[u32], force: bool, helper: bool) -> Result<usize
     if pids.is_empty() {
         return Err(format!("{name} isn't running any more"));
     }
+    // A Windows force quit went to `force_quit` above.
+    #[cfg(not(windows))]
     if force && protected(name) {
         return Err(refused(name));
     }
@@ -68,10 +70,10 @@ pub fn quit(name: &str, pids: &[u32], force: bool, helper: bool) -> Result<usize
         }
     }
     if failed == targets.len() && !targets.is_empty() {
-        return Err(if force {
-            format!("Couldn't force quit {name}; it may need administrator rights")
-        } else if cfg!(windows) {
+        return Err(if cfg!(windows) {
             format!("{name} has no window to close. Force quit ends it.")
+        } else if force {
+            format!("Couldn't force quit {name}; it may need administrator rights")
         } else {
             format!("{name} didn't quit. Force quit ends it.")
         });
