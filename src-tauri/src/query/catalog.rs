@@ -16,10 +16,7 @@ pub trait Bookmarks: Sync {
 #[cfg(test)]
 impl Bookmarks for Vec<Bookmark> {
     fn named(&self, text: &str) -> Option<Bookmark> {
-        let text = text.trim();
-        self.iter()
-            .find(|bookmark| !text.is_empty() && bookmark.title.eq_ignore_ascii_case(text))
-            .cloned()
+        crate::bookmarks::find_named(self, text)
     }
 
     fn matching(&self, text: &str, limit: usize) -> Vec<Bookmark> {

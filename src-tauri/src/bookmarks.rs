@@ -264,10 +264,15 @@ pub fn exact(query: &str) -> Option<Bookmark> {
     }
     let mut index = index().lock().ok()?;
     refresh(&mut index);
-    index
-        .bookmarks
+    find_named(&index.bookmarks, query)
+}
+
+/// The bookmark among `bookmarks` titled exactly `query` (any case).
+pub fn find_named(bookmarks: &[Bookmark], query: &str) -> Option<Bookmark> {
+    let query = query.trim();
+    bookmarks
         .iter()
-        .find(|bookmark| bookmark.title.eq_ignore_ascii_case(query))
+        .find(|bookmark| !query.is_empty() && bookmark.title.eq_ignore_ascii_case(query))
         .cloned()
 }
 
