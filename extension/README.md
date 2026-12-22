@@ -1,11 +1,3 @@
 # Zephyr browser extension
 
-Chromium extension that lets Zephyr focus an existing tab when you open a bookmark from the bar. Full details: [Browser extension](https://zephyr.zee.md/features/browser-extension).
-
-## Install
-
-1. Open `chrome://extensions` (or `edge://extensions`).
-2. Turn on **Developer mode**.
-3. Click **Load unpacked** and choose this `extension` folder.
-
-After these files change, click the reload icon on the extension there. If you loaded it before the manifest `key` was added, remove it and load it again so the id matches what Zephyr expects.
+Chromium extension that lets Zephyr switch to a tab already open on a bookmark or playing music, and block distracting sites during a focus session. To install it, see [Browser extension](https://zephyr.zee.md/features/browser-extension).

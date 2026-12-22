@@ -19,7 +19,7 @@ The extension works with Chrome, Edge, Brave and other Chromium browsers. Withou
 2. Open `chrome://extensions` in Chrome or `edge://extensions` in Edge.
 3. Turn on **Developer mode**, select **Load unpacked** and choose the `extension` folder.
 
-If you update the files, click **Reload** on the extension page. If you installed an older version without the manifest key, remove it and load the folder again.
+If you update the files, click **Reload** on the extension page.
 
 ## How tabs match
 
