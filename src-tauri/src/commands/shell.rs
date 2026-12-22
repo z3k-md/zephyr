@@ -1,7 +1,7 @@
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 
-use super::{blocking, save};
+use super::{blocking, save, save_now};
 use crate::bar;
 use crate::shell::{self, ShellEvent, ShellInfo};
 use crate::state::{AppState, Persisted};
@@ -15,16 +15,15 @@ pub async fn shell_run(
     on_event: Channel<ShellEvent>,
 ) -> Result<(), String> {
     blocking(move || {
-        let state = app.state::<AppState>();
-        let settings = state.snapshot()?.shell.clone();
+        let settings = app.state::<AppState>().snapshot()?.shell.clone();
         shell::run(&settings, &command, dir.as_deref(), move |event| {
             let _ = on_event.send(event);
         })?;
-        state.update(|persisted| {
+        save_now(&app, |persisted| {
             persisted.shell.record(&command);
             Ok(())
-        })?;
-        crate::saved::announce(&app).map(|_| ())
+        })
+        .map(|_| ())
     })
     .await
 }
@@ -40,22 +39,19 @@ pub async fn shell_open_terminal(
     command: String,
     dir: Option<String>,
 ) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<AppState>();
-        let settings = state.snapshot()?.shell.clone();
+    blocking(move || {
+        let settings = app.state::<AppState>().snapshot()?.shell.clone();
         shell::open_in_terminal(&settings, &command, dir.as_deref())?;
         if !command.trim().is_empty() {
-            state.update(|persisted| {
+            save_now(&app, |persisted| {
                 persisted.shell.record(&command);
                 Ok(())
             })?;
-            crate::saved::announce(&app)?;
         }
         bar::hide(&app);
         Ok(())
     })
     .await
-    .map_err(|err| err.to_string())?
 }
 
 /// Async because finding WSL or Git Bash reads the registry and looks on disk on Windows,
