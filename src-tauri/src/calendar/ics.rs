@@ -1105,12 +1105,14 @@ fn gen_stepped(
     // Jumping counts every step, including a local time that does not exist, so only UTC uses it.
     if jump && filters_empty(rule) && matches!(when.anchor, Anchor::Utc) && start < not_before {
         let steps = steps_between(start, not_before, step);
-        if rule.count.is_some_and(|max| steps as u32 >= max) {
+        // More steps than a count can hold are past any COUNT.
+        let skipped = u32::try_from(steps).unwrap_or(u32::MAX);
+        if rule.count.is_some_and(|max| skipped >= max) {
             return out;
         }
         if let Some(next) = add_steps(start, step, steps) {
             cursor = next;
-            seen = steps as u32;
+            seen = skipped;
         }
     }
     let mut guard = 0u32;
@@ -1222,7 +1224,10 @@ fn gen_monthly(start: DateTime, hard_end: DateTime, rule: &Rule, when: &When) ->
                 break;
             }
         }
-        step += rule.interval as i32;
+        let Some(next) = next_step(step, rule.interval) else {
+            break;
+        };
+        step = next;
     }
     out
 }
@@ -1259,7 +1264,10 @@ fn gen_yearly(start: DateTime, hard_end: DateTime, rule: &Rule, when: &When) -> 
         if !accept_times(&mut out, &mut seen, batch, start, hard_end, rule, when) {
             break;
         }
-        year += rule.interval as i32;
+        let Some(next) = next_step(year, rule.interval) else {
+            break;
+        };
+        year = next;
     }
     out
 }
@@ -1292,6 +1300,11 @@ fn week_no_times(year: i16, start: DateTime, rule: &Rule) -> Vec<DateTime> {
         }
     }
     batch
+}
+
+/// None once an interval too big to count would carry the series past any date.
+fn next_step(step: i32, interval: i64) -> Option<i32> {
+    step.checked_add(i32::try_from(interval).ok()?)
 }
 
 fn month_ok_month(month: i8, rule: &Rule) -> bool {
@@ -2241,6 +2254,18 @@ END:VCALENDAR\n";
             events.last().unwrap().start_ms,
             utc(2026, 11, 5, 23, 59, 0).as_millisecond()
         );
+    }
+
+    #[test]
+    fn an_interval_too_big_to_count_ends_the_series() {
+        // 2^32 + 1: cut to 32 bits it would be every month, or every year.
+        let ics = feed(&[
+            "UID:m\nDTSTART:20260103T150000Z\nDURATION:PT1H\nRRULE:FREQ=MONTHLY;INTERVAL=4294967297\nSUMMARY:M\n",
+            "UID:y\nDTSTART:20201103T150000Z\nDURATION:PT1H\nRRULE:FREQ=YEARLY;INTERVAL=4294967297\nSUMMARY:Y\n",
+            "UID:d\nDTSTART:20261102T150000Z\nDURATION:PT1H\nRRULE:FREQ=MONTHLY;INTERVAL=9223372036854775807\nSUMMARY:D\n",
+        ]);
+        let events = parse_at(&ics, None, &TimeZone::UTC);
+        assert_eq!(titles(&events), ["D"]);
     }
 
     fn feed(events: &[&str]) -> String {
