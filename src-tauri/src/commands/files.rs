@@ -14,11 +14,7 @@ use crate::util::now_secs;
 
 #[tauri::command]
 pub async fn open_file(app: AppHandle, path: String) -> Result<DispatchOutcome, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        open_file_path(&app, &app.state::<AppState>(), &path)
-    })
-    .await
-    .map_err(|err| err.to_string())?
+    blocking(move || open_file_path(&app, &app.state::<AppState>(), &path)).await
 }
 
 /// Only paths the bar could have shown are opened: indexed ones and ones opened before.
@@ -210,9 +206,7 @@ pub enum FilePreview {
 #[tauri::command]
 pub async fn file_preview(state: State<'_, AppState>, path: String) -> Result<FilePreview, String> {
     known_file(&state, &path)?;
-    tauri::async_runtime::spawn_blocking(move || preview_of(std::path::Path::new(&path)))
-        .await
-        .map_err(|err| err.to_string())?
+    blocking(move || preview_of(std::path::Path::new(&path))).await
 }
 
 fn preview_of(path: &std::path::Path) -> Result<FilePreview, String> {

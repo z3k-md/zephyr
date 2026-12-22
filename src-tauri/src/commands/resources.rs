@@ -46,19 +46,13 @@ pub async fn resources_quit(
 ) -> Result<usize, String> {
     // The helper is asked only while its setting is on, whatever's left installed.
     let helper = app.state::<AppState>().snapshot()?.force_quit_any;
-    tauri::async_runtime::spawn_blocking(move || {
-        crate::resources::quit(&name, &pids, force, helper)
-    })
-    .await
-    .map_err(|err| err.to_string())?
+    blocking(move || crate::resources::quit(&name, &pids, force, helper)).await
 }
 
 /// Quits Finder, the Dock or Explorer so they start fresh.
 #[tauri::command]
 pub async fn resources_relaunch(name: String, pids: Vec<u32>) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || crate::resources::relaunch(&name, &pids))
-        .await
-        .map_err(|err| err.to_string())?
+    blocking(move || crate::resources::relaunch(&name, &pids)).await
 }
 
 /// Brings an app forward and hides the bar; false when it has no windows to show.

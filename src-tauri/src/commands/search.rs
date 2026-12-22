@@ -190,9 +190,7 @@ pub async fn dispatch(
 /// Opens a web address (a bookmark) in the default browser and closes the bar.
 #[tauri::command]
 pub async fn open_url(app: AppHandle, url: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || open_url_now(&app, url))
-        .await
-        .map_err(|err| err.to_string())?
+    blocking(move || open_url_now(&app, url)).await
 }
 
 pub(super) fn open_url_now(app: &AppHandle, url: String) -> Result<(), String> {

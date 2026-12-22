@@ -18,9 +18,7 @@ pub async fn clip_list(query: String, filter: String) -> clipboard::ClipList {
 
 #[tauri::command]
 pub async fn clip_detail(id: u64) -> Result<clipboard::ClipDetail, String> {
-    tauri::async_runtime::spawn_blocking(move || clipboard::detail(id))
-        .await
-        .map_err(|err| err.to_string())?
+    blocking(move || clipboard::detail(id)).await
 }
 
 /// Pastes into the app in front. Without Accessibility permission it copies instead and

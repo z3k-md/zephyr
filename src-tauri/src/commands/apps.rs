@@ -91,7 +91,5 @@ pub async fn save_launch_groups(
 /// Opens everything in a launch group; the bar closes at once.
 #[tauri::command]
 pub async fn launch_group(app: AppHandle, id: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || crate::launch_groups::launch(&app, &id))
-        .await
-        .map_err(|err| err.to_string())?
+    blocking(move || crate::launch_groups::launch(&app, &id)).await
 }
