@@ -20,6 +20,7 @@
     soundSnapshot,
   } from '../api';
   import { STEP, percent, useMixer } from './mixer';
+  import { capturePointer } from './pointer';
   import { COLUMN_ACTIONS, columnKey, columnLabel, type ColumnAction } from './columns';
   import type { MediaControl, NowPlaying, Sound, SoundApp, SoundChannel } from '../types';
 
@@ -292,10 +293,8 @@
 
   /** A press on an app: a click picks it up, a drag carries it to another channel. */
   function pressApp(app: SoundApp, event: PointerEvent) {
-    const chip = event.currentTarget as HTMLElement;
     const fromX = event.clientX;
     const fromY = event.clientY;
-    chip.setPointerCapture(event.pointerId);
     const onMove = (move: PointerEvent) => {
       if (!drag.value && Math.hypot(move.clientX - fromX, move.clientY - fromY) < DRAG_PX) return;
       const under = document.elementFromPoint(move.clientX, move.clientY);
@@ -303,9 +302,6 @@
       drag.value = { app: app.key, over: strip?.dataset.channel ?? null };
     };
     const onUp = () => {
-      chip.removeEventListener('pointermove', onMove);
-      chip.removeEventListener('pointerup', onUp);
-      chip.removeEventListener('pointercancel', onUp);
       const done = drag.value;
       drag.value = null;
       if (!done) {
@@ -314,9 +310,7 @@
       } else if (done.over === NEW_CHANNEL) newChannel(app);
       else if (done.over) moveApp(app, done.over);
     };
-    chip.addEventListener('pointermove', onMove);
-    chip.addEventListener('pointerup', onUp);
-    chip.addEventListener('pointercancel', onUp);
+    capturePointer(event, onMove, onUp);
   }
 
   const actions = computed<MenuAction[]>(() => {

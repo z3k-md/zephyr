@@ -1,5 +1,6 @@
 import { ref } from 'vue';
 import { errorMessage, soundSetMuted, soundSetVolume } from '../api';
+import { capturePointer } from './pointer';
 
 /** A level the mixer shows: a channel's, by its key. */
 export interface MixerLevel {
@@ -75,18 +76,8 @@ export function useMixer(onError: (message: string) => void, holdMs = HOLD_MS) {
       void apply(last, level, false);
       last = { ...last, volume: Math.min(1, Math.max(0, level)), muted: false };
     };
-    track.setPointerCapture(event.pointerId);
+    capturePointer(event, place, done);
     place(event);
-    const onMove = (move: PointerEvent) => place(move);
-    const onUp = () => {
-      track.removeEventListener('pointermove', onMove);
-      track.removeEventListener('pointerup', onUp);
-      track.removeEventListener('pointercancel', onUp);
-      done?.();
-    };
-    track.addEventListener('pointermove', onMove);
-    track.addEventListener('pointerup', onUp);
-    track.addEventListener('pointercancel', onUp);
   }
 
   /** The wheel over a row: a notch is one step. */

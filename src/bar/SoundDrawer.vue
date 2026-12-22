@@ -2,6 +2,7 @@
   import { computed, ref, watch } from 'vue';
   import MixerRow from './MixerRow.vue';
   import { useMixer } from './mixer';
+  import { capturePointer } from './pointer';
   import type { VolumeShown } from '../types';
 
   // The volume keys while the bar is open: the channels slide up over the footer instead of
@@ -42,22 +43,12 @@
   }
 
   function pull(event: PointerEvent) {
-    const handle = event.currentTarget as HTMLElement;
     const from = event.clientY;
-    handle.setPointerCapture(event.pointerId);
-    const onMove = (move: PointerEvent) => {
+    const stop = capturePointer(event, (move) => {
       if (from - move.clientY < PULL_PX) return;
       stop();
       emit('open', props.shown.key);
-    };
-    const stop = () => {
-      handle.removeEventListener('pointermove', onMove);
-      handle.removeEventListener('pointerup', stop);
-      handle.removeEventListener('pointercancel', stop);
-    };
-    handle.addEventListener('pointermove', onMove);
-    handle.addEventListener('pointerup', stop);
-    handle.addEventListener('pointercancel', stop);
+    });
   }
 </script>
 

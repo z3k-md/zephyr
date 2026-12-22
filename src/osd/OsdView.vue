@@ -3,6 +3,7 @@
   import { computed, onMounted, ref } from 'vue';
   import { useEvent } from '../events';
   import RowIcon from '../bar/RowIcon.vue';
+  import { capturePointer } from '../bar/pointer';
   import SpeakerIcon from '../bar/SpeakerIcon.vue';
   import masterSpeaker from './master-speaker.png';
   import { osdHold, osdOpenSound, osdWheel, soundSetMuted, soundSetVolume } from '../api';
@@ -76,17 +77,8 @@
       const box = track.getBoundingClientRect();
       setLevel((move.clientX - box.left) / Math.max(1, box.width));
     };
-    track.setPointerCapture(event.pointerId);
+    capturePointer(event, place);
     place(event);
-    const onMove = (move: PointerEvent) => place(move);
-    const onUp = () => {
-      track.removeEventListener('pointermove', onMove);
-      track.removeEventListener('pointerup', onUp);
-      track.removeEventListener('pointercancel', onUp);
-    };
-    track.addEventListener('pointermove', onMove);
-    track.addEventListener('pointerup', onUp);
-    track.addEventListener('pointercancel', onUp);
   }
 </script>
 
