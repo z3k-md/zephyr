@@ -2,6 +2,9 @@
 //! runs its target from anywhere; an alias typed in the bar goes straight to it. There are
 //! none until the user sets one, so the bar behaves as before.
 
+use tauri::AppHandle;
+
+use crate::bar::{self, View};
 use crate::state::Binding;
 
 /// What a binding can point at.
@@ -75,6 +78,37 @@ pub fn upsert(
         );
     }
     Ok(updated)
+}
+
+/// Runs what a binding's hotkey points at: a mode or scoped search opens the bar there, an
+/// app, bookmark, launch group or settings page opens without the bar.
+pub fn run(app: &AppHandle, target: &str) {
+    let (kind, value) = target.split_once(':').unwrap_or((target, ""));
+    let result = match (kind, value) {
+        ("view", "notes") => crate::note_windows::show(app, None),
+        ("view", "clip") => {
+            bar::open_on(app, View::Clipboard);
+            Ok(())
+        }
+        ("view", "pick-color") => crate::picker::start(app),
+        ("view", _) | ("scope", _) => {
+            let opened = if kind == "scope" {
+                target.to_string()
+            } else {
+                value.to_string()
+            };
+            bar::open_on(app, View::Named(opened));
+            Ok(())
+        }
+        ("app", id) => crate::apps::open(app, id).map(drop),
+        ("bookmark", url) => crate::browser::open(app, url.to_string()),
+        ("group", id) => crate::launch_groups::launch(app, id),
+        ("setting", id) => crate::settings::open(app, id).map(|_| ()),
+        _ => Err(format!("Nothing to run for {target}")),
+    };
+    if let Err(err) = result {
+        log::error!("couldn't run a shortcut: {err}");
+    }
 }
 
 #[cfg(test)]

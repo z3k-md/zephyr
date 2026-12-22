@@ -8,11 +8,10 @@ use crate::bookmarks::{self, Bookmark};
 use crate::files;
 use crate::query::{self, Decision, DispatchOutcome};
 use crate::saved::record;
-use crate::settings::{self, Target};
+use crate::settings;
 use crate::state::{AppState, Persisted};
 use crate::suggest::{self, SuggestResponse};
 use crate::util::now_secs;
-use crate::window;
 
 /// A view was opened, for the empty bar's Views to follow what's used.
 #[tauri::command]
@@ -82,32 +81,7 @@ fn catalog<'a>(installed: &'a [apps::App], snapshot: &'a Persisted) -> Catalog<'
 // system setting starts another program.
 #[tauri::command]
 pub async fn open_setting(app: AppHandle, setting_id: String) -> Result<DispatchOutcome, String> {
-    open_setting_page(&app, &setting_id)
-}
-
-pub(super) fn open_setting_page(
-    app: &AppHandle,
-    setting_id: &str,
-) -> Result<DispatchOutcome, String> {
-    let setting = settings::find(setting_id)
-        .ok_or_else(|| "That setting isn't available here.".to_string())?;
-    match setting.target {
-        Target::Zephyr(section) => window::open_settings(app, Some(section))?,
-        target => settings::open_system(target, |uri| {
-            app.opener()
-                .open_url(uri, None::<&str>)
-                .map_err(|err| err.to_string())
-        })
-        .map_err(|err| format!("Couldn't open {}: {err}", setting.title))?,
-    }
-    bar::hide(app);
-    record(app, "the setting", |persisted| {
-        persisted.record_setting_open(setting.id, now_secs())
-    });
-    log::info!("opened setting {}", setting.id);
-    Ok(DispatchOutcome::SettingOpened {
-        setting_id: setting.id.to_string(),
-    })
+    settings::open(&app, &setting_id)
 }
 
 /// Installed apps matching `text` as the bar ranks them, for Settings' app picker; with no
@@ -159,7 +133,7 @@ pub async fn dispatch(
         }
         Decision::Link { url } => (url.clone(), url, true),
         Decision::Launch { app_id } => return super::apps::launch(&app, &app_id),
-        Decision::OpenSetting { setting_id } => return open_setting_page(&app, &setting_id),
+        Decision::OpenSetting { setting_id } => return settings::open(&app, &setting_id),
         Decision::OpenFile { path } => return super::files::open_file_path(&app, &state, &path),
         Decision::OpenBookmark { url } => {
             open_url(app, url).await?;
@@ -190,35 +164,7 @@ pub async fn dispatch(
 /// Opens a web address (a bookmark) in the default browser and closes the bar.
 #[tauri::command]
 pub async fn open_url(app: AppHandle, url: String) -> Result<(), String> {
-    blocking(move || open_url_now(&app, url)).await
-}
-
-pub(super) fn open_url_now(app: &AppHandle, url: String) -> Result<(), String> {
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err("Only web addresses open from here".into());
-    }
-    // The browser extension switches to a tab already on the page, with no new tab.
-    // When it isn't connected, the page opens through the local hand-off link, which the
-    // extension can still catch (or which simply redirects without it).
-    let found = crate::browser::focus(&url);
-    if found == Some(true) {
-        bar::hide(app);
-        return Ok(());
-    }
-    let port = crate::handoff::port();
-    let target = if port > 0 && found.is_none() {
-        format!(
-            "http://127.0.0.1:{port}/zephyr/open?u={}",
-            urlencoding::encode(&url)
-        )
-    } else {
-        url
-    };
-    app.opener()
-        .open_url(&target, None::<&str>)
-        .map_err(|err| err.to_string())?;
-    bar::hide(app);
-    Ok(())
+    blocking(move || crate::browser::open(&app, url)).await
 }
 
 /// A site's icon by address (a bookmark), as a `data:` URL.

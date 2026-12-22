@@ -9,6 +9,8 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use tauri::AppHandle;
+use tauri_plugin_opener::OpenerExt;
 use tungstenite::{Message, WebSocket};
 
 use crate::util::LogErr;
@@ -228,6 +230,35 @@ fn received(text: &str) {
 /// didn't answer in time).
 pub fn focus(url: &str) -> Option<bool> {
     ask(json!({ "type": "focus", "url": url }))
+}
+
+/// Opens a web address (a bookmark) in the default browser and closes the bar.
+pub fn open(app: &AppHandle, url: String) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("Only web addresses open from here".into());
+    }
+    // The browser extension switches to a tab already on the page, with no new tab.
+    // When it isn't connected, the page opens through the local hand-off link, which the
+    // extension can still catch (or which simply redirects without it).
+    let found = focus(&url);
+    if found == Some(true) {
+        crate::bar::hide(app);
+        return Ok(());
+    }
+    let port = crate::handoff::port();
+    let target = if port > 0 && found.is_none() {
+        format!(
+            "http://127.0.0.1:{port}/zephyr/open?u={}",
+            urlencoding::encode(&url)
+        )
+    } else {
+        url
+    };
+    app.opener()
+        .open_url(&target, None::<&str>)
+        .map_err(|err| err.to_string())?;
+    crate::bar::hide(app);
+    Ok(())
 }
 
 /// Asks the extension to switch to the tab playing media: the audible one, or the one whose

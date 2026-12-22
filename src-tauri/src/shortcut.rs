@@ -522,7 +522,7 @@ pub fn handle(app: &AppHandle, shortcut: &Shortcut, state: ShortcutState) {
             // window, and a bookmark waits on the browser extension.
             let app = app.clone();
             tauri::async_runtime::spawn_blocking(move || {
-                crate::commands::shortcuts::run_binding(&app, &target);
+                crate::bindings::run(&app, &target);
             });
         }
         None => {}

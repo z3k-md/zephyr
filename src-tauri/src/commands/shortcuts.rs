@@ -1,7 +1,7 @@
 use tauri::{AppHandle, Emitter};
 
 use super::blocking;
-use crate::bar::{self, View};
+use crate::bar;
 use crate::shortcut;
 use crate::state::Persisted;
 use crate::window;
@@ -71,35 +71,4 @@ pub fn edit_binding(app: AppHandle, target: String, label: String) -> Result<(),
 #[tauri::command]
 pub fn take_pending_binding() -> Option<PendingBinding> {
     pending_binding().lock().ok()?.take()
-}
-
-/// Runs what a binding's hotkey points at: a mode or scoped search opens the bar there, an
-/// app, bookmark, launch group or settings page opens without the bar.
-pub fn run_binding(app: &AppHandle, target: &str) {
-    let (kind, value) = target.split_once(':').unwrap_or((target, ""));
-    let result = match (kind, value) {
-        ("view", "notes") => crate::note_windows::show(app, None),
-        ("view", "clip") => {
-            bar::open_on(app, View::Clipboard);
-            Ok(())
-        }
-        ("view", "pick-color") => crate::picker::start(app),
-        ("view", _) | ("scope", _) => {
-            let opened = if kind == "scope" {
-                target.to_string()
-            } else {
-                value.to_string()
-            };
-            bar::open_on(app, View::Named(opened));
-            Ok(())
-        }
-        ("app", id) => crate::apps::open(app, id).map(drop),
-        ("bookmark", url) => super::search::open_url_now(app, url.to_string()),
-        ("group", id) => crate::launch_groups::launch(app, id),
-        ("setting", id) => super::search::open_setting_page(app, id).map(|_| ()),
-        _ => Err(format!("Nothing to run for {target}")),
-    };
-    if let Err(err) = result {
-        log::error!("couldn't run a shortcut: {err}");
-    }
 }
