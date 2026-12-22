@@ -2197,6 +2197,231 @@ END:VCALENDAR\n";
         );
     }
 
+    fn feed(events: &[&str]) -> String {
+        let mut ics = String::from("BEGIN:VCALENDAR\n");
+        for event in events {
+            ics.push_str("BEGIN:VEVENT\n");
+            ics.push_str(event);
+            ics.push_str("END:VEVENT\n");
+        }
+        ics.push_str("END:VCALENDAR\n");
+        ics
+    }
+
+    fn starts(events: &[Event]) -> Vec<i64> {
+        events.iter().map(|event| event.start_ms).collect()
+    }
+
+    #[test]
+    fn ids_and_all_day_times_are_what_the_page_keys_on() {
+        let ics = feed(&[
+            "UID:timed\nDTSTART:20261103T150000Z\nDTEND:20261103T160000Z\nSUMMARY:A\n",
+            "UID:day\nDTSTART;VALUE=DATE:20261104\nSUMMARY:B\n",
+            "DTSTART:20261104T090000Z\nSUMMARY:C\n",
+        ]);
+        let events = parse_at(&ics, None, chrono_tz::America::New_York);
+        let ids: Vec<&str> = events.iter().map(|event| event.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["timed@1793718000", "day@20261104", "event-1793782800"]
+        );
+        let day = &events[1];
+        assert_eq!(
+            (day.start_ms, day.end_ms),
+            (1_793_750_400_000, 1_793_836_800_000)
+        );
+        assert_eq!(
+            (day.start_date.as_str(), day.end_date.as_str()),
+            ("2026-11-04", "2026-11-05")
+        );
+        let open = &events[2];
+        assert_eq!(open.start_ms, open.end_ms);
+    }
+
+    #[test]
+    fn a_start_in_a_dst_gap_moves_an_hour_later() {
+        let ics = feed(&[
+            "UID:gap\nDTSTART;TZID=America/New_York:20260308T023000\nDURATION:PT30M\nSUMMARY:Gap\n",
+        ]);
+        let events = parse_in(&ics, None, utc(2026, 3, 8, 12, 0, 0), chrono_tz::UTC);
+        assert_eq!(
+            (events[0].start_ms, events[0].end_ms),
+            (
+                utc(2026, 3, 8, 7, 30, 0).timestamp_millis(),
+                utc(2026, 3, 8, 8, 0, 0).timestamp_millis()
+            )
+        );
+    }
+
+    #[test]
+    fn tzids_are_matched_exactly_or_by_their_last_two_parts() {
+        let at = |tzid: &str| {
+            let ics = feed(&[&format!(
+                "UID:z\nDTSTART;TZID={tzid}:20261103T090000\nDURATION:PT1H\nSUMMARY:Z\n"
+            )]);
+            parse_at(&ics, None, chrono_tz::UTC)[0].start_ms
+        };
+        let new_york = utc(2026, 11, 3, 14, 0, 0).timestamp_millis();
+        let floating = utc(2026, 11, 3, 9, 0, 0).timestamp_millis();
+        assert_eq!(at("America/New_York"), new_york);
+        assert_eq!(at("\"America/New_York\""), new_york);
+        assert_eq!(at("/citadel.org/20070129_1/America/New_York"), new_york);
+        assert_eq!(at("US/Eastern"), new_york);
+        assert_eq!(at("Eastern Standard Time"), new_york);
+        assert_eq!(
+            at("Europe/Kiev"),
+            utc(2026, 11, 3, 7, 0, 0).timestamp_millis()
+        );
+        assert_eq!(
+            at("FLE Standard Time"),
+            utc(2026, 11, 3, 7, 0, 0).timestamp_millis()
+        );
+        assert_eq!(at("gmt"), floating);
+        assert_eq!(at("america/new_york"), floating);
+        assert_eq!(at("AMERICA/NEW_YORK"), floating);
+        assert_eq!(at("Mars/Olympus_Mons"), floating);
+    }
+
+    #[test]
+    fn a_zoned_series_keeps_its_local_time_across_dst() {
+        let ics = feed(&[
+            "UID:w\nDTSTART;TZID=America/New_York:20261026T090000\nDTEND;TZID=America/New_York:20261026T100000\nRRULE:FREQ=WEEKLY\nEXDATE;TZID=America/New_York:20261109T090000\nSUMMARY:W\n",
+            "UID:w\nRECURRENCE-ID;TZID=America/New_York:20261102T090000\nDTSTART;TZID=America/New_York:20261102T110000\nDTEND;TZID=America/New_York:20261102T113000\nSUMMARY:Moved\n",
+            "UID:r\nDTSTART;TZID=Europe/London:20261102T090000\nDURATION:PT1H\nRDATE;TZID=Europe/London:20261103T120000,20261104T120000\nSUMMARY:R\n",
+        ]);
+        let zone = chrono_tz::America::New_York;
+        let events = parse_in(&ics, None, utc(2026, 11, 3, 18, 0, 0), zone);
+        assert_eq!(
+            events
+                .iter()
+                .map(|event| (event.title.as_str(), event.start_ms, event.end_ms))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    "R",
+                    utc(2026, 11, 2, 9, 0, 0).timestamp_millis(),
+                    utc(2026, 11, 2, 10, 0, 0).timestamp_millis()
+                ),
+                (
+                    "Moved",
+                    zoned(zone, 2026, 11, 2, 11, 0, 0).timestamp_millis(),
+                    zoned(zone, 2026, 11, 2, 11, 30, 0).timestamp_millis()
+                ),
+                (
+                    "R",
+                    utc(2026, 11, 3, 12, 0, 0).timestamp_millis(),
+                    utc(2026, 11, 3, 13, 0, 0).timestamp_millis()
+                ),
+                (
+                    "R",
+                    utc(2026, 11, 4, 12, 0, 0).timestamp_millis(),
+                    utc(2026, 11, 4, 13, 0, 0).timestamp_millis()
+                ),
+            ]
+        );
+        let later = parse_in(&ics, None, utc(2026, 11, 10, 18, 0, 0), zone);
+        assert_eq!(starts(&later), Vec::<i64>::new());
+        let week_after = parse_in(&ics, None, utc(2026, 11, 16, 18, 0, 0), zone);
+        assert_eq!(
+            starts(&week_after),
+            [zoned(zone, 2026, 11, 16, 9, 0, 0).timestamp_millis()]
+        );
+        assert_eq!(
+            zoned(zone, 2026, 11, 16, 9, 0, 0) - zoned(zone, 2026, 10, 26, 9, 0, 0),
+            ChronoDuration::hours(21 * 24 + 1)
+        );
+    }
+
+    #[test]
+    fn until_count_and_all_day_series() {
+        let ics = feed(&[
+            "UID:u\nDTSTART;TZID=Asia/Tokyo:20261101T090000\nDURATION:PT1H\nRRULE:FREQ=DAILY;UNTIL=20261103T000000Z\nSUMMARY:Until\n",
+            "UID:d\nDTSTART;VALUE=DATE:20261101\nDTEND;VALUE=DATE:20261102\nRRULE:FREQ=DAILY;COUNT=4\nEXDATE;VALUE=DATE:20261103\nSUMMARY:Day\n",
+            "UID:h\nDTSTART:20250101T000000Z\nDURATION:PT10M\nRRULE:FREQ=HOURLY;INTERVAL=7;COUNT=3000\nSUMMARY:Hourly\n",
+            "UID:y\nDTSTART:20201101T150000Z\nDURATION:PT1H\nRRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1TU\nSUMMARY:Yearly\n",
+            // Only DTSTART's month is expanded, so week 45 never comes round.
+            "UID:n\nDTSTART:20260105T150000Z\nDURATION:PT1H\nRRULE:FREQ=YEARLY;BYWEEKNO=45;BYDAY=WE\nSUMMARY:Weekno\n",
+            "UID:m\nDTSTART:20260131T150000Z\nDURATION:PT1H\nRRULE:FREQ=MONTHLY;BYMONTHDAY=-28\nSUMMARY:Monthday\n",
+        ]);
+        let events = parse_at(&ics, None, chrono_tz::UTC);
+        let mut seen: Vec<(String, i64, String)> = events
+            .iter()
+            .map(|event| {
+                (
+                    event.title.clone(),
+                    event.start_ms,
+                    event.start_date.clone(),
+                )
+            })
+            .collect();
+        seen.sort();
+        let tokyo = chrono_tz::Asia::Tokyo;
+        let hourly: Vec<i64> = seen
+            .iter()
+            .filter(|(title, _, _)| title == "Hourly")
+            .map(|(_, start, _)| *start)
+            .collect();
+        assert_eq!(hourly.len(), 13);
+        assert_eq!(hourly[0], utc(2026, 11, 2, 6, 0, 0).timestamp_millis());
+        let rest: Vec<(&str, i64, &str)> = seen
+            .iter()
+            .filter(|(title, _, _)| title != "Hourly")
+            .map(|(title, start, date)| (title.as_str(), *start, date.as_str()))
+            .collect();
+        assert_eq!(
+            rest,
+            [
+                ("Day", 1_793_577_600_000, "2026-11-02"),
+                ("Day", 1_793_750_400_000, "2026-11-04"),
+                (
+                    "Monthday",
+                    utc(2026, 11, 3, 15, 0, 0).timestamp_millis(),
+                    ""
+                ),
+                (
+                    "Until",
+                    zoned(tokyo, 2026, 11, 2, 9, 0, 0).timestamp_millis(),
+                    ""
+                ),
+                (
+                    "Until",
+                    zoned(tokyo, 2026, 11, 3, 9, 0, 0).timestamp_millis(),
+                    ""
+                ),
+                ("Yearly", utc(2026, 11, 3, 15, 0, 0).timestamp_millis(), ""),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_window_is_the_days_around_today_in_the_machine_zone() {
+        let ics = feed(&[
+            "UID:a\nDTSTART:20261102T140000Z\nDTEND:20261102T143000Z\nSUMMARY:Before\n",
+            "UID:b\nDTSTART:20261102T160000Z\nDTEND:20261102T163000Z\nSUMMARY:First\n",
+            "UID:c\nDTSTART:20261106T145959Z\nDTEND:20261106T150000Z\nSUMMARY:Last\n",
+            "UID:d\nDTSTART:20261106T150000Z\nDTEND:20261106T153000Z\nSUMMARY:After\n",
+            "UID:e\nDTSTART;VALUE=DATE:20261102\nSUMMARY:Day before\n",
+            "UID:f\nDTSTART;VALUE=DATE:20261103\nSUMMARY:Day first\n",
+            "UID:g\nDTSTART;VALUE=DATE:20261106\nSUMMARY:Day last\n",
+            "UID:h\nDTSTART;VALUE=DATE:20261107\nSUMMARY:Day after\n",
+            "UID:i\nDTSTART:20261104T090000\nDTEND:20261104T100000\nSUMMARY:Floating\n",
+        ]);
+        let tokyo = chrono_tz::Asia::Tokyo;
+        let events = parse_at(&ics, None, tokyo);
+        assert_eq!(
+            titles(&events),
+            ["First", "Day first", "Floating", "Day last", "Last"]
+        );
+        let floating = events
+            .iter()
+            .find(|event| event.title == "Floating")
+            .unwrap();
+        assert_eq!(
+            floating.start_ms,
+            utc(2026, 11, 4, 0, 0, 0).timestamp_millis()
+        );
+    }
+
     #[test]
     fn week_numbers_match_iso_when_weeks_start_on_monday() {
         for (year, month, day) in [(2023, 1, 1), (2025, 12, 29), (2026, 1, 1), (2026, 11, 3)] {
