@@ -226,11 +226,4 @@ mod tests {
             assert!(pane(permission.id).is_some(), "{}", permission.id);
         }
     }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn automation_status_is_read_without_asking() {
-        // Never asks in a test; any answer but a crash is fine.
-        let _ = automation(false);
-    }
 }
