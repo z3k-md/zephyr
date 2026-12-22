@@ -17,7 +17,7 @@ use super::{
     Capture, ClipDetail, ClipItem, ClipList, ClipSummary, ClipboardSettings, Clock, Content,
     ImageInfo, Keychain, Kind, PasteKeys, PasteOutcome, Platform, color_hex,
 };
-use crate::util::{LogErr, lock, write_atomic};
+use crate::util::{LogErr, lock, program_name, write_atomic};
 
 /// Most items kept, pinned ones aside; older ones go first.
 const MAX_ITEMS: usize = 2000;
@@ -827,13 +827,7 @@ impl State {
             return false;
         };
         // "KeePass.exe" and "KeePass" name the same Windows app.
-        let bare = |app: &str| {
-            let app = app.trim();
-            app.strip_suffix(".exe")
-                .or_else(|| app.strip_suffix(".EXE"))
-                .unwrap_or(app)
-                .to_lowercase()
-        };
+        let bare = |app: &str| program_name(app.trim()).to_lowercase();
         let (name, id) = (bare(name), bare(id));
         self.settings.ignored_apps.iter().any(|ignored| {
             let ignored = bare(ignored);

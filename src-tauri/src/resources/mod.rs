@@ -134,7 +134,7 @@ impl Identity {
             });
         }
         let program = if cfg!(windows) {
-            name.trim_end_matches(".exe").to_string()
+            crate::util::program_name(&name).to_string()
         } else {
             name.clone()
         };

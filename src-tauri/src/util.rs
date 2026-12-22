@@ -28,6 +28,17 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// A program's name from its file name, without one ".exe" in any case: "Discord.EXE" →
+/// "Discord".
+pub fn program_name(file: &str) -> &str {
+    match file.len().checked_sub(4) {
+        Some(end) if file.is_char_boundary(end) && file[end..].eq_ignore_ascii_case(".exe") => {
+            &file[..end]
+        }
+        _ => file,
+    }
+}
+
 /// A command for a console program. On Windows it gets no console window, which would
 /// otherwise flash up for every run.
 pub fn hidden_command(program: impl AsRef<OsStr>) -> Command {
@@ -233,6 +244,24 @@ impl<T, E: std::fmt::Display> LogErr<T> for Result<T, E> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_program_name_drops_one_exe_in_any_case() {
+        for (file, name) in [
+            ("Discord.exe", "Discord"),
+            ("GAME.EXE", "GAME"),
+            ("Setup.Exe", "Setup"),
+            ("odd.exe.exe", "odd.exe"),
+            ("node", "node"),
+            ("notes.txt", "notes.txt"),
+            ("exe", "exe"),
+            (".exe", ""),
+            ("日本.exe", "日本"),
+            ("a日本", "a日本"),
+        ] {
+            assert_eq!(super::program_name(file), name, "{file}");
+        }
+    }
+
     #[test]
     fn a_detached_program_starts_or_says_why_not() {
         #[cfg(windows)]

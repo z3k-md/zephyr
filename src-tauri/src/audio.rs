@@ -265,11 +265,7 @@ mod win {
 
     /// "C:\…\Discord.exe" → "Discord".
     fn stem(path: &str) -> String {
-        let file = path.rsplit('\\').next().unwrap_or(path);
-        file.strip_suffix(".exe")
-            .or_else(|| file.strip_suffix(".EXE"))
-            .unwrap_or(file)
-            .to_string()
+        crate::util::program_name(path.rsplit('\\').next().unwrap_or(path)).to_string()
     }
 
     fn endpoint_volume(device: &IMMDevice) -> Option<IAudioEndpointVolume> {

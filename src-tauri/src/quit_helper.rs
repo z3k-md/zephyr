@@ -146,9 +146,9 @@ mod imp {
     }
 
     fn runs(path: &str, name: &str) -> bool {
-        Path::new(path)
-            .file_stem()
-            .is_some_and(|stem| stem.to_string_lossy().eq_ignore_ascii_case(name))
+        Path::new(path).file_name().is_some_and(|file| {
+            crate::util::program_name(&file.to_string_lossy()).eq_ignore_ascii_case(name)
+        })
     }
 
     /// Whether the process behind `handle` is still the one `target` names: the same program,

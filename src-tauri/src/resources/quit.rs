@@ -299,21 +299,10 @@ fn choose(
     }
     chosen
         .into_iter()
-        .map(|proc| {
-            let file = &proc.file;
-            let name = match file.len().checked_sub(4) {
-                Some(end)
-                    if file.is_char_boundary(end) && file[end..].eq_ignore_ascii_case(".exe") =>
-                {
-                    file[..end].to_string()
-                }
-                _ => file.clone(),
-            };
-            crate::quit_helper::Target {
-                pid: proc.pid,
-                name,
-                started: proc.started,
-            }
+        .map(|proc| crate::quit_helper::Target {
+            pid: proc.pid,
+            name: crate::util::program_name(&proc.file).to_string(),
+            started: proc.started,
         })
         .collect()
 }

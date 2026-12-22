@@ -215,10 +215,7 @@ fn processes(pids: &[u32]) -> HashMap<u32, Described> {
                 .map(|process| {
                     let name = process.name().to_string_lossy().into_owned();
                     Described {
-                        name: name
-                            .strip_suffix(".exe")
-                            .map(str::to_string)
-                            .unwrap_or(name),
+                        name: crate::util::program_name(&name).to_string(),
                         path: process
                             .exe()
                             .map(|path| path.to_string_lossy().into_owned())
