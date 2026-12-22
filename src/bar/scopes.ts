@@ -1,6 +1,7 @@
 // The scope vocabulary. A scope narrows the search to one kind of result. It can be typed
 // (`!f budget`), spoken ("file budget"), or picked from its row, a hotkey or an alias
-// (`scope:files`). Every one of those names is here and nowhere else.
+// (`scope:files`). The bar's words for them are all here; Rust keeps its own triggers, the
+// ones deep links accept.
 
 /** A search narrowed to one kind of result. It shows as a label before the text, and is
  *  sent to Rust as the bang it stands for: Files as `!f`. */
