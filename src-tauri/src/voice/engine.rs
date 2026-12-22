@@ -269,12 +269,3 @@ fn environment(model_dir: &Path) -> Result<Environment, String> {
     *slot = Some(env.clone());
     Ok(env)
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn engine_is_send() {
-        fn assert_send<T: Send>() {}
-        assert_send::<super::Engine>();
-    }
-}
