@@ -9,9 +9,7 @@ use crate::state::{AppState, Persisted};
 /// while it is showing.
 #[tauri::command]
 pub async fn system_stats() -> Result<crate::stats::Stats, String> {
-    tauri::async_runtime::spawn_blocking(crate::stats::sample)
-        .await
-        .map_err(|err| err.to_string())
+    blocking(|| Ok(crate::stats::sample())).await
 }
 
 /// One tick of System Resources: totals, the last minute, and the rows that can show.
@@ -22,11 +20,14 @@ pub async fn resources_snapshot(
     limit: usize,
 ) -> Result<crate::resources::Snapshot, String> {
     crate::stats::set_resources_open(true);
-    tauri::async_runtime::spawn_blocking(move || {
-        crate::resources::snapshot(&sort, &filter, limit.clamp(1, 1000))
+    blocking(move || {
+        Ok(crate::resources::snapshot(
+            &sort,
+            &filter,
+            limit.clamp(1, 1000),
+        ))
     })
     .await
-    .map_err(|err| err.to_string())
 }
 
 /// The view closed; its process table goes after half a minute unless it reopens.
@@ -109,9 +110,7 @@ pub async fn resources_processes(pids: Vec<u32>) -> Vec<crate::resources::Proces
 /// The CPU drill-in: each logical processor over the last 15 minutes.
 #[tauri::command]
 pub async fn resources_cores() -> Result<crate::stats::CoreHeat, String> {
-    tauri::async_runtime::spawn_blocking(crate::stats::core_heat)
-        .await
-        .map_err(|err| err.to_string())
+    blocking(|| Ok(crate::stats::core_heat())).await
 }
 
 /// The Memory drill-in.

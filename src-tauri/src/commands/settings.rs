@@ -43,9 +43,7 @@ pub async fn permissions_status(
     state: State<'_, AppState>,
 ) -> Result<Vec<crate::permissions::Permission>, String> {
     let protected = state.snapshot()?.protected_folders;
-    tauri::async_runtime::spawn_blocking(move || crate::permissions::statuses(protected))
-        .await
-        .map_err(|err| err.to_string())
+    blocking(move || Ok(crate::permissions::statuses(protected))).await
 }
 
 /// Allow on a permission: the system's own prompt when it has never been asked, otherwise
@@ -69,27 +67,20 @@ pub async fn permission_request(
             open_pane(&app);
         }
         "automation" => {
-            let status = tauri::async_runtime::spawn_blocking(|| permissions::automation(true))
-                .await
-                .map_err(|err| err.to_string())?;
+            let status = blocking(|| Ok(permissions::automation(true))).await?;
             if status == Status::Denied {
                 open_pane(&app);
             }
         }
         "screen" => {
-            let status =
-                tauri::async_runtime::spawn_blocking(|| permissions::screen_recording(true))
-                    .await
-                    .map_err(|err| err.to_string())?;
+            let status = blocking(|| Ok(permissions::screen_recording(true))).await?;
             if status != Status::Granted {
                 open_pane(&app);
             }
         }
         "files" => {
             super::files::allow_protected_folders(app.clone()).await?;
-            let status = tauri::async_runtime::spawn_blocking(permissions::probe_files)
-                .await
-                .map_err(|err| err.to_string())?;
+            let status = blocking(|| Ok(permissions::probe_files())).await?;
             if status == Status::Denied {
                 open_pane(&app);
             }
@@ -97,9 +88,7 @@ pub async fn permission_request(
         _ => return Err(format!("No permission called {id}")),
     }
     let protected = state.snapshot()?.protected_folders;
-    tauri::async_runtime::spawn_blocking(move || permissions::statuses(protected))
-        .await
-        .map_err(|err| err.to_string())
+    blocking(move || Ok(permissions::statuses(protected))).await
 }
 
 // Async: turning startup on or off runs schtasks on Windows, which takes a moment.

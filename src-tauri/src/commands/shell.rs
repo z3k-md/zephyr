@@ -59,9 +59,7 @@ pub async fn shell_open_terminal(
 #[tauri::command]
 pub async fn shell_info(state: State<'_, AppState>) -> Result<ShellInfo, String> {
     let settings = state.snapshot()?.shell.clone();
-    tauri::async_runtime::spawn_blocking(move || shell::info(&settings))
-        .await
-        .map_err(|err| err.to_string())
+    blocking(move || Ok(shell::info(&settings))).await
 }
 
 #[tauri::command]

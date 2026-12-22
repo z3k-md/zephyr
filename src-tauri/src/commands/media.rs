@@ -37,11 +37,13 @@ pub async fn now_playing_focus(app: AppHandle) -> Result<bool, String> {
     let Some(playing) = crate::nowplaying::snapshot() else {
         return Ok(false);
     };
-    let focused = tauri::async_runtime::spawn_blocking(move || {
-        crate::nowplaying::focus_source(&playing.source_app, &playing.title)
+    let focused = super::blocking(move || {
+        Ok(crate::nowplaying::focus_source(
+            &playing.source_app,
+            &playing.title,
+        ))
     })
-    .await
-    .map_err(|err| err.to_string())?;
+    .await?;
     if focused {
         crate::bar::hide(&app);
     }
