@@ -491,7 +491,7 @@ fn summarize(snapshot: &Snapshot, internet: &HopStats, buckets: &[Bucket]) -> Su
         median: internet.median,
         jitter: internet.jitter,
         loss: internet.loss,
-        verdict: metrics::verdict(samples, *now, &link),
+        verdict: metrics::verdict(samples, internet, *now, &link),
         offline: samples
             .last()
             .is_some_and(|s| s.flags & metrics::OFFLINE != 0),

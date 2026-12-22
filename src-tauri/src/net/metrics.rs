@@ -227,9 +227,9 @@ fn round(ms: f32) -> String {
 
 /// One plain sentence about the line, from the same numbers every time: "18 ms, jitter 2 ms,
 /// 0.3% loss. 1 drop past your router (12 s, 2 min ago). +52 ms while downloading, 5 min
-/// ago." `now` is the monitor's clock; `link` names the local network ("Wi-Fi").
-pub fn verdict(samples: &[Sample], now: f64, link: &str) -> String {
-    let internet = hop(samples.iter().map(|s| s.internet));
+/// ago." `internet` is the samples' internet hop, `now` the monitor's clock, and `link` names
+/// the local network ("Wi-Fi").
+pub fn verdict(samples: &[Sample], internet: &HopStats, now: f64, link: &str) -> String {
     let router = hop(samples.iter().map(|s| s.router));
     let Some(median) = internet.median else {
         return if samples.iter().rev().take(3).all(|s| s.flags & OFFLINE != 0) {
@@ -258,7 +258,7 @@ pub fn verdict(samples: &[Sample], now: f64, link: &str) -> String {
             last.seconds,
             ago(now - last.start)
         ));
-    } else if grade(&internet) != Grade::Good {
+    } else if grade(internet) != Grade::Good {
         if grade(&router) != Grade::Good {
             text.push_str(&format!(" Most of it is on your {link}."));
         } else {
@@ -441,21 +441,26 @@ mod tests {
         let mut samples: Vec<Sample> = (0..120)
             .map(|i| sample(i as f64, Ping::Ms(2.0), Ping::Ms(18.0)))
             .collect();
-        assert_eq!(
-            verdict(&samples, 120.0, "Wi-Fi"),
-            "18 ms, jitter 0 ms, 0% loss."
-        );
+        let say = |samples: &[Sample]| {
+            verdict(
+                samples,
+                &hop(samples.iter().map(|s| s.internet)),
+                120.0,
+                "Wi-Fi",
+            )
+        };
+        assert_eq!(say(&samples), "18 ms, jitter 0 ms, 0% loss.");
         for s in &mut samples[0..12] {
             s.internet = Ping::Lost;
         }
         assert_eq!(
-            verdict(&samples, 120.0, "Wi-Fi"),
+            say(&samples),
             "18 ms, jitter 0 ms, 10% loss. 1 drop past your router (12 s, 2 min ago)."
         );
         for s in &mut samples[0..12] {
             s.router = Ping::Lost;
         }
-        assert!(verdict(&samples, 120.0, "Wi-Fi").contains("on your Wi-Fi"));
+        assert!(say(&samples).contains("on your Wi-Fi"));
     }
 
     #[test]
