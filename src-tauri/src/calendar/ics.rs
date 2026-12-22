@@ -7,6 +7,7 @@ use jiff::{SignedDuration, Span, Timestamp};
 
 use super::meeting::meeting_link;
 use super::{Event, strip_prefix_ignore_ascii};
+use crate::zones::{earliest, named};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stamp {
@@ -45,11 +46,11 @@ struct Rule {
     until: Option<Stamp>,
     by_day: Vec<ByDay>,
     by_month_day: Vec<i32>,
-    by_month: Vec<u32>,
+    by_month: Vec<i8>,
     by_year_day: Vec<i32>,
     by_week_no: Vec<i32>,
-    by_hour: Vec<u32>,
-    by_minute: Vec<u32>,
+    by_hour: Vec<i8>,
+    by_minute: Vec<i8>,
     by_set_pos: Vec<i32>,
     wkst: Weekday,
     /// A part this parser does not expand. The series then keeps its first time, plus any RDATE.
@@ -129,11 +130,6 @@ fn window_for(now: Timestamp, zone: &TimeZone) -> Window {
     }
 }
 
-/// The moment a local time names; the earlier one when it happens twice.
-fn earliest(zone: &TimeZone, local: DateTime) -> Option<Timestamp> {
-    crate::zones::earliest(zone, local)
-}
-
 /// A local time read as UTC, held to the moments a timestamp can name.
 fn utc(local: DateTime) -> Timestamp {
     Offset::UTC
@@ -143,15 +139,6 @@ fn utc(local: DateTime) -> Timestamp {
         } else {
             Timestamp::MIN
         })
-}
-
-fn ymd(year: i32, month: u32, day: u32) -> Option<Date> {
-    Date::new(
-        year.try_into().ok()?,
-        month.try_into().ok()?,
-        day.try_into().ok()?,
-    )
-    .ok()
 }
 
 fn add_days(date: Date, days: i64) -> Option<Date> {
@@ -485,10 +472,10 @@ fn parse_stamp(
 }
 
 fn parse_date(value: &str) -> Option<Date> {
-    let year: i32 = value.get(0..4)?.parse().ok()?;
-    let month: u32 = value.get(4..6)?.parse().ok()?;
-    let day: u32 = value.get(6..8)?.parse().ok()?;
-    ymd(year, month, day)
+    let year: i16 = value.get(0..4)?.parse().ok()?;
+    let month: i8 = value.get(4..6)?.parse().ok()?;
+    let day: i8 = value.get(6..8)?.parse().ok()?;
+    Date::new(year, month, day).ok()
 }
 
 fn parse_naive(value: &str) -> Option<DateTime> {
@@ -572,10 +559,6 @@ fn zone_from_tzid(tzid: &str) -> Option<TimeZone> {
         }
     }
     None
-}
-
-fn named(name: &str) -> Option<TimeZone> {
-    crate::zones::named(name)
 }
 
 fn windows_zone(name: &str) -> Option<&'static str> {
@@ -690,7 +673,7 @@ fn parse_rule(value: &str, anchor: &Anchor, zone: &TimeZone) -> Option<Rule> {
                 None => note_unhonored(&mut unhonored, &key),
             },
             "BYMONTH" => match kept_ints(val, |month| (1..=12).contains(&month)) {
-                Some(months) => by_month = months.into_iter().map(|month| month as u32).collect(),
+                Some(months) => by_month = months,
                 None => note_unhonored(&mut unhonored, &key),
             },
             "BYYEARDAY" => match kept_ints(val, |day| day != 0 && (-366..=366).contains(&day)) {
@@ -702,13 +685,11 @@ fn parse_rule(value: &str, anchor: &Anchor, zone: &TimeZone) -> Option<Rule> {
                 None => note_unhonored(&mut unhonored, &key),
             },
             "BYHOUR" => match kept_ints(val, |hour| (0..24).contains(&hour)) {
-                Some(hours) => by_hour = hours.into_iter().map(|hour| hour as u32).collect(),
+                Some(hours) => by_hour = hours,
                 None => note_unhonored(&mut unhonored, &key),
             },
             "BYMINUTE" => match kept_ints(val, |minute| (0..60).contains(&minute)) {
-                Some(minutes) => {
-                    by_minute = minutes.into_iter().map(|minute| minute as u32).collect();
-                }
+                Some(minutes) => by_minute = minutes,
                 None => note_unhonored(&mut unhonored, &key),
             },
             "BYSETPOS" => match kept_ints(val, |pos| pos != 0) {
@@ -749,12 +730,18 @@ fn note_unhonored(slot: &mut Option<String>, part: &str) {
     }
 }
 
-fn kept_ints(value: &str, keep: impl Fn(i32) -> bool) -> Option<Vec<i32>> {
+/// The numbers in a list that `keep` accepts, in the type the rule stores them as (`keep`
+/// holds them to its range).
+fn kept_ints<T: TryFrom<i32>>(value: &str, keep: impl Fn(i32) -> bool) -> Option<Vec<T>> {
     let parsed = parse_ints(value);
     if parsed.is_empty() {
         return None;
     }
-    let kept: Vec<i32> = parsed.into_iter().filter(|number| keep(*number)).collect();
+    let kept: Vec<T> = parsed
+        .into_iter()
+        .filter(|number| keep(*number))
+        .filter_map(|number| T::try_from(number).ok())
+        .collect();
     if kept.is_empty() { None } else { Some(kept) }
 }
 
@@ -1201,15 +1188,20 @@ fn weekday_offset(day: Weekday, wkst: Weekday) -> i64 {
 fn gen_monthly(start: DateTime, hard_end: DateTime, rule: &Rule, when: &When) -> Vec<DateTime> {
     let mut out = Vec::new();
     let mut seen = 0u32;
+    let first = start.date().first_of_month();
     let mut step = 0i32;
     while step < 2_400 {
-        let (year, month) = add_months(start.year().into(), month_of(start.date()), step);
-        let Some(month_start) = ymd(year, month, 1) else {
+        let Some(month_start) = Span::new()
+            .try_months(step)
+            .ok()
+            .and_then(|months| first.checked_add(months).ok())
+        else {
             break;
         };
         if month_start > hard_end.date() {
             break;
         }
+        let (year, month) = (month_start.year(), month_start.month());
         if month_ok_month(month, rule) {
             let batch = select_setpos(month_times(year, month, start, rule), &rule.by_set_pos);
             if !accept_times(&mut out, &mut seen, batch, start, hard_end, rule, when) {
@@ -1228,14 +1220,17 @@ fn gen_yearly(start: DateTime, hard_end: DateTime, rule: &Rule, when: &When) -> 
     let mut guard = 0i32;
     while year <= i32::from(hard_end.year()) && guard < 500 {
         guard += 1;
+        let Ok(this) = i16::try_from(year) else {
+            break;
+        };
         let months = if rule.by_month.is_empty() {
-            vec![month_of(start.date())]
+            vec![start.month()]
         } else {
             rule.by_month.clone()
         };
         let mut batch = Vec::new();
         for month in months {
-            batch.extend(month_times(year, month, start, rule));
+            batch.extend(month_times(this, month, start, rule));
         }
         batch.sort();
         batch.dedup();
@@ -1248,11 +1243,11 @@ fn gen_yearly(start: DateTime, hard_end: DateTime, rule: &Rule, when: &When) -> 
     out
 }
 
-fn month_ok_month(month: u32, rule: &Rule) -> bool {
+fn month_ok_month(month: i8, rule: &Rule) -> bool {
     rule.by_month.is_empty() || rule.by_month.contains(&month)
 }
 
-fn month_times(year: i32, month: u32, start: DateTime, rule: &Rule) -> Vec<DateTime> {
+fn month_times(year: i16, month: i8, start: DateTime, rule: &Rule) -> Vec<DateTime> {
     let mut batch = Vec::new();
     for date in month_dates(year, month, start, rule) {
         let time = date.to_datetime(start.time());
@@ -1328,31 +1323,27 @@ fn select_setpos(times: Vec<DateTime>, positions: &[i32]) -> Vec<DateTime> {
 }
 
 fn occurrence_ok(time: DateTime, rule: &Rule) -> bool {
-    (rule.by_month.is_empty() || rule.by_month.contains(&month_of(time.date())))
+    (rule.by_month.is_empty() || rule.by_month.contains(&time.month()))
         && month_day_matches(time.date(), &rule.by_month_day)
         && year_day_matches(time.date(), &rule.by_year_day)
         && week_matches(time.date(), &rule.by_week_no, rule.wkst)
-        && (rule.by_hour.is_empty() || rule.by_hour.contains(&(time.hour() as u32)))
-        && (rule.by_minute.is_empty() || rule.by_minute.contains(&(time.minute() as u32)))
+        && (rule.by_hour.is_empty() || rule.by_hour.contains(&time.hour()))
+        && (rule.by_minute.is_empty() || rule.by_minute.contains(&time.minute()))
         && byday_matches(time.date(), rule)
-}
-
-fn month_of(date: Date) -> u32 {
-    date.month() as u32
 }
 
 fn month_day_matches(date: Date, days: &[i32]) -> bool {
     days.is_empty()
         || days
             .iter()
-            .any(|day| month_day(date.year().into(), month_of(date), *day) == Some(date))
+            .any(|day| month_day(date.year(), date.month(), *day) == Some(date))
 }
 
 fn year_day_matches(date: Date, days: &[i32]) -> bool {
     if days.is_empty() {
         return true;
     }
-    let last = ymd(date.year().into(), 12, 31).map_or(365, |end| i32::from(end.day_of_year()));
+    let last = i32::from(date.days_in_year());
     let ordinal = i32::from(date.day_of_year());
     days.iter().any(|day| {
         let want = if *day > 0 { *day } else { last + *day + 1 };
@@ -1386,35 +1377,32 @@ fn nth_matches(date: Date, nth: Option<i8>) -> bool {
     let Some(nth) = nth else {
         return true;
     };
-    nth_weekday(date.year().into(), month_of(date), nth, date.weekday()) == Some(date)
+    nth_weekday(date.year(), date.month(), nth, date.weekday()) == Some(date)
 }
 
 /// Week 1 is the first week, starting on `wkst`, with at least four days in the year.
 fn week_no(date: Date, wkst: Weekday) -> Option<(i32, i32)> {
-    let this = i32::from(date.year());
+    let this = date.year();
     for year in [this + 1, this, this - 1] {
         let start = week1_start(year, wkst)?;
         let next = week1_start(year + 1, wkst)?;
         if date >= start && date < next {
-            let week = (days_between(start, date) / 7) as i32 + 1;
-            return Some((year, week));
+            let week = start.until(date).ok()?.get_days() / 7 + 1;
+            return Some((year.into(), week));
         }
     }
     None
 }
 
 fn weeks_in_year(year: i32, wkst: Weekday) -> Option<i32> {
+    let year = i16::try_from(year).ok()?;
     let start = week1_start(year, wkst)?;
     let next = week1_start(year + 1, wkst)?;
-    Some((days_between(start, next) / 7) as i32)
+    Some(start.until(next).ok()?.get_days() / 7)
 }
 
-fn days_between(start: Date, end: Date) -> i64 {
-    end.duration_since(start).as_secs() / 86_400
-}
-
-fn week1_start(year: i32, wkst: Weekday) -> Option<Date> {
-    let jan1 = ymd(year, 1, 1)?;
+fn week1_start(year: i16, wkst: Weekday) -> Option<Date> {
+    let jan1 = Date::new(year, 1, 1).ok()?;
     let start = week_start(jan1, wkst);
     if weekday_offset(jan1.weekday(), wkst) <= 3 {
         Some(start)
@@ -1423,7 +1411,7 @@ fn week1_start(year: i32, wkst: Weekday) -> Option<Date> {
     }
 }
 
-fn month_dates(year: i32, month: u32, start: DateTime, rule: &Rule) -> Vec<Date> {
+fn month_dates(year: i16, month: i8, start: DateTime, rule: &Rule) -> Vec<Date> {
     if !rule.by_day.is_empty() {
         let mut dates = Vec::new();
         for day in &rule.by_day {
@@ -1446,50 +1434,23 @@ fn month_dates(year: i32, month: u32, start: DateTime, rule: &Rule) -> Vec<Date>
             .filter_map(|day| month_day(year, month, *day))
             .collect();
     }
-    ymd(year, month, start.day() as u32).into_iter().collect()
+    Date::new(year, month, start.day()).into_iter().collect()
 }
 
-fn nth_weekday(year: i32, month: u32, nth: i8, weekday: Weekday) -> Option<Date> {
-    if nth == 0 {
-        return None;
-    }
-    if nth > 0 {
-        let mut date = ymd(year, month, 1)?;
-        let mut seen = 0i8;
-        while month_of(date) == month {
-            if date.weekday() == weekday {
-                seen += 1;
-                if seen == nth {
-                    return Some(date);
-                }
-            }
-            date = add_days(date, 1)?;
-        }
-        return None;
-    }
-    let mut date = last_of_month(year, month)?;
-    let mut seen = 0i8;
-    let want = -nth;
-    loop {
-        if date.weekday() == weekday {
-            seen += 1;
-            if seen == want {
-                return Some(date);
-            }
-        }
-        if date.day() == 1 {
-            return None;
-        }
-        date = add_days(date, -1)?;
-    }
+/// The month's `nth` `weekday`, counting from its end when `nth` is negative.
+fn nth_weekday(year: i16, month: i8, nth: i8, weekday: Weekday) -> Option<Date> {
+    Date::new(year, month, 1)
+        .ok()?
+        .nth_weekday_of_month(nth, weekday)
+        .ok()
 }
 
-fn weekdays_in_month(year: i32, month: u32, weekday: Weekday) -> Vec<Date> {
+fn weekdays_in_month(year: i16, month: i8, weekday: Weekday) -> Vec<Date> {
     let mut out = Vec::new();
-    let Some(mut date) = ymd(year, month, 1) else {
+    let Ok(mut date) = Date::new(year, month, 1) else {
         return out;
     };
-    while month_of(date) == month {
+    while date.month() == month {
         if date.weekday() == weekday {
             out.push(date);
         }
@@ -1501,28 +1462,15 @@ fn weekdays_in_month(year: i32, month: u32, weekday: Weekday) -> Vec<Date> {
     out
 }
 
-fn month_day(year: i32, month: u32, day: i32) -> Option<Date> {
-    if day > 0 {
-        return ymd(year, month, day as u32);
-    }
-    if day == 0 {
-        return None;
-    }
-    let last = last_of_month(year, month)?;
-    let number = i32::from(last.day()) + day + 1;
-    ymd(year, month, number as u32)
-}
-
-fn last_of_month(year: i32, month: u32) -> Option<Date> {
-    let (year, month) = add_months(year, month, 1);
-    add_days(ymd(year, month, 1)?, -1)
-}
-
-fn add_months(year: i32, month: u32, add: i32) -> (i32, u32) {
-    let total = year as i64 * 12 + month as i64 - 1 + add as i64;
-    let year = total.div_euclid(12) as i32;
-    let month = (total.rem_euclid(12) + 1) as u32;
-    (year, month)
+/// The month's `day`, counting from its end when `day` is negative.
+fn month_day(year: i16, month: i8, day: i32) -> Option<Date> {
+    let first = Date::new(year, month, 1).ok()?;
+    let number = match day {
+        0 => return None,
+        1.. => day,
+        _ => i32::from(first.last_of_month().day()) + day + 1,
+    };
+    Date::new(year, month, i8::try_from(number).ok()?).ok()
 }
 
 fn build_event(raw: &RawEvent, start: Stamp, end: Stamp, window: &Window) -> Option<Event> {
