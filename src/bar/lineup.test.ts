@@ -252,6 +252,21 @@ describe('rows', () => {
     expect(labels()).toContain('Pick a color from the screen');
   });
 
+  it('shows the shortcuts Settings gives Clipboard history and Notes', async () => {
+    const keyed = snapshot({
+      clipboard: { enabled: true, shortcut: 'Alt+V' } as Snapshot['clipboard'],
+      notesShortcut: 'Alt+N',
+    });
+    const { lineup, type } = setup({ snapshot: keyed });
+    const keysOf = (label: string) => lineup.rows.value.find((item) => item.label === label)?.keys;
+    lineup.show(recent(), '');
+    expect(keysOf('Clipboard history')).toHaveLength(2);
+    expect(keysOf('Notes')).toHaveLength(2);
+    expect(keysOf('Network')).toBeUndefined();
+    await type('note', web('note'));
+    expect(keysOf('Notes')).toHaveLength(2);
+  });
+
   it('leaves the clipboard out while it is off', async () => {
     const off = snapshot({ clipboard: { enabled: false } as Snapshot['clipboard'] });
     const { type, labels } = setup({ snapshot: off });
