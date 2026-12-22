@@ -360,17 +360,15 @@ pub fn relaunch(name: &str, pids: &[u32]) -> Result<(), String> {
     {
         return Err(format!("{name} isn't one Zephyr relaunches"));
     }
-    let pids = still_named(name, pids);
     #[cfg(unix)]
-    for pid in &pids {
+    for pid in still_named(name, pids) {
         // SAFETY: kill only signals the pid; launchd starts Finder and the Dock again.
-        unsafe { libc::kill(*pid as libc::pid_t, libc::SIGTERM) };
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
     }
     #[cfg(windows)]
     {
-        for pid in &pids {
-            quit_one(*pid, true, name);
-        }
+        // Explorer runs from Windows' own folder, so this ends only its own processes.
+        crate::quit_helper::terminate(&force_targets(name, pids));
         std::thread::sleep(std::time::Duration::from_millis(500));
         crate::util::spawn_detached(&mut std::process::Command::new("explorer.exe"))
             .map_err(|err| format!("Couldn't start Explorer again: {err}"))?;
@@ -450,36 +448,11 @@ fn quit_one(pid: u32, force: bool, _name: &str) -> bool {
     }
 }
 
-/// Windows: a forced quit opens the process first and checks, through that handle, that it
-/// still runs the program `name` names, so a pid reused in the meantime is left alone.
+/// Windows: asking politely closes the program's windows, as their close buttons would. A
+/// force quit never comes here: `quit` hands it to `force_quit`.
 #[cfg(windows)]
-fn quit_one(pid: u32, force: bool, name: &str) -> bool {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Threading::{
-        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess,
-    };
-    if !force {
-        // Asking politely: close the program's windows, as their close buttons would.
-        return crate::running::close_process_windows(pid);
-    }
-    // SAFETY: the handle is checked and closed; TerminateProcess only ends that process.
-    unsafe {
-        let Ok(handle) = OpenProcess(
-            PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
-            false,
-            pid,
-        ) else {
-            return false;
-        };
-        let same = crate::util::image_path(handle).is_some_and(|path| {
-            Path::new(&path)
-                .file_stem()
-                .is_some_and(|stem| stem.to_string_lossy().eq_ignore_ascii_case(name))
-        });
-        let done = same && TerminateProcess(handle, 1).is_ok();
-        let _ = CloseHandle(handle);
-        done
-    }
+fn quit_one(pid: u32, _force: bool, _name: &str) -> bool {
+    crate::running::close_process_windows(pid)
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
