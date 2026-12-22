@@ -526,17 +526,9 @@ fn execute(commands: &[Vec<String>]) -> Result<(), String> {
 static TIMER: AtomicU64 = AtomicU64::new(0);
 
 fn save(app: &AppHandle, schedule: Option<Schedule>) {
-    let state = app.state::<crate::state::AppState>();
-    let saved = state.update(|persisted| {
+    crate::saved::record(app, "the power schedule", |persisted| {
         persisted.power = schedule;
-        Ok(())
     });
-    match saved {
-        Ok(_) => {
-            let _ = crate::saved::announce(app);
-        }
-        Err(err) => log::error!("couldn't save the power schedule: {err}"),
-    }
 }
 
 /// Runs an action now, or schedules it for `at` (unix seconds).

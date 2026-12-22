@@ -28,9 +28,10 @@ pub fn announce(app: &AppHandle) -> Result<Persisted, String> {
     })
 }
 
-/// Saves a note of something that already happened (a launch, an open, a search) and tells
-/// the windows. A failed write is only logged: what the user asked for has been done.
-pub fn record(app: &AppHandle, what: &str, change: impl FnOnce(&mut Persisted)) {
+/// Saves a change and tells the windows, as for a note of something that already happened (a
+/// launch, an open, a search). A failed write is only logged: what the user asked for has been
+/// done. False when it wasn't saved, in which case the change was not kept.
+pub fn record(app: &AppHandle, what: &str, change: impl FnOnce(&mut Persisted)) -> bool {
     let saved = app.state::<AppState>().update(|settings| {
         change(settings);
         Ok(())
@@ -38,8 +39,12 @@ pub fn record(app: &AppHandle, what: &str, change: impl FnOnce(&mut Persisted)) 
     match saved {
         Ok(_) => {
             let _ = announce(app);
+            true
         }
-        Err(err) => log::error!("couldn't record {what}: {err}"),
+        Err(err) => {
+            log::error!("couldn't record {what}: {err}");
+            false
+        }
     }
 }
 

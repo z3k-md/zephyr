@@ -80,21 +80,7 @@ fn span(seconds: i64) -> String {
 /// Changes the saved timers, telling every window. False when the file couldn't be written,
 /// in which case the change was not kept.
 fn save(app: &AppHandle, change: impl FnOnce(&mut Vec<Countdown>)) -> bool {
-    let state = app.state::<crate::state::AppState>();
-    let saved = state.update(|persisted| {
-        change(&mut persisted.timers);
-        Ok(())
-    });
-    match saved {
-        Ok(_) => {
-            let _ = crate::saved::announce(app);
-            true
-        }
-        Err(err) => {
-            log::error!("couldn't save the timers: {err}");
-            false
-        }
-    }
+    crate::saved::record(app, "the timers", |persisted| change(&mut persisted.timers))
 }
 
 fn pending(app: &AppHandle) -> Vec<Countdown> {
