@@ -11,7 +11,7 @@
     saveStyle,
     saveTheme,
   } from '../api';
-  import { GLYPHS } from '../bar/glyphs';
+  import { GLYPHS } from '../glyphs';
   import { LIGHT_SCHEME, MODES, STYLES, THEMES, resolveMode } from '../themes';
   import BootChoice from '../settings/BootChoice.vue';
   import { saves } from '../settings/saves';

@@ -3,8 +3,8 @@
   import { nowPlayingVolume } from '../api';
   import { timeLeft } from '../format';
   import type { MediaControl, NowPlaying } from '../types';
-  import { iconFor } from './appIcons';
-  import { GLYPHS } from './glyphs';
+  import { iconFor } from '../appIcons';
+  import { GLYPHS } from '../glyphs';
   import { vTip } from '../tip';
   import Marquee from '../components/Marquee.vue';
 

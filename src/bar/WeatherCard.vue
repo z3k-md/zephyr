@@ -2,7 +2,7 @@
   import { computed } from 'vue';
   import type { Forecast } from '../types';
   import KeyHints from '../components/KeyHints.vue';
-  import { GLYPHS } from './glyphs';
+  import { GLYPHS } from '../glyphs';
   import {
     condition,
     degrees,

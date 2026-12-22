@@ -3,7 +3,7 @@
   import { computed, onMounted, ref, watch } from 'vue';
   import { clipDetail } from '../api';
   import { useEvent } from '../events';
-  import { GLYPHS } from '../bar/glyphs';
+  import { GLYPHS } from '../glyphs';
   import { elapsed } from '../format';
   import type { ClipCycleDone, ClipCycleShown, ClipDetail, ClipKind, ClipSummary } from '../types';
   import { visibleRange } from './window';

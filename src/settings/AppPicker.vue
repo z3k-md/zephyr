@@ -1,7 +1,7 @@
 <script setup lang="ts">
   import { computed, ref } from 'vue';
   import { searchApps } from '../api';
-  import RowIcon from '../bar/RowIcon.vue';
+  import RowIcon from '../components/RowIcon.vue';
 
   // A search field for installed apps, matched and ranked as the bar does, with their icons.
   // ↑/↓ and Enter or a click picks one; apps in `exclude` aren't offered.

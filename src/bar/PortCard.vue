@@ -1,7 +1,7 @@
 <script setup lang="ts">
   import { computed } from 'vue';
   import type { SuggestionRow } from '../types';
-  import RowIcon from './RowIcon.vue';
+  import RowIcon from '../components/RowIcon.vue';
   import KeyHints from '../components/KeyHints.vue';
 
   // "port 3000": the process with the port open, as the list's first row. Enter shows it

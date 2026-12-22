@@ -1,7 +1,7 @@
 <script setup lang="ts">
-  import RowIcon from './RowIcon.vue';
-  import SpeakerIcon from './SpeakerIcon.vue';
-  import { GLYPHS } from './glyphs';
+  import RowIcon from '../components/RowIcon.vue';
+  import SpeakerIcon from '../components/SpeakerIcon.vue';
+  import { GLYPHS } from '../glyphs';
   import { vTip } from '../tip';
   import { percent, type MixerLevel } from './mixer';
 

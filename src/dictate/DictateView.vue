@@ -1,7 +1,7 @@
 <script setup lang="ts">
   import './dictate.css';
   import { nextTick, ref, watch } from 'vue';
-  import { GLYPHS } from '../bar/glyphs';
+  import { GLYPHS } from '../glyphs';
   import { isMac } from '../keys';
   import { usePill } from './dictate';
 

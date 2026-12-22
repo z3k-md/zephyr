@@ -3,7 +3,7 @@
   import { bindingFailures, pickFolder, saveBinding, saveLaunchGroups } from '../api';
   import { formatShortcut } from '../keys';
   import ShortcutRecorder from '../components/ShortcutRecorder.vue';
-  import RowIcon from '../bar/RowIcon.vue';
+  import RowIcon from '../components/RowIcon.vue';
   import AppPicker from './AppPicker.vue';
   import { snapshot } from '../snapshot';
   import type { Binding, GroupItem, LaunchGroup } from '../types';

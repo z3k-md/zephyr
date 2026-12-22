@@ -73,7 +73,7 @@
   import FocusSection from './FocusSection.vue';
   import CalendarSection from './CalendarSection.vue';
   import SelectMenu from '../components/SelectMenu.vue';
-  import { GLYPHS } from '../bar/glyphs';
+  import { GLYPHS } from '../glyphs';
   import { lastTestLine } from '../bar/network';
   import type {
     ClipboardSettings,

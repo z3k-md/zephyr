@@ -1,7 +1,7 @@
 <script setup lang="ts">
   import { computed } from 'vue';
-  import { iconFor, siteIconForUrl } from './appIcons';
-  import { GLYPHS } from './glyphs';
+  import { iconFor, siteIconForUrl } from '../appIcons';
+  import { GLYPHS } from '../glyphs';
   // The app's own icon, for rows that open its Settings window.
   import zephyrIcon from '../../src-tauri/icons/64x64.png';
 

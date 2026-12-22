@@ -1,6 +1,6 @@
 <script setup lang="ts">
   import { computed } from 'vue';
-  import RowIcon from './RowIcon.vue';
+  import RowIcon from '../components/RowIcon.vue';
   import Keys from '../components/Keys.vue';
   import KeyHints from '../components/KeyHints.vue';
   import { vFit } from '../fit';

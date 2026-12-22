@@ -4,7 +4,7 @@ summary: Summon the bar over any app, type what you need and press Enter to run 
 code:
   - src/bar/BarView.vue
   - src/bar/ResultList.vue
-  - src/bar/RowIcon.vue
+  - src/components/RowIcon.vue
   - src/bar/rows.ts
   - src/bar/rows.test.ts
   - src/bar/lineup.ts

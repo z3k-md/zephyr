@@ -11,7 +11,7 @@ code:
   - src-tauri/src/steam.rs
   - src-tauri/src/icons.rs
   - src-tauri/src/commands/apps.rs
-  - src/bar/appIcons.ts
+  - src/appIcons.ts
 gaps:
   - Switching between individual windows of the same app on macOS
 ---

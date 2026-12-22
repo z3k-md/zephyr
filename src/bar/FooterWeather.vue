@@ -1,7 +1,7 @@
 <script setup lang="ts">
   import { computed } from 'vue';
   import type { Forecast } from '../types';
-  import { GLYPHS } from './glyphs';
+  import { GLYPHS } from '../glyphs';
   import { vTip } from '../tip';
   import { condition, degrees, weatherGlyph, weatherTone, wetNote } from './weather';
 

@@ -2,7 +2,7 @@
   import { ref, watch } from 'vue';
   import { errorMessage, filePreview } from '../api';
   import type { FilePreview } from '../types';
-  import RowIcon from './RowIcon.vue';
+  import RowIcon from '../components/RowIcon.vue';
   import { bytes, dateTime } from '../format';
 
   // The preview beside the results (Shift+Space on a file): a picture, the first lines of a

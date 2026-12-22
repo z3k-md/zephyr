@@ -1,6 +1,6 @@
 <script setup lang="ts">
   import { computed, ref } from 'vue';
-  import { GLYPHS } from './glyphs';
+  import { GLYPHS } from '../glyphs';
   import { vTip } from '../tip';
   import { bytes, elapsed } from '../format';
   import { usePoll } from '../poll';

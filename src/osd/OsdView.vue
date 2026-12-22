@@ -2,9 +2,9 @@
   import './osd.css';
   import { computed, onMounted, ref, watch } from 'vue';
   import { useEvent } from '../events';
-  import RowIcon from '../bar/RowIcon.vue';
+  import RowIcon from '../components/RowIcon.vue';
   import { STEP, useMixer } from '../bar/mixer';
-  import SpeakerIcon from '../bar/SpeakerIcon.vue';
+  import SpeakerIcon from '../components/SpeakerIcon.vue';
   import masterSpeaker from './master-speaker.png';
   import { osdHold, osdOpenSound, osdWheel } from '../api';
   import type { VolumeShown } from '../types';

@@ -1,7 +1,7 @@
 <script setup lang="ts">
   import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
-  import RowIcon from './RowIcon.vue';
-  import { GLYPHS } from './glyphs';
+  import RowIcon from '../components/RowIcon.vue';
+  import { GLYPHS } from '../glyphs';
   import { vTip } from '../tip';
   import { bytes, elapsed } from '../format';
   import { gpuTitle } from './footerStats';

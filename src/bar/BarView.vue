@@ -75,7 +75,7 @@
   import NowPlayingStrip from './NowPlayingStrip.vue';
   import FocusStrip from './FocusStrip.vue';
   import { dragOut } from './dragOut';
-  import { GLYPHS } from './glyphs';
+  import { GLYPHS } from '../glyphs';
   import { useNowPlaying } from './nowPlaying';
   import { useFooterStats } from './footerStats';
   import { groups, splitTarget } from './rows';

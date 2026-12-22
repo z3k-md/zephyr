@@ -1,5 +1,5 @@
 import { reactive } from 'vue';
-import { appIcon, siteIconUrl } from '../api';
+import { appIcon, siteIconUrl } from './api';
 
 // Real icons for rows: an installed app's own icon, and a bookmarked site's icon. Each is
 // fetched once and kept for the session; they arrive after the rows draw, so typing never

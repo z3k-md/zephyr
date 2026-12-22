@@ -5,11 +5,11 @@
   import { useViewShown } from './viewShown';
   import KeyHints from '../components/KeyHints.vue';
   import BackButton from './BackButton.vue';
-  import RowIcon from './RowIcon.vue';
-  import SpeakerIcon from './SpeakerIcon.vue';
+  import RowIcon from '../components/RowIcon.vue';
+  import SpeakerIcon from '../components/SpeakerIcon.vue';
   import NowPlayingStrip from './NowPlayingStrip.vue';
   import ActionMenu from '../components/ActionMenu.vue';
-  import { GLYPHS } from './glyphs';
+  import { GLYPHS } from '../glyphs';
   import { MENU_HINTS, useActionMenu, type MenuAction } from '../components/actionMenu';
   import {
     errorMessage,

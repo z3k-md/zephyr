@@ -1,7 +1,7 @@
 <script setup lang="ts">
   import { computed, ref } from 'vue';
   import { saveFocus } from '../api';
-  import RowIcon from '../bar/RowIcon.vue';
+  import RowIcon from '../components/RowIcon.vue';
   import InfoTip from '../components/InfoTip.vue';
   import type { FocusApp, FocusSettings } from '../types';
   import AppPicker from './AppPicker.vue';

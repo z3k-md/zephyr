@@ -1,5 +1,5 @@
 <script setup lang="ts">
-  import { GLYPHS } from '../bar/glyphs';
+  import { GLYPHS } from '../glyphs';
   import { vTip } from '../tip';
 
   // A small ⓘ beside a setting's label or a page's heading; what it explains shows in the

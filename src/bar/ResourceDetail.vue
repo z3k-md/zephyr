@@ -1,6 +1,6 @@
 <script setup lang="ts">
   import { computed } from 'vue';
-  import RowIcon from './RowIcon.vue';
+  import RowIcon from '../components/RowIcon.vue';
   import ResourceSpark from './ResourceSpark.vue';
   import { vTip } from '../tip';
   import { ago, bytes, elapsed } from '../format';

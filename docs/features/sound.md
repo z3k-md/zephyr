@@ -13,7 +13,7 @@ code:
   - src-tauri/src/commands/sound.rs
   - src/bar/Sound*.vue
   - src/bar/MixerRow.vue
-  - src/bar/SpeakerIcon.vue
+  - src/components/SpeakerIcon.vue
   - src/bar/mixer.ts
   - src/bar/columns*.ts
   - src/osd/**
