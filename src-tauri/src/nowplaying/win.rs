@@ -257,7 +257,7 @@ fn elapsed_since(universal_time: i64) -> Option<u64> {
 /// Brings an app's window forward: an `.exe` name finds that program's main window; a
 /// packaged app id opens through the Apps folder, which switches to it when it's running.
 pub fn focus_app(source_app: &str) -> bool {
-    if source_app.to_ascii_lowercase().ends_with(".exe") {
+    if crate::util::program_name(source_app) != source_app {
         return focus_program(source_app);
     }
     if source_app.is_empty() {

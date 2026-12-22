@@ -13,6 +13,7 @@ use serde::Serialize;
 
 use crate::apps::App;
 use crate::suggest::{SuggestResponse, Suggestion};
+use crate::util::program_name;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OpenWindow {
@@ -167,11 +168,7 @@ fn tucked(app: &App, app_exe: Option<&str>, window: &OpenWindow) -> bool {
     if exe == app_exe.to_lowercase().replace('/', "\\") {
         return true;
     }
-    let stem: String = exe
-        .rsplit('\\')
-        .next()
-        .unwrap_or_default()
-        .trim_end_matches(".exe")
+    let stem: String = program_name(exe.rsplit('\\').next().unwrap_or_default())
         .chars()
         .filter(|c| c.is_alphanumeric())
         .collect();
@@ -227,11 +224,7 @@ pub fn belongs(app: &App, app_exe: Option<&str>, window: &OpenWindow) -> bool {
             .flat_map(char::to_lowercase)
             .collect()
     };
-    let stem = exe
-        .rsplit('\\')
-        .next()
-        .unwrap_or_default()
-        .trim_end_matches(".exe");
+    let stem = program_name(exe.rsplit('\\').next().unwrap_or_default());
     let name = squash(&app.name);
     name.len() >= 3 && name == squash(stem)
 }
@@ -396,13 +389,8 @@ fn window_item(window: &OpenWindow, installed: &[App]) -> Suggestion {
         let exe = program_of(&app.id);
         belongs(app, exe.as_deref(), window)
     });
-    let program = window
-        .exe
-        .rsplit(['\\', '/'])
-        .next()
-        .unwrap_or_default()
-        .trim_end_matches(".exe")
-        .to_string();
+    let program =
+        program_name(window.exe.rsplit(['\\', '/']).next().unwrap_or_default()).to_string();
     Suggestion {
         label: window.title.clone(),
         kind: "window".into(),

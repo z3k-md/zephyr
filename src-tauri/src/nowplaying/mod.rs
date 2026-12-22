@@ -155,7 +155,7 @@ pub fn change_volume(step: f32) -> Option<f32> {
 /// `SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify`).
 #[cfg(windows)]
 fn program(source_app: &str) -> String {
-    if source_app.to_ascii_lowercase().ends_with(".exe") {
+    if crate::util::program_name(source_app) != source_app {
         return source_app.to_string();
     }
     if let Some(exe) = browser_exe(source_app) {
