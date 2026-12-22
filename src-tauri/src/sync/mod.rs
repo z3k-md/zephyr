@@ -11,7 +11,7 @@ pub mod keys;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -276,6 +276,11 @@ fn computer_name() -> String {
     } else {
         name.trim().to_string()
     }
+}
+
+/// A moment as the server's timestamp columns take it: RFC 3339 in UTC, written `+00:00`.
+fn stamp(at: SystemTime) -> String {
+    chrono::DateTime::<chrono::Utc>::from(at).to_rfc3339()
 }
 
 fn decode_key(text: &str) -> Option<Key32> {
@@ -755,7 +760,7 @@ impl<S: Server, K: Keychain> Engine<S, K> {
         if !due || me.is_empty() {
             return;
         }
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = stamp(SystemTime::now());
         if self
             .server
             .update_device(token, me, &json!({ "last_seen_at": now }))
@@ -800,7 +805,7 @@ impl<S: Server, K: Keychain> Engine<S, K> {
 
     async fn revoke(&self, device_id: &str) -> Result<(), String> {
         let token = self.access().await?;
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = stamp(SystemTime::now());
         self.server
             .update_device(&token, device_id, &json!({ "revoked_at": now }))
             .await
@@ -823,7 +828,7 @@ impl<S: Server, K: Keychain> Engine<S, K> {
         let me = self.lock()?.saved.device_id.clone();
         if let Ok(token) = self.access().await {
             if !me.is_empty() {
-                let now = chrono::Utc::now().to_rfc3339();
+                let now = stamp(SystemTime::now());
                 let _ = self
                     .server
                     .update_device(&token, &me, &json!({ "revoked_at": now }))
@@ -896,6 +901,18 @@ mod tests {
     use crate::secrets::Memory;
 
     const USER: &str = "6f1c0a3e-1111-2222-3333-444455556666";
+
+    #[test]
+    fn device_times_go_to_the_server_as_rfc_3339() {
+        let at = |nanos| SystemTime::UNIX_EPOCH + Duration::new(1_791_255_600, nanos);
+        assert_eq!(stamp(at(0)), "2026-10-06T03:00:00+00:00");
+        assert_eq!(stamp(at(120_000_000)), "2026-10-06T03:00:00.120+00:00");
+        assert_eq!(stamp(at(123_456_000)), "2026-10-06T03:00:00.123456+00:00");
+        assert_eq!(
+            stamp(at(123_456_700)),
+            "2026-10-06T03:00:00.123456700+00:00"
+        );
+    }
 
     #[derive(Default)]
     struct Fake {
