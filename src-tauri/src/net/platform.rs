@@ -208,21 +208,7 @@ mod imp {
                     .ok()?;
                 let mut buffer = [0u8; 256];
                 let read = (&self.socket).read(&mut buffer).ok()?;
-                let reply = &buffer[..read];
-                // The kernel hands back the IP header too; the ICMP message follows it.
-                let header = usize::from(reply.first()? & 0x0F) * 4;
-                let icmp = reply.get(header..)?;
-                // Every ICMP socket in the process sees every echo reply, and the router and
-                // internet pingers send the same sequence numbers in step, so a reply counts
-                // only when it's from the address asked, with this pinger's id: the router's
-                // quick answer used to be taken for the internet's.
-                let from = reply.get(12..16)?;
-                if icmp.len() >= 8
-                    && icmp[0] == 0
-                    && from == ip.octets()
-                    && icmp[4..6] == self.id.to_be_bytes()
-                    && icmp[6..8] == self.sequence.to_be_bytes()
-                {
+                if super::our_reply(&buffer[..read], ip, self.id, self.sequence)? {
                     return Some(started.elapsed().as_secs_f32() * 1000.0);
                 }
             }
@@ -352,6 +338,27 @@ mod imp {
 }
 
 /// `route -n get default`'s output: the gateway and interface lines.
+/// macOS: whether `reply`, as an ICMP socket reads it, answers the echo `id` and `sequence`
+/// sent to `ip`. None when it's too short to hold an IP header.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn our_reply(reply: &[u8], ip: Ipv4Addr, id: u16, sequence: u16) -> Option<bool> {
+    // The kernel hands back the IP header too; the ICMP message follows it.
+    let header = usize::from(reply.first()? & 0x0F) * 4;
+    let icmp = reply.get(header..)?;
+    // Every ICMP socket in the process sees every echo reply, and the router and internet
+    // pingers send the same sequence numbers in step, so a reply counts only when it's from
+    // the address asked, with this pinger's id: the router's quick answer used to be taken
+    // for the internet's.
+    let from = reply.get(12..16)?;
+    Some(
+        icmp.len() >= 8
+            && icmp[0] == 0
+            && from == ip.octets()
+            && icmp[4..6] == id.to_be_bytes()
+            && icmp[6..8] == sequence.to_be_bytes(),
+    )
+}
+
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn parse_route(text: &str) -> Route {
     let field = |name: &str| {
@@ -440,6 +447,32 @@ pub fn dns_rtt(server: Ipv4Addr, timeout: Duration) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_our_own_echo_reply_counts() {
+        let internet = Ipv4Addr::new(1, 1, 1, 1);
+        let packet = |from: Ipv4Addr, kind: u8, id: u16, sequence: u16| {
+            let mut packet = vec![0u8; 20 + 8];
+            packet[0] = 0x45;
+            packet[12..16].copy_from_slice(&from.octets());
+            packet[20] = kind;
+            packet[24..26].copy_from_slice(&id.to_be_bytes());
+            packet[26..28].copy_from_slice(&sequence.to_be_bytes());
+            packet
+        };
+        let ours = |reply: Vec<u8>| our_reply(&reply, internet, 7, 3);
+        assert_eq!(ours(packet(internet, 0, 7, 3)), Some(true));
+        // The router answering the other pinger's echo with the same id and sequence.
+        assert_eq!(
+            ours(packet(Ipv4Addr::new(192, 168, 1, 1), 0, 7, 3)),
+            Some(false)
+        );
+        assert_eq!(ours(packet(internet, 0, 8, 3)), Some(false));
+        assert_eq!(ours(packet(internet, 0, 7, 2)), Some(false));
+        // Our own request, looped back.
+        assert_eq!(ours(packet(internet, 8, 7, 3)), Some(false));
+        assert_eq!(ours(Vec::new()), None);
+    }
 
     #[test]
     fn route_get_default_gives_the_gateway_and_interface() {

@@ -31,12 +31,6 @@ pub struct PortUse {
     pub icon: String,
 }
 
-impl PortUse {
-    pub fn listening(&self) -> bool {
-        self.state == "LISTEN" || (self.protocol == "UDP" && self.remote.is_empty())
-    }
-}
-
 /// Raw socket rows before the process is filled in.
 #[derive(Debug, Clone, PartialEq)]
 struct Socket {
@@ -46,6 +40,14 @@ struct Socket {
     remote: Option<(IpAddr, u16)>,
     state: &'static str,
     pid: u32,
+}
+
+impl Socket {
+    /// A TCP listener, or a UDP socket with no remote end. One with a remote end is a
+    /// client's connection (QUIC on macOS), not a listener; Windows' UDP table never has one.
+    fn listens(&self) -> bool {
+        self.state == "LISTEN" || (self.protocol == "UDP" && self.remote.is_none())
+    }
 }
 
 /// The typed text's port: "port 3000", ":3000", "lsof 3000", "lsof -i :3000", "what's on
@@ -115,26 +117,24 @@ pub fn on_port(port: u16) -> Vec<PortUse> {
             socket.state == "LISTEN" || !listeners.contains(&(socket.pid, socket.protocol))
         })
         .collect();
-    let mut uses = described(dedupe(sockets, false));
-    uses.sort_by_key(|item| (!item.listening(), item.protocol != "TCP", item.pid));
-    uses
+    let mut sockets = dedupe(sockets, false);
+    sockets.sort_by_key(|socket| (!socket.listens(), socket.protocol != "TCP", socket.pid));
+    described(sockets)
 }
 
 /// Every listening port, lowest first, one row per port, process and protocol.
 pub fn listening() -> Vec<PortUse> {
-    let sockets: Vec<Socket> = sockets_cached()
-        .into_iter()
-        // A UDP socket with a remote end is a client's connection (QUIC on macOS), not a
-        // listener; Windows' UDP table never has one.
-        .filter(|socket| {
-            socket.pid != 0
-                && (socket.state == "LISTEN"
-                    || (socket.protocol == "UDP" && socket.remote.is_none()))
-        })
-        .collect();
-    let mut uses = described(dedupe(sockets, true));
+    let mut uses = described(dedupe(listeners(sockets_cached()), true));
     uses.sort_by_key(|item| (item.protocol != "TCP", item.port, item.pid));
     uses
+}
+
+/// The sockets that listen and belong to a process.
+fn listeners(sockets: Vec<Socket>) -> Vec<Socket> {
+    sockets
+        .into_iter()
+        .filter(|socket| socket.pid != 0 && socket.listens())
+        .collect()
 }
 
 /// One row per process, protocol and port (and state): IPv4 and IPv6 listeners on the
@@ -589,6 +589,27 @@ mod tests {
             false,
         );
         assert_eq!(rows.len(), 2);
+    }
+
+    #[test]
+    fn a_listener_is_a_tcp_listen_or_a_udp_socket_with_no_remote_end() {
+        let socket = |protocol, remote: Option<&str>, state, pid| Socket {
+            protocol,
+            local: "0.0.0.0".parse().unwrap(),
+            port: 5353,
+            remote: remote.map(|ip| (ip.parse().unwrap(), 443)),
+            state,
+            pid,
+        };
+        let sockets = vec![
+            socket("UDP", None, "", 1),
+            socket("UDP", Some("1.1.1.1"), "", 2),
+            socket("TCP", None, "LISTEN", 3),
+            socket("TCP", Some("1.1.1.1"), "ESTABLISHED", 4),
+            socket("TCP", None, "LISTEN", 0),
+        ];
+        let pids: Vec<u32> = listeners(sockets).iter().map(|socket| socket.pid).collect();
+        assert_eq!(pids, [1, 3]);
     }
 
     #[test]
