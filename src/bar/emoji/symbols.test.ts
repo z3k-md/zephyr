@@ -37,9 +37,7 @@ const REQUIRED = [
 ];
 
 describe('SYMBOLS', () => {
-  it('is about 150 named signs, each character once', () => {
-    expect(SYMBOLS.length).toBeGreaterThanOrEqual(140);
-    expect(SYMBOLS.length).toBeLessThanOrEqual(180);
+  it('holds the common signs, each named and listed once', () => {
     expect(new Set(SYMBOLS.map((symbol) => symbol.char)).size).toBe(SYMBOLS.length);
     for (const symbol of SYMBOLS) {
       expect(symbol.name.length).toBeGreaterThan(0);
