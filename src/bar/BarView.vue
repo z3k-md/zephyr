@@ -1916,15 +1916,7 @@
             @open="openQuote"
             @range="pickRange"
           />
-          <ActionMenu
-            v-if="actionsOpen"
-            id="actions"
-            :actions="actions"
-            :index="actionIndex"
-            @run="menu.run"
-            @hover="menu.hover"
-            @fit="menu.shown.value = $event"
-          />
+          <ActionMenu v-if="actionsOpen" id="actions" :actions="actions" :menu="menu" />
 
           <ResultList
             v-else-if="items.length"

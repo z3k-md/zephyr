@@ -397,10 +397,7 @@
           id="clip-actions"
           class="clip-actions"
           :actions="actions"
-          :index="actionIndex"
-          @run="menu.run"
-          @hover="menu.hover"
-          @fit="menu.shown.value = $event"
+          :menu="menu"
         />
         <template v-else-if="detail">
           <div class="clip-content">

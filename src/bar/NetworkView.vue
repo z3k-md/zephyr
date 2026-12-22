@@ -40,7 +40,7 @@
   const publicIp = ref<string | null>(null);
   const notice = ref<string | null>(null);
   const menu = useActionMenu(() => actions.value);
-  const { open: actionsOpen, index: actionIndex } = menu;
+  const { open: actionsOpen } = menu;
   const live = ref(false);
 
   /** The speed test: running with its latest reading, or finished with its result. */
@@ -484,10 +484,7 @@
       id="net-actions"
       class="res-actions"
       :actions="actions"
-      :index="actionIndex"
-      @run="menu.run"
-      @hover="menu.hover"
-      @fit="menu.shown.value = $event"
+      :menu="menu"
     />
 
     <template v-else>

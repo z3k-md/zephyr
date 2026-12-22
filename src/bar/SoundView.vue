@@ -87,7 +87,7 @@
     (message) => (notice.value = message)
   );
   const menu = useActionMenu(() => actions.value);
-  const { open: actionsOpen, index: actionIndex } = menu;
+  const { open: actionsOpen } = menu;
 
   const poll = usePoll(tick, POLL_MS, live);
   onMounted(start);
@@ -577,10 +577,7 @@
       id="sound-actions"
       class="res-actions"
       :actions="actions"
-      :index="actionIndex"
-      @run="menu.run"
-      @hover="menu.hover"
-      @fit="menu.shown.value = $event"
+      :menu="menu"
     />
 
     <div v-else-if="finding" id="sound-find" class="sound-find" role="listbox" aria-label="Apps">

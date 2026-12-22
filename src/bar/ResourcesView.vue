@@ -868,10 +868,7 @@
       id="res-actions"
       class="res-actions"
       :actions="actions"
-      :index="actionIndex"
-      @run="menu.run"
-      @hover="menu.hover"
-      @fit="menu.shown.value = $event"
+      :menu="menu"
     />
 
     <section v-else-if="drill === 'gpu'" class="res-drill tile-gpu" aria-label="GPU usage">
