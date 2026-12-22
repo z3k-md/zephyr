@@ -28,7 +28,14 @@ pub(crate) fn protected(name: &str) -> bool {
 }
 
 /// Apps that are relaunched rather than quit for good.
-pub(super) const RELAUNCHED: &[&str] = &["Finder", "Dock", "explorer"];
+const RELAUNCHED: &[&str] = &["Finder", "Dock", "explorer"];
+
+/// Whether `name` (a row's) is one relaunched rather than quit for good.
+pub(super) fn relaunched(name: &str) -> bool {
+    RELAUNCHED
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(name))
+}
 
 /// Quits every process in a group, and says how many it ended (or asked to quit). Asked
 /// politely, apps get the chance to save: macOS asks the app to quit the way the Dock does,
@@ -354,10 +361,7 @@ fn same_or_inside(path: &Path, folder: &Path) -> bool {
 
 /// Finder and the Dock come back on their own once quit; Explorer is started again.
 pub fn relaunch(name: &str, pids: &[u32]) -> Result<(), String> {
-    if !RELAUNCHED
-        .iter()
-        .any(|known| known.eq_ignore_ascii_case(name))
-    {
+    if !relaunched(name) {
         return Err(format!("{name} isn't one Zephyr relaunches"));
     }
     #[cfg(unix)]

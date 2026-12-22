@@ -196,9 +196,7 @@ impl Identity {
             // Left out of the list; Show info reads it (`detail`).
             command: String::new(),
             protected: quit::protected(&self.name),
-            relaunch: quit::RELAUNCHED
-                .iter()
-                .any(|name| name.eq_ignore_ascii_case(&self.name)),
+            relaunch: quit::relaunched(&self.name),
             locked: true,
             windowed: false,
         }
@@ -290,17 +288,26 @@ pub fn snapshot(sort: &str, filter: &str, limit: usize) -> Snapshot {
             used: Instant::now(),
         });
     }
-    let Some(table) = guard.as_mut() else {
-        return Snapshot {
-            totals,
-            cores: stats::cores(),
-            history: stats::history_buckets(120),
-            rows: Vec::new(),
-            processes: 0,
-            uptime: System::uptime().unwrap_or_default(),
-            battery: battery(),
-        };
+    let read = guard.as_mut().map(group);
+    drop(guard);
+    let (rows, processes) = match read {
+        Some((rows, processes)) => (shown(rows, sort, filter, limit), processes),
+        None => (Vec::new(), 0),
     };
+    Snapshot {
+        totals,
+        cores: stats::cores(),
+        history: stats::history_buckets(120),
+        rows,
+        processes,
+        uptime: System::uptime().unwrap_or_default(),
+        battery: battery(),
+    }
+}
+
+/// Measures the tick and groups the processes into rows, and says how many processes there
+/// are.
+fn group(table: &mut Table) -> (Vec<Row>, usize) {
     let elapsed = table.last.elapsed().as_secs_f64().max(0.2);
     let usage = measure(table, elapsed);
     table.last = Instant::now();
@@ -329,8 +336,11 @@ pub fn snapshot(sort: &str, filter: &str, limit: usize) -> Snapshot {
         row.gpu = (!gpu.is_empty()).then(|| busiest.fold(0.0, f32::max));
     }
     remember(table, &rows);
-    drop(guard);
+    (rows, processes)
+}
 
+/// The rows that show: those matching `filter`, sorted by `sort`, up to `limit`.
+fn shown(mut rows: Vec<Row>, sort: &str, filter: &str, limit: usize) -> Vec<Row> {
     let filter = filter.trim().to_lowercase();
     rows.retain(|row| {
         filter.is_empty()
@@ -355,36 +365,22 @@ pub fn snapshot(sort: &str, filter: &str, limit: usize) -> Snapshot {
     }
     sort_rows(&mut rows, sort);
     rows.truncate(limit);
-    Snapshot {
-        totals,
-        cores: stats::cores(),
-        history: stats::history_buckets(120),
-        rows,
-        processes,
-        uptime: System::uptime().unwrap_or_default(),
-        battery: battery(),
-    }
+    rows
 }
 
 /// Reads only the details new processes need, and forgets the ones that ended.
 fn describe(table: &mut Table, changed: &[Pid]) {
-    if changed.is_empty() {
-        let alive = table.system.processes();
-        table.described.retain(|pid| alive.contains_key(pid));
-        table
-            .identities
-            .retain(|pid, _| alive.contains_key(&Pid::from_u32(*pid)));
-        return;
+    if !changed.is_empty() {
+        table.system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(changed),
+            true,
+            ProcessRefreshKind::nothing()
+                .with_exe(UpdateKind::Always)
+                .with_cmd(UpdateKind::Always)
+                .with_cwd(UpdateKind::Always)
+                .with_user(UpdateKind::Always),
+        );
     }
-    table.system.refresh_processes_specifics(
-        ProcessesToUpdate::Some(changed),
-        true,
-        ProcessRefreshKind::nothing()
-            .with_exe(UpdateKind::Always)
-            .with_cmd(UpdateKind::Always)
-            .with_cwd(UpdateKind::Always)
-            .with_user(UpdateKind::Always),
-    );
     let alive = table.system.processes();
     table.described.retain(|pid| alive.contains_key(pid));
     table
