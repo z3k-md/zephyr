@@ -37,6 +37,7 @@ describe('shortcutKeys', () => {
     ? [
         ['mod+k', ['⌘', 'K']],
         ['command+shift+v', ['⇧', '⌘', 'V']],
+        ['ctrl+shift+v', ['⌃', '⇧', 'V']],
         ['ctrl+alt+space', ['⌃', '⌥', 'Space']],
         ['enter', ['↵']],
       ]
