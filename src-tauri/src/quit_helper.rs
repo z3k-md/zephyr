@@ -186,7 +186,7 @@ mod imp {
         let mut open: Vec<(&Target, HANDLE)> = Vec::new();
         for target in targets {
             // The idle process and System.
-            if target.pid <= 4 || crate::resources::quit::protected(&target.name) {
+            if target.pid <= 4 || crate::resources::protected(&target.name) {
                 result.critical.push(target.pid);
                 continue;
             }

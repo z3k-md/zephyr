@@ -14,8 +14,9 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind, Us
 use crate::stats::{self, Point, Stats};
 use crate::util::lock;
 
-pub(crate) mod quit;
+mod quit;
 
+pub(crate) use quit::protected;
 pub use quit::{quit, relaunch, switch_to};
 
 /// One app (or program) and the processes that make it up.
@@ -196,7 +197,7 @@ impl Identity {
             path: self.path.clone(),
             // Left out of the list; Show info reads it (`detail`).
             command: String::new(),
-            protected: quit::protected(&self.name),
+            protected: protected(&self.name),
             relaunch: quit::relaunched(&self.name),
             locked: true,
             windowed: false,
