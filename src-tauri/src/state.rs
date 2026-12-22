@@ -183,7 +183,7 @@ pub struct GroupItem {
 }
 
 /// A hotkey and/or an alias for one thing the bar can do. `target` names it: `view:clip`,
-/// `scope:files`, `app:<id>`, `dest:<id>`, `bookmark:<url>`, `group:<id>` or `setting:<id>`.
+/// `scope:files`, `app:<id>`, `bookmark:<url>`, `group:<id>` or `setting:<id>`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Binding {
