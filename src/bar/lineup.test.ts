@@ -285,6 +285,7 @@ describe('rows', () => {
     const { lineup, type, kinds } = setup();
     await type('ping', web('ping'));
     expect(kinds().slice(0, 2)).toEqual(['netCard', 'view']);
+    expect(lineup.rows.value[1]).toMatchObject({ target: 'speedtest' });
     expect(lineup.selected.value).toBe(0);
   });
 

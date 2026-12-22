@@ -203,6 +203,50 @@ describe('the dictation pill', () => {
     });
   });
 
+  it('leaves the last result standing after an empty or cancelled one', async () => {
+    const pill = await mount();
+    await state('listening');
+    await done('copied');
+    for (const [outcome, message] of [
+      ['empty', null],
+      ['cancelled', 'ignored'],
+      ['error', '  '],
+      ['error', null],
+    ] as const) {
+      await done(outcome, message);
+    }
+    expect(pill.outcome.value).toBe('Copied: the window changed');
+
+    await done('error', 'No microphone');
+    expect(pill.outcome.value).toBe('No microphone');
+  });
+
+  it('keeps its words when the speech model becomes ready mid-dictation', async () => {
+    const pill = await mount();
+    await state('listening', { modelReady: false });
+    await partial('dear');
+    await state('listening');
+    expect(drawn(pill)).toMatchObject({ live: true, standing: null, transcript: 'dear' });
+    await partial('dear team');
+    expect(pill.transcript.value).toBe('dear team');
+  });
+
+  it('is cleared while its window is hidden, and starts the next one clean', async () => {
+    const pill = await mount();
+    await state('listening', { latched: true });
+    await level(0.9);
+    await partial('dear team');
+    await state('finishing');
+    await done('pasted');
+    await state('idle');
+    await hidden();
+    expect(drawn(pill)).toMatchObject({ outcome: null, live: false, transcript: '' });
+
+    await state('listening');
+    expect(pill.level.value).toBe(0);
+    expect(drawn(pill)).toMatchObject({ live: true, transcript: '', hint: 'Release to insert' });
+  });
+
   it('draws the mic level smoothed, and flat unless listening', async () => {
     const pill = await mount();
     await level(1);
