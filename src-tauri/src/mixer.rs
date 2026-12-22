@@ -262,6 +262,7 @@ pub enum Command {
     /// To a level, 0–1: a slider, or an absolute knob.
     Set(f32),
     /// By a step, -1–1, snapped to whole percents; going up unmutes. Keys, the wheel, encoders.
+    #[cfg_attr(not(windows), allow(dead_code))]
     Step(f32),
     Mute(bool),
     /// The volume keys' mute, which only Windows takes over.

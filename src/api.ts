@@ -817,11 +817,6 @@ export function soundSetVolume(key: string, volume: number): Promise<void> {
   return invoke('sound_set_volume', { key, volume });
 }
 
-/** Moves a channel by `delta`, -1–1. */
-export function soundStep(key: string, delta: number): Promise<void> {
-  return invoke('sound_step', { key, delta });
-}
-
 export function soundSetMuted(key: string, muted: boolean): Promise<void> {
   return invoke('sound_set_muted', { key, muted });
 }

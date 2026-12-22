@@ -150,7 +150,6 @@ pub fn run() {
             commands::files::quick_look,
             commands::sound::sound_snapshot,
             commands::sound::sound_set_volume,
-            commands::sound::sound_step,
             commands::sound::sound_set_muted,
             commands::sound::sound_assign,
             commands::sound::sound_add_channel,

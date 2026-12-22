@@ -32,12 +32,6 @@ pub async fn sound_set_volume(app: AppHandle, key: String, volume: f32) -> Resul
     run(app, key, Command::Set(volume.clamp(0.0, 1.0))).await
 }
 
-/// Moves a channel by `delta`, -1–1.
-#[tauri::command]
-pub async fn sound_step(app: AppHandle, key: String, delta: f32) -> Result<(), String> {
-    run(app, key, Command::Step(delta.clamp(-1.0, 1.0))).await
-}
-
 #[tauri::command]
 pub async fn sound_set_muted(app: AppHandle, key: String, muted: bool) -> Result<(), String> {
     run(app, key, Command::Mute(muted)).await
