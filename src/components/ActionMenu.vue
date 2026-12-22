@@ -1,21 +1,11 @@
 <script setup lang="ts" generic="A extends MenuAction">
-  import type { Ref } from 'vue';
   import Keys from './Keys.vue';
   import { vFit } from '../fit';
-  import type { MenuAction } from './actionMenu';
+  import type { ActionMenu, MenuAction } from './actionMenu';
 
   // The ⌘K menu's list (see actionMenu.ts), driving the `menu` useActionMenu made. Each
   // row's id is `${id}-${index}`, for the search box's aria-activedescendant.
-  defineProps<{
-    id: string;
-    actions: A[];
-    menu: {
-      index: Ref<number>;
-      shown: Ref<number>;
-      run: (action: A) => void;
-      hover: (index: number) => void;
-    };
-  }>();
+  defineProps<{ id: string; menu: ActionMenu<A> }>();
 </script>
 
 <template>
@@ -27,7 +17,7 @@
     aria-label="Actions"
   >
     <li
-      v-for="(action, at) in actions"
+      v-for="(action, at) in menu.actions.value"
       :id="`${id}-${at}`"
       :key="action.label"
       role="option"

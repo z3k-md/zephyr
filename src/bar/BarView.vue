@@ -1882,7 +1882,7 @@
             @open="openQuote"
             @range="pickRange"
           />
-          <ActionMenu v-if="actionsOpen" id="actions" :actions="actions" :menu="menu" />
+          <ActionMenu v-if="actionsOpen" id="actions" :menu="menu" />
 
           <ResultList
             v-else-if="items.length"

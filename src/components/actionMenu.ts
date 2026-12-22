@@ -2,7 +2,7 @@
 // can do, picked with the arrows and Enter. Lists never scroll, so the arrows stay among the
 // actions that fit (see v-fit).
 
-import { ref, toValue, type MaybeRefOrGetter } from 'vue';
+import { computed, ref, toValue, type MaybeRefOrGetter } from 'vue';
 import { isModifierKey } from '../keys';
 
 export interface MenuAction {
@@ -39,6 +39,7 @@ export function useActionMenu<A extends MenuAction>(
     onEscape?: () => void;
   } = {}
 ) {
+  const list = computed(() => toValue(actions));
   const open = ref(false);
   const index = ref(0);
   /** How many actions fit, reported by v-fit. */
@@ -51,7 +52,7 @@ export function useActionMenu<A extends MenuAction>(
   /** Opens at the first action, if there's any; closes if open. */
   function toggle() {
     index.value = 0;
-    open.value = !open.value && toValue(actions).length > 0;
+    open.value = !open.value && list.value.length > 0;
   }
 
   function run(action: A | undefined) {
@@ -81,7 +82,7 @@ export function useActionMenu<A extends MenuAction>(
     }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      const count = Math.min(toValue(actions).length, shown.value);
+      const count = Math.min(list.value.length, shown.value);
       if (count > 0) {
         index.value = (index.value + (event.key === 'ArrowDown' ? 1 : -1) + count) % count;
       }
@@ -89,7 +90,7 @@ export function useActionMenu<A extends MenuAction>(
     }
     if (event.key === 'Enter') {
       event.preventDefault();
-      if (!event.repeat) run(toValue(actions)[index.value]);
+      if (!event.repeat) run(list.value[index.value]);
       return true;
     }
     if (options.keepOpenWhileTyping || isModifierKey(event)) return true;
@@ -98,5 +99,7 @@ export function useActionMenu<A extends MenuAction>(
     return false;
   }
 
-  return { open, index, shown, close, toggle, run, hover, onKey };
+  return { actions: list, open, index, shown, close, toggle, run, hover, onKey };
 }
+
+export type ActionMenu<A extends MenuAction> = ReturnType<typeof useActionMenu<A>>;

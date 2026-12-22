@@ -857,13 +857,7 @@
 
     <p v-if="notice" class="notice">{{ notice }}</p>
 
-    <ActionMenu
-      v-if="actionsOpen"
-      id="res-actions"
-      class="res-actions"
-      :actions="actions"
-      :menu="menu"
-    />
+    <ActionMenu v-if="actionsOpen" id="res-actions" class="res-actions" :menu="menu" />
 
     <section v-else-if="drill === 'gpu'" class="res-drill tile-gpu" aria-label="GPU usage">
       <template v-if="tiles?.gpu">

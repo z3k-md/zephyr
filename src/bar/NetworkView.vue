@@ -447,13 +447,7 @@
 
     <p v-if="notice" class="notice">{{ notice }}</p>
 
-    <ActionMenu
-      v-if="actionsOpen"
-      id="net-actions"
-      class="res-actions"
-      :actions="actions"
-      :menu="menu"
-    />
+    <ActionMenu v-if="actionsOpen" id="net-actions" class="res-actions" :menu="menu" />
 
     <template v-else>
       <div class="net-chart">

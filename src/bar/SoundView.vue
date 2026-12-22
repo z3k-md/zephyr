@@ -553,13 +553,7 @@
 
     <p v-if="notice" class="notice">{{ notice }}</p>
 
-    <ActionMenu
-      v-if="actionsOpen"
-      id="sound-actions"
-      class="res-actions"
-      :actions="actions"
-      :menu="menu"
-    />
+    <ActionMenu v-if="actionsOpen" id="sound-actions" class="res-actions" :menu="menu" />
 
     <div v-else-if="finding" id="sound-find" class="sound-find" role="listbox" aria-label="Apps">
       <div

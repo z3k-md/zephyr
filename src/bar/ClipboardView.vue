@@ -374,13 +374,7 @@
       </ul>
 
       <section class="clip-preview" aria-live="polite">
-        <ActionMenu
-          v-if="actionsOpen"
-          id="clip-actions"
-          class="clip-actions"
-          :actions="actions"
-          :menu="menu"
-        />
+        <ActionMenu v-if="actionsOpen" id="clip-actions" class="clip-actions" :menu="menu" />
         <template v-else-if="detail">
           <div class="clip-content">
             <div v-if="detail.kind === 'color' && detail.color" class="clip-swatch">
