@@ -98,6 +98,51 @@ test('updater-manifest prints the manifest from the signed bundles', () => {
   ]);
 });
 
+test('a nightly manifest replaces the one on its own fixed release', () => {
+  const uploads = 'https://uploads.github.com/repos/z3k-md/zephyr/releases/9/assets';
+  const { status, stdout, requests } = run('scripts/updater-manifest.mjs', {
+    DRY_RUN: '',
+    MANIFEST_NAME: 'nightly.json',
+    MANIFEST_RELEASE_ID: '9',
+    FAKE_ROUTES: JSON.stringify({
+      ...routes,
+      [`${API}/releases/9`]: JSON.stringify({
+        tag_name: 'nightly',
+        upload_url: `${uploads}{?name,label}`,
+      }),
+      [`${API}/releases/9/assets?per_page=100`]: JSON.stringify([{ id: 50, name: 'nightly.json' }]),
+      [`${API}/releases/assets/50`]: '',
+      [`${uploads}?name=nightly.json`]: '{}',
+    }),
+  });
+  assert.equal(status, 0);
+  assert.match(stdout, /uploaded nightly\.json to nightly\n$/);
+  assert.deepEqual(requests.slice(5), [
+    `FETCH GET ${API}/releases/9 application/vnd.github+json`,
+    `FETCH GET ${API}/releases/9/assets?per_page=100 application/vnd.github+json`,
+    `FETCH DELETE ${API}/releases/assets/50 application/vnd.github+json`,
+    `FETCH POST ${uploads}?name=nightly.json application/vnd.github+json`,
+  ]);
+});
+
+test('a release manifest replaces latest.json on the release itself, read once', () => {
+  const uploads = 'https://uploads.github.com/repos/z3k-md/zephyr/releases/7/assets';
+  const { status, requests } = run('scripts/updater-manifest.mjs', {
+    DRY_RUN: '',
+    FAKE_ROUTES: JSON.stringify({
+      ...routes,
+      [`${API}/releases/7`]: JSON.stringify({ ...release, upload_url: `${uploads}{?name,label}` }),
+      [`${API}/releases/assets/0`]: '',
+      [`${uploads}?name=latest.json`]: '{}',
+    }),
+  });
+  assert.equal(status, 0);
+  assert.deepEqual(requests.slice(5), [
+    `FETCH DELETE ${API}/releases/assets/0 application/vnd.github+json`,
+    `FETCH POST ${uploads}?name=latest.json application/vnd.github+json`,
+  ]);
+});
+
 test('updater-manifest takes VERSION over the tag', () => {
   const { status, stdout } = run('scripts/updater-manifest.mjs', { VERSION: '2.11.0-nightly.3' });
   assert.equal(status, 0);
