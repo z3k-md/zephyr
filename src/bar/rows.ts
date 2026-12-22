@@ -63,6 +63,12 @@ export function rowKey(row: SuggestionRow): string {
 // in the search row. Utilities is the umbrella name for the features Zephyr ships.
 const isViewRow = (id: string) => id === 'back' || isView(id);
 
+/** A binding's target, `kind:value`; the value keeps any colons of its own (a URL). */
+export function splitTarget(target: string): { kind: string; value: string } {
+  const [kind, ...rest] = target.split(':');
+  return { kind, value: rest.join(':') };
+}
+
 /** What a binding's target is, as Settings › Shortcuts names it. */
 export function targetKind(target: string): string {
   if (target.startsWith('app:')) return 'App';
@@ -431,8 +437,7 @@ function commandFor(target: string): Command | undefined {
 
 /** A row for whatever a binding points at, as the bar would show it. */
 function bindingRow(binding: Binding, groups: LaunchGroup[] = []): SuggestionRow | null {
-  const [kind, ...rest] = binding.target.split(':');
-  const value = rest.join(':');
+  const { kind, value } = splitTarget(binding.target);
   const hint = binding.alias ? `Alias “${binding.alias}”` : '';
   switch (kind) {
     case 'app':

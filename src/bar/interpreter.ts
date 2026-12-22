@@ -9,7 +9,7 @@ import type { Binding, Snapshot } from '../types';
 import { isEmojiColon, takeEmojiScope } from './emoji/query';
 import { scopedText } from './lineup';
 import { flattenQueryNewlines } from './queryField';
-import { bindingForAlias } from './rows';
+import { bindingForAlias, splitTarget } from './rows';
 import { scopeNamed, typedScope, type Scope } from './scopes';
 
 /** What the interpreter needs done for it. */
@@ -131,8 +131,7 @@ export function createInterpreter(bar: InterpreterPorts): Interpreter {
 
   /** Runs an alias's target, with `rest` for a view that takes text. */
   function run(binding: Binding, rest: string): Became {
-    const [kind, ...parts] = binding.target.split(':');
-    const id = parts.join(':');
+    const { kind, value: id } = splitTarget(binding.target);
     query.value = '';
     if (kind !== 'view') {
       bar.fire(binding);

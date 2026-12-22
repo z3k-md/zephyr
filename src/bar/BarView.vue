@@ -78,7 +78,7 @@
   import { GLYPHS } from './glyphs';
   import { useNowPlaying } from './nowPlaying';
   import { useFooterStats } from './footerStats';
-  import { groups } from './rows';
+  import { groups, splitTarget } from './rows';
   import { createLineup, scopedText, type Clears, type RowAction } from './lineup';
   import { createInterpreter } from './interpreter';
   import { whereToOpen } from './summon';
@@ -1419,8 +1419,7 @@
   /** Runs what an alias the user set (Settings > Shortcuts) names: an app, a bookmark, a
    *  settings page or a launch group. */
   async function runBinding(binding: Binding) {
-    const [kind, ...parts] = binding.target.split(':');
-    const value = parts.join(':');
+    const { kind, value } = splitTarget(binding.target);
     if (kind === 'app') {
       await launch(value);
     } else if (kind === 'bookmark') {

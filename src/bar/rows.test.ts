@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { Binding, Snapshot, SuggestionRow, SuggestResponse } from '../types';
-import { bindingForAlias, bindingTarget, buildRows, groups, type RowCtx } from './rows';
+import {
+  bindingForAlias,
+  bindingTarget,
+  buildRows,
+  groups,
+  splitTarget,
+  type RowCtx,
+} from './rows';
 
 function snapshot(extra: Partial<Snapshot> = {}): Snapshot {
   return {
@@ -84,6 +91,18 @@ describe('bindingForAlias', () => {
 
   it('finds nothing without settings', () => {
     expect(bindingForAlias(null, 'sh')).toBeUndefined();
+  });
+});
+
+describe('splitTarget', () => {
+  it.each([
+    ['app:code', 'app', 'code'],
+    ['bookmark:https://example.com:8080/a', 'bookmark', 'https://example.com:8080/a'],
+    ['view:shell', 'view', 'shell'],
+    ['mystery:x:y', 'mystery', 'x:y'],
+    ['bare', 'bare', ''],
+  ])('reads %s', (target, kind, value) => {
+    expect(splitTarget(target)).toEqual({ kind, value });
   });
 });
 
