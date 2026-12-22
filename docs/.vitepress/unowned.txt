@@ -32,7 +32,7 @@ src/types.ts
 src/log*.ts
 src/format*.ts
 src/fit.ts
-src/poll.ts
+src/poll*.ts
 src/tip.ts
 src/visibility.ts
 src/windowEvents.ts
