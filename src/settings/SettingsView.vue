@@ -1068,7 +1068,7 @@
           <span
             >Update channel
             <InfoTip
-              text="Nightly installs a build of everything on develop, cut at midnight Mountain Time on days it changed. Switching back to Stable keeps the nightly until the next stable release passes it."
+              text="Nightly installs a build of everything on develop, made once a day when it has changed. Switching back to Stable keeps the nightly until the next stable release passes it."
           /></span>
           <select :value="snapshot.updateChannel" :disabled="busy" @change="changeUpdateChannel">
             <option value="stable">Stable</option>

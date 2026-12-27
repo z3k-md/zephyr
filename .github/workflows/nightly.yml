@@ -1,5 +1,5 @@
 name: Nightly
-# A build of develop at midnight Mountain Time, for the nightly update channel. Each nightly is
+# A daily build of develop, if it changed, for the nightly update channel. Each nightly is
 # a pre-release of its own (tag nightly-<date>.<run>), so stable's releases/latest never sees it;
 # the fixed `nightly` release holds only nightly.json, which the app's nightly channel reads,
 # and its tag marks the commit the newest nightly was built from.
@@ -7,11 +7,10 @@ name: Nightly
 # Versions sit just above the last stable, 2.12.1-nightly.20261103.42 after v2.12.0, so the
 # next stable release (2.12.1 or higher) passes every nightly built before it.
 on:
-  # Cron is UTC: 06:00 is midnight in summer (MDT), 07:00 in winter (MST). The run whose
-  # Mountain hour isn't midnight stops at the first step.
+  # UTC: just after midnight Mountain Time. GitHub often starts scheduled runs hours late, so
+  # nothing here may depend on the hour a run starts.
   schedule:
-    - cron: '0 6 * * *'
-    - cron: '0 7 * * *'
+    - cron: '17 7 * * *'
   workflow_dispatch:
     inputs:
       force:
@@ -41,18 +40,7 @@ jobs:
       tag: ${{ steps.plan.outputs.tag }}
       release_id: ${{ steps.draft.outputs.release_id }}
     steps:
-      - name: Midnight in Mountain Time
-        id: clock
-        if: github.event_name == 'schedule'
-        run: |
-          hour=$(TZ=America/Denver date +%H)
-          echo "Mountain Time hour: $hour"
-          if [ "$hour" != 00 ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.clock.outputs.skip != 'true'
         with:
           ref: develop
           fetch-depth: 0 # tags, and the log since the last nightly
@@ -62,7 +50,6 @@ jobs:
       # stable release itself.
       - name: Plan
         id: plan
-        if: steps.clock.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force }}
@@ -273,7 +260,6 @@ jobs:
   # Known advisories against develop's lockfiles, once a day. Nothing waits on this job, so a
   # new advisory never holds up a nightly; a red run is a prompt to read its log.
   advisories:
-    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 6 * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
