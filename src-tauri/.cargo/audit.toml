@@ -6,4 +6,6 @@ ignore = [
     "RUSTSEC-2026-0370", # zvariant
     "RUSTSEC-2026-0371", # zbus_names
     "RUSTSEC-2026-0372", # zvariant_derive
+    # zbus 5, from three Tauri plugins; the fix is only in zbus 6.9.
+    "RUSTSEC-2026-0724", # zbus
 ]
