@@ -126,8 +126,10 @@ jobs:
           - name: windows
             platform: windows-latest
             args: ''
+          # An Intel runner cross-building for Apple silicon: GitHub is short of arm64 Macs and
+          # cancels a job that waits 15 minutes for one. Same macOS and Xcode as macos-latest.
           - name: macos
-            platform: macos-latest
+            platform: macos-26-intel
             args: --target aarch64-apple-darwin
     runs-on: ${{ matrix.platform }}
     steps:
@@ -144,6 +146,10 @@ jobs:
           node scripts/set-version.mjs "$VERSION"
 
       - uses: ./.github/actions/setup
+
+      - name: Add the Apple silicon target
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin
 
       - uses: ./.github/actions/macos-signing
         if: runner.os == 'macOS'
