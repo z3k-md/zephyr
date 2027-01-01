@@ -33,7 +33,7 @@ pub use drag::{prepare_grid, start as start_drag};
 pub use lifecycle::{Moment, Summons};
 pub use native::set_height;
 #[cfg(target_os = "macos")]
-pub use native::{hide_on_space_change, make_panel};
+pub use native::{hide_on_space_change, make_panel, refuse_siri};
 pub use view::View;
 
 /// The label of the bar's window.

@@ -244,6 +244,84 @@ pub fn make_panel(window: &tauri::WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
+/// Keeps Siri's window off the bar. A moment after typing stops in a multi-line box, macOS 27
+/// attaches a small Siri window to it, which takes the keyboard when the pointer is over the
+/// box. It stayed attached while the bar was hidden, so on the next summon typing went to
+/// Siri instead of the bar.
+///
+/// AppKit first asks the view whether it `allowsWritingToolsAffordance`, and WebKit says yes
+/// for any textarea. The web view's `writingToolsBehavior` setting doesn't change that, so
+/// this answers for the web view: no for the bar's, and WebKit's own answer for the rest.
+#[cfg(target_os = "macos")]
+pub fn refuse_siri(window: &tauri::WebviewWindow) -> Result<(), String> {
+    window
+        .with_webview(|webview| {
+            // SAFETY: the window's WKWebView, alive for this call, on the main thread.
+            let web_view = unsafe { &*webview.inner().cast::<objc2::runtime::AnyObject>() };
+            siri::refuse(web_view);
+        })
+        .map_err(|err| err.to_string())
+}
+
+#[cfg(target_os = "macos")]
+mod siri {
+    use std::ptr;
+    use std::sync::atomic::{AtomicPtr, Ordering};
+
+    use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
+    use objc2::{ffi, msg_send, sel};
+
+    /// The bar's web view, which lasts as long as the app. Only ever compared with.
+    static BAR: AtomicPtr<AnyObject> = AtomicPtr::new(ptr::null_mut());
+
+    /// WebKit's class. Wry's subclass of it, which every window uses, gets the method: the
+    /// object's own class can't be swapped, as AppKit may have swapped it already.
+    fn webkit() -> Option<&'static AnyClass> {
+        AnyClass::get(c"WKWebView")
+    }
+
+    extern "C-unwind" fn allows_affordance(this: &AnyObject, _: Sel) -> Bool {
+        if ptr::eq(this, BAR.load(Ordering::Relaxed)) {
+            return Bool::NO;
+        }
+        let Some(webkit) = webkit() else {
+            return Bool::NO;
+        };
+        // SAFETY: WKWebView has this method (checked in `refuse`) and is a superclass of `this`.
+        let allows: bool = unsafe { msg_send![super(this, webkit), allowsWritingToolsAffordance] };
+        Bool::new(allows)
+    }
+
+    pub fn refuse(web_view: &AnyObject) {
+        let selector = sel!(allowsWritingToolsAffordance);
+        // Before macOS 15.4 there is nothing to refuse.
+        let Some(webkit) = webkit() else { return };
+        let Some(original) = webkit.instance_method(selector) else {
+            return;
+        };
+        let wry = std::iter::successors(Some(web_view.class()), |class| class.superclass())
+            .find(|class| class.superclass() == Some(webkit));
+        let Some(wry) = wry else {
+            log::error!("couldn't keep Siri off the bar: its web view isn't Wry's");
+            return;
+        };
+        BAR.store(ptr::from_ref(web_view).cast_mut(), Ordering::Relaxed);
+        // SAFETY: the same signature as the method it overrides, whose encoding it takes.
+        let added = unsafe {
+            let method: extern "C-unwind" fn(&AnyObject, Sel) -> Bool = allows_affordance;
+            ffi::class_addMethod(
+                ptr::from_ref(wry).cast_mut(),
+                selector,
+                std::mem::transmute::<extern "C-unwind" fn(&AnyObject, Sel) -> Bool, Imp>(method),
+                ffi::method_getTypeEncoding(original),
+            )
+        };
+        if !added.as_bool() {
+            log::error!("couldn't keep Siri off the bar: Wry answers for its web views now");
+        }
+    }
+}
+
 /// Closes the bar the moment the user switches desktops (a three-finger swipe, Ctrl+arrow),
 /// like Spotlight, so it never lingers on the old Space or shows up on the new one. Its
 /// view and text are kept, as with any other close.

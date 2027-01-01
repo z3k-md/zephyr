@@ -476,6 +476,10 @@ fn set_up_bar(app: &tauri::AppHandle) {
         log::error!("couldn't let the bar float over full-screen apps: {err}");
     }
     #[cfg(target_os = "macos")]
+    if let Err(err) = bar::refuse_siri(&main_window) {
+        log::error!("couldn't keep Siri off the bar: {err}");
+    }
+    #[cfg(target_os = "macos")]
     bar::hide_on_space_change(app);
     #[cfg(windows)]
     if let Err(err) = window::make_bar_glass(&main_window) {
