@@ -167,7 +167,7 @@
       />
       Locate by IP address
       <InfoTip
-        text="With no city picked, asks ipapi.co once a day where your internet connection is. Off, the weather shows only for a city you pick."
+        text="With no city picked, asks GeoJS (or ipapi.co if that fails) about once an hour where your internet connection is. Off, the weather shows only for a city you pick."
       />
     </label>
     <div class="field" data-focus="units">

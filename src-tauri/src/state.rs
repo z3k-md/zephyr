@@ -110,7 +110,7 @@ pub struct Persisted {
     /// `c` or `f` for the weather's temperatures (and wind in km/h or mph); none follows
     /// the region's own way.
     pub weather_unit: Option<String>,
-    /// With no place picked, whether the weather asks ipapi.co where the IP address is.
+    /// With no place picked, whether the weather looks up where the IP address is.
     #[serde(default = "yes")]
     pub weather_by_ip: bool,
     /// Whether the connection monitor pings the router and 1.1.1.1 once a second.

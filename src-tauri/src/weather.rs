@@ -2,7 +2,7 @@
 //! needs no key. A background thread fetches it at start and every 30 minutes after, never
 //! on summon, and the last reply is kept in the app's data folder so the bar has it at once
 //! after a restart. The place is the one set in Settings, or else where the computer's IP
-//! address says it is (asked once a day, unless Settings turns that off).
+//! address says it is (asked about once an hour, unless Settings turns that off).
 //!
 //! Everything is metric here; the bar converts for the locales that use °F.
 
@@ -19,7 +19,9 @@ use crate::util::now_ms;
 const REFRESH_MS: u64 = 30 * 60 * 1000;
 /// After a failed fetch (offline, asleep), the next try.
 const RETRY_MS: u64 = 5 * 60 * 1000;
-const IP_PLACE_MS: u64 = 24 * 60 * 60 * 1000;
+/// How long the IP address's place counts as where the computer is. Short, so a laptop that
+/// travels gets the weather where it landed.
+const IP_PLACE_MS: u64 = 60 * 60 * 1000;
 
 /// A place weather is for: a city picked in Settings, or where the IP address says.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -93,6 +95,20 @@ struct Cache {
     /// Where the IP address put the computer, and when that was asked.
     ip_place: Option<Place>,
     ip_place_at: u64,
+}
+
+impl Cache {
+    /// Forgets a forecast that isn't for where the IP address says; whether there was one.
+    fn drop_elsewhere(&mut self) -> bool {
+        let elsewhere = self
+            .forecast
+            .as_ref()
+            .is_some_and(|forecast| self.ip_place.as_ref() != Some(&forecast.place));
+        if elsewhere {
+            self.forecast = None;
+        }
+        elsewhere
+    }
 }
 
 struct Shared {
@@ -179,6 +195,7 @@ fn run(app: AppHandle) {
         };
         if due {
             last_try = now_ms();
+            let automatic = chosen.is_none();
             let result = tauri::async_runtime::block_on(fetch_for(chosen, &cache));
             if let Ok(mut guard) = shared.lock() {
                 guard.stale = false;
@@ -192,7 +209,14 @@ fn run(app: AppHandle) {
                         save(&guard);
                         let _ = app.emit("weather", &forecast);
                     }
-                    Err(err) => log::warn!("weather: {err}"),
+                    Err(err) => {
+                        log::warn!("weather: {err}");
+                        // Just back from a picked city: its weather isn't the weather here.
+                        if automatic && guard.cache.drop_elsewhere() {
+                            save(&guard);
+                            let _ = app.emit("weather", None::<Forecast>);
+                        }
+                    }
                 }
             }
         }
@@ -227,12 +251,25 @@ async fn fetch_for(
     let fresh = now_ms().saturating_sub(cache.ip_place_at) < IP_PLACE_MS;
     let (place, asked) = match &cache.ip_place {
         Some(place) if fresh => (place.clone(), None),
-        _ => {
-            let place = ip_place(client).await?;
-            (place.clone(), Some(place))
-        }
+        known => located(ip_place(client).await, known.as_ref())?,
     };
     Ok((forecast(client, place).await?, asked))
+}
+
+/// The place to fetch for, and that place again when it's newly found. A lookup that fails
+/// falls back to the last place known: most likely still right, and better than no weather.
+fn located(
+    asked: Result<Place, String>,
+    known: Option<&Place>,
+) -> Result<(Place, Option<Place>), String> {
+    match (asked, known) {
+        (Ok(place), _) => Ok((place.clone(), Some(place))),
+        (Err(err), Some(known)) => {
+            log::warn!("weather: {err}; using the last place known");
+            Ok((known.clone(), None))
+        }
+        (Err(err), None) => Err(err),
+    }
 }
 
 /// One client for every request, so its connections (and their TLS) are reused: a city search
@@ -267,8 +304,57 @@ async fn forecast(client: &reqwest::Client, place: Place) -> Result<Forecast, St
     Ok(raw.into_forecast(place, now_ms()))
 }
 
-/// Where the computer's IP address says it is.
+/// Where the computer's IP address says it is: GeoJS, or ipapi.co when that can't say.
 async fn ip_place(client: &reqwest::Client) -> Result<Place, String> {
+    match geojs_place(client).await {
+        Ok(place) => Ok(place),
+        Err(err) => {
+            log::warn!("weather: GeoJS: {err}; asking ipapi.co");
+            ipapi_place(client).await
+        }
+    }
+}
+
+/// GeoJS's reply: coordinates come as text, and what it doesn't know is left out.
+#[derive(Deserialize)]
+struct GeoJs {
+    city: Option<String>,
+    region: Option<String>,
+    country: Option<String>,
+    latitude: Option<String>,
+    longitude: Option<String>,
+}
+
+impl GeoJs {
+    /// None without a city: the coordinates are then only the middle of the country.
+    fn into_place(self) -> Option<Place> {
+        Some(Place {
+            name: self.city.filter(|city| !city.is_empty())?,
+            region: self.region.unwrap_or_default(),
+            country: self.country.unwrap_or_default(),
+            latitude: self.latitude?.parse().ok()?,
+            longitude: self.longitude?.parse().ok()?,
+        })
+    }
+}
+
+async fn geojs_place(client: &reqwest::Client) -> Result<Place, String> {
+    let located: GeoJs = client
+        .get("https://get.geojs.io/v1/ip/geo.json")
+        .timeout(TIMEOUT)
+        .send()
+        .await
+        .and_then(|response| response.error_for_status())
+        .map_err(|err| err.to_string())?
+        .json()
+        .await
+        .map_err(|err| err.to_string())?;
+    located
+        .into_place()
+        .ok_or_else(|| "the IP lookup gave no city".into())
+}
+
+async fn ipapi_place(client: &reqwest::Client) -> Result<Place, String> {
     #[derive(Deserialize)]
     struct Located {
         city: Option<String>,
@@ -730,6 +816,79 @@ mod tests {
         assert_eq!(forecast.hourly[1].precipitation, 70);
         assert_eq!(forecast.daily[0].code, 61);
         assert_eq!(forecast.daily[0].high, 16.1);
+    }
+
+    fn named(name: &str) -> Place {
+        Place {
+            name: name.into(),
+            ..Place::default()
+        }
+    }
+
+    #[test]
+    fn reads_geojs_text_coordinates_and_wants_a_city() {
+        let read = |json: &str| serde_json::from_str::<GeoJs>(json).unwrap().into_place();
+        let place = read(
+            r#"{"city": "Portland", "region": "Oregon", "country": "United States",
+                "latitude": "45.52", "longitude": "-122.68", "accuracy": 20}"#,
+        )
+        .unwrap();
+        assert_eq!(place.name, "Portland");
+        assert_eq!((place.latitude, place.longitude), (45.52, -122.68));
+        assert!(
+            read(r#"{"country": "United States", "latitude": "37.751", "longitude": "-97.822"}"#)
+                .is_none()
+        );
+        assert!(read(r#"{"city": "Portland", "latitude": "nil", "longitude": "nil"}"#).is_none());
+    }
+
+    #[test]
+    fn a_failed_lookup_uses_the_last_place_known() {
+        let (old, new) = (named("Portland"), named("Seattle"));
+        assert_eq!(
+            located(Ok(new.clone()), Some(&old)),
+            Ok((new.clone(), Some(new)))
+        );
+        assert_eq!(
+            located(Err("429".into()), Some(&old)),
+            Ok((old.clone(), None))
+        );
+        assert_eq!(located(Err("429".into()), None), Err("429".into()));
+    }
+
+    #[test]
+    fn a_picked_citys_forecast_is_dropped_but_the_one_for_here_is_kept() {
+        let cache = |here: Option<&str>| Cache {
+            forecast: Some(Forecast {
+                place: named("Tokyo"),
+                ..Forecast::default()
+            }),
+            ip_place: here.map(named),
+            ip_place_at: 0,
+        };
+        for here in [None, Some("Portland")] {
+            let mut cache = cache(here);
+            assert!(cache.drop_elsewhere());
+            assert!(cache.forecast.is_none());
+        }
+        let mut here = cache(Some("Tokyo"));
+        assert!(!here.drop_elsewhere());
+        assert!(here.forecast.is_some());
+    }
+
+    /// Finds this computer by IP and gets its weather, for real.
+    /// `cargo test -- --ignored here_live --nocapture`
+    #[test]
+    #[ignore]
+    fn here_live() {
+        let client = reqwest::Client::new();
+        let found = tauri::async_runtime::block_on(async {
+            let place = ip_place(&client).await?;
+            forecast(&client, place).await
+        })
+        .unwrap();
+        println!("{:?} {:?}", found.place, found.current);
+        assert!(!found.hourly.is_empty());
     }
 
     /// Asks Open-Meteo for real. `cargo test -- --ignored weather_live --nocapture`

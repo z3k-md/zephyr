@@ -16,7 +16,7 @@ code:
   - src/settings/WeatherSection.vue
 ---
 
-Type `weather` to see the forecast for your saved location. To check another city, put its name before or after the command: `weather raleigh nc` or `stockholm sweden weather`.
+Type `weather` to see the forecast for where you are, or for the city you picked in Settings. To check another city, put its name before or after the command: `weather raleigh nc` or `stockholm sweden weather`.
 
 ## Keys
 
@@ -24,4 +24,4 @@ Press **Tab** to step forward an hour or **Shift + Tab** to go back. Each hour s
 
 ## Settings
 
-In **Settings → Weather**, choose a city or select **Automatic** to estimate your location from your IP address. Choose Fahrenheit or Celsius. When a forecast is available, you can also open it from the footer.
+Weather follows your current location by default, estimated from your IP address and checked about once an hour. To pin a city instead, search for it in **Settings → Weather**; **Use my location** goes back to following you. Turn off **Locate by IP address** to show weather only for a city you pick. Choose Fahrenheit or Celsius. When a forecast is available, you can also open it from the footer.
