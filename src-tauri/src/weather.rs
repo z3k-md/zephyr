@@ -35,6 +35,13 @@ pub struct Place {
     pub longitude: f64,
 }
 
+impl Place {
+    /// By name: the services put the same city at slightly different coordinates.
+    fn same_city(&self, other: &Place) -> bool {
+        (&self.name, &self.region, &self.country) == (&other.name, &other.region, &other.country)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Forecast {
@@ -97,17 +104,54 @@ struct Cache {
     ip_place_at: u64,
 }
 
+/// Whether a fetch asked where the IP address is, and how that went.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Lookup {
+    NotAsked,
+    Found,
+    Failed,
+}
+
+/// What a fetch came back with.
+struct Fetched {
+    /// The place it was for; none when that isn't known.
+    place: Option<Place>,
+    lookup: Lookup,
+    forecast: Result<Forecast, String>,
+}
+
 impl Cache {
-    /// Forgets a forecast that isn't for where the IP address says; whether there was one.
-    fn drop_elsewhere(&mut self) -> bool {
-        let elsewhere = self
-            .forecast
-            .as_ref()
-            .is_some_and(|forecast| self.ip_place.as_ref() != Some(&forecast.place));
-        if elsewhere {
-            self.forecast = None;
+    /// Keeps a newly found place, whether or not its forecast came too. True if it was new.
+    fn keep_place(&mut self, fetched: &Fetched, now: u64) -> bool {
+        let found = fetched.lookup == Lookup::Found;
+        if found {
+            self.ip_place = fetched.place.clone();
+            self.ip_place_at = now;
         }
-        elsewhere
+        found
+    }
+
+    /// Takes the new forecast. Without one, the last stays only if it's for the same city:
+    /// another place's weather isn't the weather asked for. True if what shows changed.
+    fn keep_forecast(&mut self, fetched: Fetched) -> bool {
+        match fetched.forecast {
+            Ok(forecast) => {
+                self.forecast = Some(forecast);
+                true
+            }
+            Err(err) => {
+                log::warn!("weather: {err}");
+                let elsewhere = self.forecast.as_ref().is_some_and(|last| {
+                    !fetched
+                        .place
+                        .is_some_and(|place| place.same_city(&last.place))
+                });
+                if elsewhere {
+                    self.forecast = None;
+                }
+                elsewhere
+            }
+        }
     }
 }
 
@@ -160,7 +204,14 @@ fn run(app: AppHandle) {
         return;
     };
     let mut last_try = 0u64;
+    // The last IP lookup failed, so the forecast may be for where the computer used to be.
+    let mut lookup_failed = false;
     loop {
+        // Taken before the settings are read, so a change made during a fetch is seen after it.
+        let forced = match shared.lock() {
+            Ok(mut guard) => std::mem::take(&mut guard.stale),
+            Err(_) => return,
+        };
         let (chosen, by_ip) = app
             .state::<AppState>()
             .snapshot()
@@ -170,7 +221,6 @@ fn run(app: AppHandle) {
         // IP address gave is forgotten. It waits for Settings to change that.
         if chosen.is_none() && !by_ip {
             let Ok(mut guard) = shared.lock() else { return };
-            guard.stale = false;
             if guard.cache.forecast.is_some() || guard.cache.ip_place.is_some() {
                 guard.cache = Cache::default();
                 save(&guard);
@@ -188,35 +238,25 @@ fn run(app: AppHandle) {
                 .map(|forecast| forecast.fetched_at)
                 .unwrap_or(0);
             let now = now_ms();
-            let due = guard.stale
-                || (now.saturating_sub(fetched) >= REFRESH_MS
-                    && now.saturating_sub(last_try) >= RETRY_MS);
+            let due = forced
+                || (now.saturating_sub(last_try) >= RETRY_MS
+                    && (lookup_failed || now.saturating_sub(fetched) >= REFRESH_MS));
             (due, guard.cache.clone())
         };
         if due {
             last_try = now_ms();
-            let automatic = chosen.is_none();
-            let result = tauri::async_runtime::block_on(fetch_for(chosen, &cache));
+            let fetched = tauri::async_runtime::block_on(fetch_for(chosen, &cache));
+            lookup_failed = fetched.lookup == Lookup::Failed;
             if let Ok(mut guard) = shared.lock() {
-                guard.stale = false;
-                match result {
-                    Ok((forecast, ip_place)) => {
-                        if let Some(place) = ip_place {
-                            guard.cache.ip_place = Some(place);
-                            guard.cache.ip_place_at = now_ms();
-                        }
-                        guard.cache.forecast = Some(forecast.clone());
-                        save(&guard);
-                        let _ = app.emit("weather", &forecast);
-                    }
-                    Err(err) => {
-                        log::warn!("weather: {err}");
-                        // Just back from a picked city: its weather isn't the weather here.
-                        if automatic && guard.cache.drop_elsewhere() {
-                            save(&guard);
-                            let _ = app.emit("weather", None::<Forecast>);
-                        }
-                    }
+                let moved = guard.cache.keep_place(&fetched, now_ms());
+                // Settings changed meanwhile: this forecast is for the old choice, and the
+                // next time round fetches for the new one at once.
+                let shown = !guard.stale && guard.cache.keep_forecast(fetched);
+                if moved || shown {
+                    save(&guard);
+                }
+                if shown {
+                    let _ = app.emit("weather", &guard.cache.forecast);
                 }
             }
         }
@@ -238,37 +278,39 @@ fn save(shared: &Shared) {
     }
 }
 
-/// The forecast for the chosen place, or for where the IP address says, and that place when
-/// it was newly asked.
-async fn fetch_for(
-    chosen: Option<Place>,
-    cache: &Cache,
-) -> Result<(Forecast, Option<Place>), String> {
+/// The forecast for the chosen place, or for where the IP address says.
+async fn fetch_for(chosen: Option<Place>, cache: &Cache) -> Fetched {
     let client = client();
-    if let Some(place) = chosen {
-        return Ok((forecast(client, place).await?, None));
-    }
     let fresh = now_ms().saturating_sub(cache.ip_place_at) < IP_PLACE_MS;
-    let (place, asked) = match &cache.ip_place {
-        Some(place) if fresh => (place.clone(), None),
-        known => located(ip_place(client).await, known.as_ref())?,
+    let (place, lookup) = match (chosen, &cache.ip_place) {
+        (Some(place), _) => (Ok(place), Lookup::NotAsked),
+        (None, Some(place)) if fresh => (Ok(place.clone()), Lookup::NotAsked),
+        (None, known) => located(ip_place(client).await, known.as_ref()),
     };
-    Ok((forecast(client, place).await?, asked))
+    match place {
+        Ok(place) => Fetched {
+            forecast: forecast(client, place.clone()).await,
+            place: Some(place),
+            lookup,
+        },
+        Err(err) => Fetched {
+            place: None,
+            lookup,
+            forecast: Err(err),
+        },
+    }
 }
 
-/// The place to fetch for, and that place again when it's newly found. A lookup that fails
-/// falls back to the last place known: most likely still right, and better than no weather.
-fn located(
-    asked: Result<Place, String>,
-    known: Option<&Place>,
-) -> Result<(Place, Option<Place>), String> {
+/// The place to fetch for after a lookup. One that fails falls back to the last place known:
+/// most likely still right, and better than no weather. It's asked again after `RETRY_MS`.
+fn located(asked: Result<Place, String>, known: Option<&Place>) -> (Result<Place, String>, Lookup) {
     match (asked, known) {
-        (Ok(place), _) => Ok((place.clone(), Some(place))),
+        (Ok(place), _) => (Ok(place), Lookup::Found),
         (Err(err), Some(known)) => {
             log::warn!("weather: {err}; using the last place known");
-            Ok((known.clone(), None))
+            (Ok(known.clone()), Lookup::Failed)
         }
-        (Err(err), None) => Err(err),
+        (Err(err), None) => (Err(err), Lookup::Failed),
     }
 }
 
@@ -373,11 +415,16 @@ async fn ipapi_place(client: &reqwest::Client) -> Result<Place, String> {
         .json()
         .await
         .map_err(|err| err.to_string())?;
-    let (Some(latitude), Some(longitude)) = (located.latitude, located.longitude) else {
-        return Err("the IP lookup gave no location".into());
+    // As with GeoJS, coordinates without a city are only the middle of somewhere bigger.
+    let (Some(name), Some(latitude), Some(longitude)) = (
+        located.city.filter(|city| !city.is_empty()),
+        located.latitude,
+        located.longitude,
+    ) else {
+        return Err("the IP lookup gave no city".into());
     };
     Ok(Place {
-        name: located.city.unwrap_or_default(),
+        name,
         region: located.region.unwrap_or_default(),
         country: located.country_name.unwrap_or_default(),
         latitude,
@@ -842,38 +889,82 @@ mod tests {
         assert!(read(r#"{"city": "Portland", "latitude": "nil", "longitude": "nil"}"#).is_none());
     }
 
-    #[test]
-    fn a_failed_lookup_uses_the_last_place_known() {
-        let (old, new) = (named("Portland"), named("Seattle"));
-        assert_eq!(
-            located(Ok(new.clone()), Some(&old)),
-            Ok((new.clone(), Some(new)))
-        );
-        assert_eq!(
-            located(Err("429".into()), Some(&old)),
-            Ok((old.clone(), None))
-        );
-        assert_eq!(located(Err("429".into()), None), Err("429".into()));
+    fn fetched(place: Option<&str>, lookup: Lookup, works: bool) -> Fetched {
+        let place = place.map(named);
+        Fetched {
+            forecast: if works {
+                Ok(Forecast {
+                    place: place.clone().unwrap(),
+                    ..Forecast::default()
+                })
+            } else {
+                Err("offline".into())
+            },
+            place,
+            lookup,
+        }
+    }
+
+    fn showing(city: &str) -> Cache {
+        Cache {
+            forecast: Some(Forecast {
+                place: named(city),
+                ..Forecast::default()
+            }),
+            ..Cache::default()
+        }
     }
 
     #[test]
-    fn a_picked_citys_forecast_is_dropped_but_the_one_for_here_is_kept() {
-        let cache = |here: Option<&str>| Cache {
-            forecast: Some(Forecast {
-                place: named("Tokyo"),
-                ..Forecast::default()
-            }),
-            ip_place: here.map(named),
-            ip_place_at: 0,
-        };
-        for here in [None, Some("Portland")] {
-            let mut cache = cache(here);
-            assert!(cache.drop_elsewhere());
+    fn a_failed_lookup_uses_the_last_place_known_and_says_it_failed() {
+        let (old, new) = (named("Portland"), named("Seattle"));
+        assert_eq!(
+            located(Ok(new.clone()), Some(&old)),
+            (Ok(new), Lookup::Found)
+        );
+        assert_eq!(
+            located(Err("429".into()), Some(&old)),
+            (Ok(old.clone()), Lookup::Failed)
+        );
+        assert_eq!(
+            located(Err("429".into()), None),
+            (Err("429".into()), Lookup::Failed)
+        );
+    }
+
+    #[test]
+    fn a_found_place_is_kept_even_when_its_forecast_fails() {
+        let mut cache = Cache::default();
+        assert!(cache.keep_place(&fetched(Some("Seattle"), Lookup::Found, false), 7));
+        assert_eq!(
+            (cache.ip_place, cache.ip_place_at),
+            (Some(named("Seattle")), 7)
+        );
+
+        // A picked city, or the last place known, isn't a new answer from the lookup.
+        for lookup in [Lookup::NotAsked, Lookup::Failed] {
+            let mut cache = Cache::default();
+            assert!(!cache.keep_place(&fetched(Some("Tokyo"), lookup, true), 7));
+            assert!(cache.ip_place.is_none());
+        }
+    }
+
+    #[test]
+    fn a_failed_forecast_keeps_the_last_one_only_for_the_same_city() {
+        for place in [None, Some("Portland")] {
+            let mut cache = showing("Tokyo");
+            assert!(cache.keep_forecast(fetched(place, Lookup::NotAsked, false)));
             assert!(cache.forecast.is_none());
         }
-        let mut here = cache(Some("Tokyo"));
-        assert!(!here.drop_elsewhere());
-        assert!(here.forecast.is_some());
+
+        let mut cache = showing("Tokyo");
+        let mut nearby = fetched(Some("Tokyo"), Lookup::Found, false);
+        nearby.place.as_mut().unwrap().latitude = 0.01;
+        assert!(!cache.keep_forecast(nearby));
+        assert!(cache.forecast.is_some());
+
+        assert!(cache.keep_forecast(fetched(Some("Portland"), Lookup::NotAsked, true)));
+        assert_eq!(cache.forecast.unwrap().place, named("Portland"));
     }
 
     /// Finds this computer by IP and gets its weather, for real.
